@@ -542,7 +542,7 @@ export default function NavidromePanel() {
               songsWin.containerRef.current = el;
             }}
             onScroll={songsWin.onScroll}
-            className={`flex-1 min-h-0 overflow-y-auto ${isLiquid ? "pb-[96px]" : ""}`}
+            className="flex-1 min-h-0 overflow-y-auto pb-4"
             style={isSkeuo ? undefined : { scrollbarWidth: "thin" }}
           >
             {loading && !(view.page === "songs" && allSongs.length > 0) && (

@@ -1185,7 +1185,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
           <div
             ref={win.containerRef}
             onScroll={win.onScroll}
-            className="flex-1 min-h-0 overflow-y-auto px-2.5 pt-2.5 pb-[90px]"
+            className="flex-1 min-h-0 overflow-y-auto px-2.5 pt-2.5 pb-10"
           >
             {searching && (
               <div className="flex items-center justify-center gap-2.5 text-[var(--ink-3)] text-[13px] pt-16">

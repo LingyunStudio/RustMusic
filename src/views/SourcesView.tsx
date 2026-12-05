@@ -91,7 +91,7 @@ function DownloadsPanel() {
           {tr("刷新", "Refresh")}
         </button>
       </div>
-      <div className={`flex-1 min-h-0 overflow-y-auto ${isLiquid ? "px-5 pb-[96px]" : "px-3 pb-4"}`}>
+      <div className={`flex-1 min-h-0 overflow-y-auto ${isLiquid ? "px-5 pb-4" : "px-3 pb-4"}`}>
         {loading && (
           <div className="text-[12.5px] text-[var(--ink-3)] text-center pt-10">
             {tr("加载中…", "Loading…")}
@@ -943,7 +943,7 @@ export default function SourcesView() {
         </div>
       )}
 
-      <div ref={listRef} className={`flex-1 min-h-0 overflow-y-auto px-5 ${isLiquid ? "pb-[96px]" : "pb-2"}`}>
+      <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto px-5 pb-4">
         {/* Navidrome 常驻挂载：切 Tab 用 display:none 隐藏而非卸载——
             保留连接状态、当前页面（导航栈）与滚动位置，
             切回来不再闪登录页重新自动连接 */}
@@ -1191,7 +1191,7 @@ export default function SourcesView() {
         className="fixed bottom-[92px] left-1/2 -translate-x-1/2"
       />
       {isLiquid ? (
-        <div className="flex-1 min-h-0 flex flex-col pl-3 pr-2 pt-2 pb-2">
+        <div className="flex-1 min-h-0 flex flex-col pl-3 pr-2 pt-2 pb-[90px]">
           <div className="liquid-panel flex-1 min-h-0 flex flex-col overflow-hidden">
             {pageContent}
           </div>

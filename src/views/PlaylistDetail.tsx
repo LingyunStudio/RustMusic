@@ -727,9 +727,7 @@ export default function PlaylistDetail({ id }: { id: number }) {
               <div
                 ref={win.containerRef}
                 onScroll={win.onScroll}
-                className={`flex-1 min-h-0 overflow-y-auto px-2 pt-1.5 ${
-                  uiTheme === "liquid" ? "pb-[96px]" : "pb-4"
-                }`}
+                className="flex-1 min-h-0 overflow-y-auto px-2 pt-1.5 pb-4"
               >
                 {/* 虚拟窗口占位（data-drag-skip：不参与长按拖拽的行枚举） */}
                 <div

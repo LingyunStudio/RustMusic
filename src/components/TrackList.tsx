@@ -860,7 +860,7 @@ export default function TrackList({
         <div
           ref={win.containerRef}
           onScroll={win.onScroll}
-          className={`flex-1 min-h-0 overflow-y-auto ${inCard ? "px-2.5 pt-2.5 pb-[90px]" : "px-5 pb-[62px]"}`}
+          className={`flex-1 min-h-0 overflow-y-auto ${inCard ? "px-2.5 pt-2.5 pb-12" : "px-5 pb-[62px]"}`}
         >
       {dragMode ? (
         // 拖拽模式：全量渲染（useDragList 直接按 container.children 顺序读写 DOM）
