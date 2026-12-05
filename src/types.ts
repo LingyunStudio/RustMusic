@@ -322,6 +322,7 @@ export type ViewName =
   | "netease"
   | "qq"
   | "kugou"
+  | "recognize"
   | "settings"
   | "playlist"
   | "folder"
@@ -605,6 +606,33 @@ export interface BatchDownloadState {
   currentTitle: string;
   /** 节流等待 / 限流冷却等状态提示，空串表示正在下载当前曲 */
   statusText: string;
+}
+
+/** 听歌识曲识别到的原曲元数据 */
+export interface RecognizedMeta {
+  title: string;
+  artist: string;
+  album: string;
+  cover: string;
+}
+
+/** 听歌识曲最终结果（识别元数据 + 三大音源各自独立的可播匹配条目） */
+export interface RecognizeResult {
+  recognized: RecognizedMeta;
+  netease: NeteaseTrack[];
+  qq: QqSong[];
+  kugou: KgSong[];
+  capturedMs: number;
+}
+
+/** 听歌识曲实时事件载荷（recognize://tick） */
+export interface RecognizeTickEvent {
+  phase: "listening" | "identifying" | "matching";
+  level: number;
+  elapsedMs: number;
+  activeMs: number;
+  hasSignal: boolean;
+  recognized?: RecognizedMeta;
 }
 
 /** 用户添加到侧边栏“播放列表”区的本地目录（实时同步该目录及子目录下的本地歌曲） */

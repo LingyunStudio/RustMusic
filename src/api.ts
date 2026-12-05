@@ -211,6 +211,15 @@ export const api = {
     invoke<import("./types").QqRandomPlaylist>("qq_playlist_tracks", {
       disstid,
     }),
+  recognizeStart: (
+    mode: "loopback" | "mic",
+    sources: import("./types").OnlineSource[]
+  ) =>
+    invoke<import("./types").RecognizeResult>("recognize_start", {
+      mode,
+      sources,
+    }),
+  recognizeStop: () => invoke<void>("recognize_stop"),
   qqPlay: (track: {
     songmid: string;
     title: string;

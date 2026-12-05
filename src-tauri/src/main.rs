@@ -18,6 +18,7 @@ mod net;
 mod netease;
 mod qq;
 mod qrc;
+mod recognize;
 #[cfg(test)]
 mod quality_audit;
 mod single_instance;
@@ -438,6 +439,8 @@ fn main() {
             commands::qq_singer_tracks,
             commands::qq_album_tracks,
             commands::qq_playlist_tracks,
+            commands::recognize_start,
+            commands::recognize_stop,
             commands::qq_play,
             commands::qq_lyric,
             commands::qq_qr_create,

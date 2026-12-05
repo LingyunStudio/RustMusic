@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   Check,
   Clock3,
   Cloud,
@@ -40,6 +41,7 @@ const NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
   { key: "netease", zh: "网易云", en: "NetEase", icon: Cloud },
   { key: "qq", zh: "QQ音乐", en: "QQ Music", icon: DiscAlbum },
   { key: "kugou", zh: "酷狗", en: "KuGou", icon: Music2 },
+  { key: "recognize", zh: "听歌识曲", en: "Identify", icon: AudioLines },
   { key: "sources", zh: "在线音源", en: "Online Sources", icon: Radio },
 ];
 

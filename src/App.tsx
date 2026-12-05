@@ -15,6 +15,7 @@ import PlaylistDetail from "./views/PlaylistDetail";
 import SourcesView from "./views/SourcesView";
 import SettingsView from "./views/SettingsView";
 import OnlineLibraryView from "./views/NeteaseView";
+import RecognizeView from "./views/RecognizeView";
 import ArtistAlbumView from "./views/ArtistAlbumView";
 import { Music2 } from "lucide-react";
 import { coverSrc } from "./api";
@@ -455,6 +456,7 @@ export default function App() {
               {view === "netease" && <OnlineLibraryView key="netease" source="netease" />}
               {view === "qq" && <OnlineLibraryView key="qq" source="qq" />}
               {view === "kugou" && <OnlineLibraryView key="kugou" source="kugou" />}
+              {view === "recognize" && <RecognizeView />}
               {view === "settings" && <SettingsView />}
             </div>
           </main>
