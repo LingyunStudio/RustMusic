@@ -50,7 +50,7 @@ function DynamicBackdrop() {
     : "";
 
   useEffect(() => {
-    if (!url) {
+    if (!cover) {
       // 无封面时用主题默认氛围色（CSS 变量按主题分支）
       document.documentElement.style.removeProperty("--glow");
       return;
@@ -58,13 +58,15 @@ function DynamicBackdrop() {
     let alive = true;
     const pick = async () => {
       try {
-        // 远程 http 封面（QQ 等域无 CORS，canvas 会被污染）走后端取色；
-        // asset:// 本地封面是 WebView 虚拟主机，后端连不上，用前端采样
+        // 统一走后端取色（支持本地封面路径与远程 HTTP(S) 链接），彻底避开 Windows asset.localhost 跨域污染
         let c: string | null = null;
-        if (/^https?:\/\/(?!asset\.)/.test(url)) {
-          const palette = await api.extractCoverPalette(url);
+        try {
+          const palette = await api.extractCoverPalette(cover);
           c = palette[0] ?? null;
-        } else {
+        } catch {
+          c = null;
+        }
+        if (!c && url) {
           c = await extractColor(url);
         }
         if (alive && c) document.documentElement.style.setProperty("--glow", c);
@@ -76,7 +78,7 @@ function DynamicBackdrop() {
     return () => {
       alive = false;
     };
-  }, [url]);
+  }, [cover, url]);
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none">

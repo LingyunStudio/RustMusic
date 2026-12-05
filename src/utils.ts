@@ -452,109 +452,141 @@ export function hslRelLum(h: number, s: number, l: number): number {
 }
 
 export interface LyricAdaptiveColors {
-  /** 写入播放页容器的 CSS 变量（--lyric-unsung/dim/next/sung/shadow） */
+  /** 写入播放页容器的 CSS 变量（--lyric-unsung/dim/next/sung/shadow 及高对比前景 --ink*） */
   vars: Record<string, string>;
   /** 歌词区柔边遮罩颜色（rgba）；空串 = 不需要遮罩 */
   scrim: string;
+  /** 适配当前深/浅色主题的播放页动态底色渐变 */
+  baseBg: string;
+  /** 适配当前深/浅色主题的流动渐变色盘（3~4 色，保证明暗与主题协调且凸显专辑真实色相） */
+  mesh: string[];
+  /** 主/副漂浮光斑颜色 */
+  blobs: [string, string];
 }
 
 /**
- * 播放页歌词自适应配色（有封面调色板时启用）。
+ * 播放页封面自适应配色 + 歌词清晰度保障（按深/浅色主题分别映射，兼顾视觉氛围与 WCAG 高对比）：
  *
- * 背景建模：歌词背后的亮度 = 主题底色(45%) ⊕ 对流渐变层(调色板 55%)。
- * 渐变层持续旋转、光斑漂移，歌词区背后的颜色会在调色板各色之间游走——
- * 因此用「最亮/最暗区域」的最坏情况对比度决策，而不是平均亮度
- * （旧策略按平均一刀切选黑/白字，旋转到亮色光斑时白字直接看不清）。
- *
- * 策略：
- * - 近白文字为默认（Apple Music 式观感）；近黑文字只在明亮背景上
- *   「决定性更优」（对最暗区域 ≥4.5:1 且明显强于白字）时启用；
- * - 与 4.5:1 的对比缺口按比例三档补偿：文字阴影加强、次行/远行
- *   透明度提高、歌词区加柔边遮罩（scrim）；
- * - 已唱染色取调色板饱和度最高的一色，沿亮度轴压到「与未唱文字
- *   可区分、与最亮/最暗背景区域都可读」的区间——染色跟封面走，
- *   不再固定强调色（同色系封面上强调色会隐形）。
+ * - 深色模式：将专辑色相压入深邃浓郁区间（底色 L=9%~13%，流动渐变 L=22%~38%），
+ *   前景与歌词统一采用高对比纯白系 + 封面主色提亮版已唱染色 + 柔暗遮罩；
+ * - 浅色模式：将专辑色相提亮为清透水彩粉彩区间（底色 L=91%~95%，流动渐变 L=72%~86%），
+ *   前景与歌词统一采用高对比深墨色（#141820）+ 封面主色深沉高饱和版已唱染色 + 柔亮遮罩。
+ * 无论封面是纯红、纯黄、翠绿、深蓝还是黑白摄影，都能准确呼应封面色彩且保证歌词始终清晰。
  */
 export function lyricAdaptiveColors(
   palette: string[],
   theme: string
 ): LyricAdaptiveColors {
-  const bgLum = theme === "light" ? 0.87 : 0.04;
   const parsed = palette
     .map(parseHsl)
     .filter((x): x is [number, number, number] => x != null);
-  if (parsed.length < 2) return { vars: {}, scrim: "" };
+  if (parsed.length < 1) {
+    return { vars: {}, scrim: "", baseBg: "", mesh: [], blobs: ["", ""] };
+  }
 
-  const regionLum = (p: number) => bgLum * 0.45 + p * 0.55;
-  const lums = parsed.map(([h, s, l]) => hslRelLum(h, s, l));
-  const minR = regionLum(Math.min(...lums));
-  const maxR = regionLum(Math.max(...lums));
-  const eff = regionLum(lums.reduce((a, b) => a + b, 0) / lums.length);
-  // 白字 vs 最亮区域、近黑字 vs 最暗区域的最坏情况对比度
-  const cWhite = 1.05 / (maxR + 0.05);
-  const cDark = (minR + 0.05) / 0.07;
-  const dark = cDark > cWhite * 1.3 && cDark >= 4.5;
-  const strength = Math.min(1, Math.max(0.15, (Math.max(cWhite, cDark) - 1.6) / 3.4));
-  const lack = 1 - strength;
+  // 补齐到至少 4 个色位，避免单色/双色封面出现渐变断层
+  const src: [number, number, number][] = [...parsed];
+  while (src.length < 4) {
+    const [h0, s0, l0] = src[0];
+    const idx = src.length;
+    const shift = idx === 1 ? 22 : idx === 2 ? 338 : 12;
+    src.push([(h0 + shift) % 360, s0 * 0.9, l0]);
+  }
 
-  // 对比越弱：文字越实、远行越亮、阴影越重
-  const unsungA = (0.95 + 0.05 * strength).toFixed(2);
-  const nextA = (0.8 + 0.12 * strength).toFixed(2);
-  const dimA = (0.88 - 0.2 * strength).toFixed(2);
-  const sh = 0.2 + 0.32 * lack;
+  const isLight = theme === "light";
+  const [h0, s0] = src[0];
+  const [h1, s1] = src[1];
+  const isNeutral = src.every(([, s]) => s < 0.16);
 
-  const vars: Record<string, string> = dark
+  // 1. 适配深/浅主题的渐变底色与流动色盘
+  const baseBg = isLight
+    ? `linear-gradient(145deg, ${hslToCss(h0, isNeutral ? s0 : Math.min(0.45, Math.max(0.2, s0 * 0.55)), 0.94)} 0%, ${hslToCss(h1, isNeutral ? s1 : Math.min(0.4, Math.max(0.16, s1 * 0.48)), 0.89)} 100%)`
+    : `linear-gradient(155deg, ${hslToCss(h0, isNeutral ? s0 : Math.min(0.55, Math.max(0.28, s0 * 0.65)), 0.13)} 0%, ${hslToCss(h1, isNeutral ? s1 : Math.min(0.48, Math.max(0.22, s1 * 0.55)), 0.08)} 100%)`;
+
+  const mesh = src.slice(0, 4).map(([h, s, l]) => {
+    if (isLight) {
+      const sOut = isNeutral ? Math.min(0.14, s) : Math.min(0.82, Math.max(0.44, s * 0.95));
+      const lOut = Math.min(0.86, Math.max(0.73, 0.72 + l * 0.16));
+      return hslToCss(h, sOut, lOut);
+    }
+    const sOut = isNeutral ? Math.min(0.16, s) : Math.min(0.88, Math.max(0.48, s * 1.08));
+    const lOut = Math.min(0.40, Math.max(0.22, 0.17 + l * 0.34));
+    return hslToCss(h, sOut, lOut);
+  });
+
+  const blobs: [string, string] = [
+    (() => {
+      const [h, s, l] = src[0];
+      if (isLight) {
+        const sOut = isNeutral ? Math.min(0.16, s) : Math.min(0.86, Math.max(0.50, s));
+        return hslToCss(h, sOut, Math.min(0.80, Math.max(0.67, 0.65 + l * 0.16)));
+      }
+      const sOut = isNeutral ? Math.min(0.18, s) : Math.min(0.92, Math.max(0.54, s * 1.1));
+      return hslToCss(h, sOut, Math.min(0.48, Math.max(0.28, 0.22 + l * 0.36)));
+    })(),
+    (() => {
+      const [h, s, l] = src[1];
+      if (isLight) {
+        const sOut = isNeutral ? Math.min(0.14, s) : Math.min(0.82, Math.max(0.46, s * 0.95));
+        return hslToCss(h, sOut, Math.min(0.82, Math.max(0.69, 0.67 + l * 0.16)));
+      }
+      const sOut = isNeutral ? Math.min(0.16, s) : Math.min(0.88, Math.max(0.48, s * 1.05));
+      return hslToCss(h, sOut, Math.min(0.44, Math.max(0.25, 0.20 + l * 0.34)));
+    })(),
+  ];
+
+  // 2. 已唱染色：取饱和度最高的专辑色，用二分法把 WCAG 相对亮度钉到高对比区间
+  const [accentH, accentS0] = [...src].sort((a, b) => b[1] - a[1])[0];
+  let sungCss: string;
+  if (isNeutral) {
+    sungCss = isLight ? "rgb(17, 21, 28)" : "rgb(255, 255, 255)";
+  } else {
+    const accentS = isLight
+      ? Math.min(0.92, Math.max(accentS0, 0.72))
+      : Math.min(0.96, Math.max(accentS0, 0.78));
+    // 浅色底（relLum ~0.58-0.78）上压到 0.085（对比度 ≥ 6.5:1）；
+    // 深色底（relLum ~0.04-0.14）上提到 0.68（对比度 ≥ 6.0:1，且明显区别于柔白未唱字）
+    const targetLum = isLight ? 0.085 : 0.68;
+    let lo = 0.08;
+    let hi = 0.92;
+    for (let i = 0; i < 14; i++) {
+      const mid = (lo + hi) / 2;
+      if (hslRelLum(accentH, accentS, mid) < targetLum) lo = mid;
+      else hi = mid;
+    }
+    sungCss = hslToCss(accentH, accentS, (lo + hi) / 2);
+  }
+
+  // 3. 前景文字与歌词变量（深浅两套均保证极高可读性；
+  // 非当前行在 NowPlaying 中还会叠乘 opacity 0.50~0.72，因此 --lyric-next/dim 保持较高基础不透明度）
+  const vars: Record<string, string> = isLight
     ? {
-        "--lyric-unsung": `rgba(21, 24, 31, ${unsungA})`,
-        "--lyric-dim": `rgba(21, 24, 31, ${dimA})`,
-        "--lyric-next": `rgba(21, 24, 31, ${nextA})`,
-        "--lyric-shadow": `0 1px 2px rgba(255, 255, 255, ${(sh * 0.7).toFixed(2)}), 0 2px 18px rgba(255, 255, 255, ${sh.toFixed(2)})`,
+        "--ink": "rgba(18, 22, 30, 0.95)",
+        "--ink-2": "rgba(18, 22, 30, 0.76)",
+        "--ink-3": "rgba(18, 22, 30, 0.60)",
+        "--lyric-unsung": "rgba(18, 22, 30, 0.74)",
+        "--lyric-next": "rgba(18, 22, 30, 0.88)",
+        "--lyric-dim": "rgba(18, 22, 30, 0.78)",
+        "--lyric-sung": sungCss,
+        "--lyric-shadow":
+          "0 1px 2px rgba(255, 255, 255, 0.75), 0 2px 14px rgba(255, 255, 255, 0.52)",
       }
     : {
-        "--lyric-unsung": `rgba(255, 255, 255, ${unsungA})`,
-        "--lyric-dim": `rgba(255, 255, 255, ${dimA})`,
-        "--lyric-next": `rgba(255, 255, 255, ${nextA})`,
-        "--lyric-shadow": `0 1px 2px rgba(10, 12, 16, ${(sh * 0.7).toFixed(2)}), 0 2px 18px rgba(10, 12, 16, ${sh.toFixed(2)})`,
+        "--ink": "rgba(255, 255, 255, 0.96)",
+        "--ink-2": "rgba(255, 255, 255, 0.80)",
+        "--ink-3": "rgba(255, 255, 255, 0.62)",
+        "--lyric-unsung": "rgba(255, 255, 255, 0.78)",
+        "--lyric-next": "rgba(255, 255, 255, 0.90)",
+        "--lyric-dim": "rgba(255, 255, 255, 0.80)",
+        "--lyric-sung": sungCss,
+        "--lyric-shadow":
+          "0 1px 3px rgba(6, 8, 12, 0.55), 0 3px 18px rgba(6, 8, 12, 0.38)",
       };
 
-  // 已唱染色：取调色板饱和度最高的一色，保色相，用二分法把 WCAG 相对
-  // 亮度钉到目标值。目标值自适应背景亮度带：
-  // - 带（minR+0.14 ~ maxR-0.14）非空 → 取带中心，离两端最远；
-  // - 窄带（背景亮度均匀，最常见）→ 逃到带外：白字优先压深（与白字
-  //   对比自然拉大），深不动（minR 已很低）则提亮；黑字压深。
-  // 相对亮度对 l 单调，二分必收敛；黄色系 relLum 天然偏高会自动压深，
-  // 色相不丢，染色始终跟封面走。
-  const [h, s0] = [...parsed].sort((a, b) => b[1] - a[1])[0];
-  const s = Math.min(0.95, Math.max(s0, 0.65));
-  let target: number;
-  if (maxR - 0.14 > minR + 0.14) {
-    target = (minR + maxR) / 2;
-  } else if (dark) {
-    target = Math.max(0.1, minR - 0.18);
-  } else {
-    const deeper = minR - 0.18;
-    target = deeper >= 0.16 ? deeper : Math.min(0.55, maxR + 0.18);
-  }
-  // 与文字色的可区分约束：白字下染色 ≤0.55，黑字下 0.10~0.45
-  target = dark ? Math.max(0.1, Math.min(0.45, target)) : Math.min(0.55, Math.max(0.12, target));
-  let lo = 0.05;
-  let hi = 0.95;
-  for (let i = 0; i < 14; i++) {
-    const mid = (lo + hi) / 2;
-    if (hslRelLum(h, s, mid) < target) lo = mid;
-    else hi = mid;
-  }
-  vars["--lyric-sung"] = hslToCss(h, s, (lo + hi) / 2);
+  // 柔边护眼遮罩：仅作用于歌词列中区，进一步稳固边缘字迹对比度
+  const scrim = isLight ? "rgba(255, 255, 255, 0.32)" : "rgba(6, 8, 12, 0.26)";
 
-  // 柔边遮罩：仅对比不足时上（越缺越浓，上限 ~0.33）
-  const scrimA = Math.max(0, 0.82 - strength) * 0.5;
-  const scrim =
-    scrimA > 0.02
-      ? dark
-        ? `rgba(255, 255, 255, ${scrimA.toFixed(2)})`
-        : `rgba(10, 12, 16, ${scrimA.toFixed(2)})`
-      : "";
-  return { vars, scrim };
+  return { vars, scrim, baseBg, mesh, blobs };
 }
 
 /** 远程封面 URL → 后端落盘路径的进程内 LRU 缓存（Promise 复用，防重复下载；

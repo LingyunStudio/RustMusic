@@ -329,51 +329,21 @@ pub async fn extract_cover_palette(url: String) -> Result<Vec<String>, String> {
     super::blocking(move || extract_cover_palette_task(url)).await
 }
 
-/// 同步任务体：封面拉取 + 图片解码取色都是阻塞 IO
-fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Ok(vec![]);
-    }
-    // 网易云 CDN 支持 ?param=WxH 出缩略图：库存的原图（1500px PNG）可达
-    // 3~4MB，超过读取上限被截断后解码必然失败 → 取色静默失效。
-    // 主动要一张 350px 小图，既小又完整。
-    let url = if url.contains("music.126.net") && !url.contains("param=") {
-        let sep = if url.contains('?') { '&' } else { '?' };
-        format!("{url}{sep}param=350y350")
-    } else {
-        url
-    };
-    // 网络抖动会让取色整体失效（播放页丢失自适应配色、歌词回退纯色），
-    // 失败重试一次；仍失败返回空数组走前端兜底
-    let mut buf: Vec<u8> = Vec::new();
-    for _ in 0..2 {
-        buf.clear();
-        let ok = match ureq::get(&url)
-            .set("User-Agent", "Mozilla/5.0")
-            .timeout(std::time::Duration::from_secs(12))
-            .call()
-        {
-            Ok(resp) => {
-                // 截断的图片（PNG 的 IEND 在尾部）解码必败，上限须远大于真实封面
-                resp.into_reader()
-                    .take(12 * 1024 * 1024)
-                    .read_to_end(&mut buf)
-                    .is_ok()
-            }
-            Err(_) => false,
-        };
-        if ok && !buf.is_empty() {
-            break;
-        }
-    }
-    if buf.is_empty() {
-        return Ok(vec![]);
-    }
-    let img = image::load_from_memory(&buf).map_err(|e| e.to_string())?;
-    let rgb = img.thumbnail(36, 36).to_rgb8();
-    // 色相分桶（与前端算法一致），输出 hsl
+/// 从图像字节提取 3~4 个代表色（HSL 字符串）：
+/// - 12 桶色相分桶（30°/桶），高饱和像素加权，挑出彼此色相可区分的代表色
+/// - 保留真实明度区间（24%~72%），由前端按深/浅主题各自映射为深邃氛围或清透粉彩
+/// - 纯黑白/低饱和灰度封面保留低饱和中性调，不强行染成假红色；单色封面自动补齐邻近和谐色
+fn extract_palette_from_bytes(buf: &[u8]) -> Result<Vec<String>, String> {
+    let img = image::load_from_memory(buf).map_err(|e| e.to_string())?;
+    let rgb = img.thumbnail(48, 48).to_rgb8();
+
+    // 12 个色相桶（每桶 30°），统计加权 RGB 均值与权重
     let mut buckets: std::collections::BTreeMap<i64, (f64, f64, f64, f64)> =
         std::collections::BTreeMap::new();
+    let mut chrom_pixels = 0usize;
+    let mut valid_pixels = 0usize;
+    let mut neutral_acc = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+
     for p in rgb.pixels() {
         let (r, g, b) = (
             p[0] as f64 / 255.0,
@@ -382,14 +352,23 @@ fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
         );
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
-        let lum = r * 0.3 + g * 0.6 + b * 0.1;
-        if lum < 0.06 || lum > 0.97 {
+        let lum = r * 0.299 + g * 0.587 + b * 0.114;
+        if lum < 0.05 || lum > 0.96 {
             continue;
         }
-        let sat = if max == 0.0 { 0.0 } else { (max - min) / max };
+        valid_pixels += 1;
+        let sat = if max <= 1e-6 { 0.0 } else { (max - min) / max };
+        if sat < 0.14 {
+            neutral_acc.0 += r;
+            neutral_acc.1 += g;
+            neutral_acc.2 += b;
+            neutral_acc.3 += 1.0;
+            continue;
+        }
+        chrom_pixels += 1;
         let d = max - min;
         let mut hue = 0.0;
-        if d != 0.0 {
+        if d > 1e-6 {
             if max == r {
                 hue = ((g - b) / d) % 6.0;
             } else if max == g {
@@ -402,48 +381,206 @@ fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
                 hue += 360.0;
             }
         }
-        let bucket = (hue / 45.0).floor() as i64;
-        let w = 0.4 + sat;
+        let bucket = ((hue / 30.0).floor() as i64).rem_euclid(12);
+        // 饱和度与中等明度双加权：让封面真正有辨识度的主题色胜出，不被灰底淹没
+        let mid_bonus = 1.0 - ((lum - 0.5).abs() * 0.65);
+        let w = (0.25 + sat * sat * 2.4) * mid_bonus.max(0.35);
         let e = buckets.entry(bucket).or_insert((0.0, 0.0, 0.0, 0.0));
         e.0 += r * w;
         e.1 += g * w;
         e.2 += b * w;
         e.3 += w;
     }
-    let mut colors: Vec<(f64, f64, f64, f64)> = buckets.into_values().collect();
-    colors.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
-    let mut out = Vec::new();
-    for &(r, g, b, w) in colors.iter().take(4) {
-        let inv = 1.0 / w.max(1e-6);
-        let (r, g, b) = ((r * inv).clamp(0.0, 1.0), (g * inv).clamp(0.0, 1.0), (b * inv).clamp(0.0, 1.0));
+
+    let rgb_to_hsl = |r: f64, g: f64, b: f64| -> (f64, f64, f64) {
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
         let l = (max + min) / 2.0;
         let d = max - min;
-        let mut h = 0.0;
-        let mut s = 0.0;
-        if d != 0.0 {
-            s = d / (1.0 - (2.0 * l - 1.0).abs());
-            if max == r {
-                h = ((g - b) / d) % 6.0;
-            } else if max == g {
-                h = (b - r) / d + 2.0;
-            } else {
-                h = (r - g) / d + 4.0;
+        if d <= 1e-6 {
+            return (0.0, 0.0, l);
+        }
+        let s = d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-6);
+        let mut h = if max == r {
+            ((g - b) / d) % 6.0
+        } else if max == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        };
+        h *= 60.0;
+        if h < 0.0 {
+            h += 360.0;
+        }
+        (h, s.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
+    };
+
+    let fmt_hsl = |h: f64, s: f64, l: f64| -> String {
+        format!(
+            "hsl({}, {:.0}%, {:.0}%)",
+            (h.rem_euclid(360.0)).round() as i64 % 360,
+            s.clamp(0.0, 1.0) * 100.0,
+            l.clamp(0.0, 1.0) * 100.0
+        )
+    };
+
+    // 黑白/极低饱和封面：保留克制的中性石板/暖灰色阶，避免强行增饱和出现虚假色偏
+    if valid_pixels == 0 || (chrom_pixels as f64) < (valid_pixels as f64) * 0.06 || buckets.is_empty()
+    {
+        let (h, s, l) = if neutral_acc.3 > 0.0 {
+            let inv = 1.0 / neutral_acc.3;
+            rgb_to_hsl(neutral_acc.0 * inv, neutral_acc.1 * inv, neutral_acc.2 * inv)
+        } else {
+            (210.0, 0.06, 0.45)
+        };
+        let s_n = s.min(0.14);
+        let l_base = l.clamp(0.32, 0.62);
+        return Ok(vec![
+            fmt_hsl(h, s_n, l_base),
+            fmt_hsl(h, (s_n * 0.75).min(0.10), (l_base + 0.10).min(0.72)),
+            fmt_hsl(h, (s_n * 0.5).min(0.08), (l_base - 0.10).max(0.24)),
+        ]);
+    }
+
+    let mut ranked: Vec<(f64, f64, f64, f64)> = buckets.into_values().collect();
+    ranked.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
+
+    // 优先挑选色相差 >= 24° 的多色，避免 4 个色全挤在同一小段
+    let mut picked: Vec<(f64, f64, f64)> = Vec::new();
+    let mut skipped: Vec<(f64, f64, f64)> = Vec::new();
+    for &(r, g, b, w) in &ranked {
+        let inv = 1.0 / w.max(1e-6);
+        let (h, s, l) = rgb_to_hsl(
+            (r * inv).clamp(0.0, 1.0),
+            (g * inv).clamp(0.0, 1.0),
+            (b * inv).clamp(0.0, 1.0),
+        );
+        let too_close = picked.iter().any(|&(ph, _, _)| {
+            let diff = (h - ph).abs();
+            diff.min(360.0 - diff) < 24.0
+        });
+        if !too_close {
+            picked.push((h, s, l));
+            if picked.len() >= 4 {
+                break;
             }
-            h *= 60.0;
-            if h < 0.0 {
-                h += 360.0;
+        } else {
+            skipped.push((h, s, l));
+        }
+    }
+    for c in skipped {
+        if picked.len() >= 4 {
+            break;
+        }
+        picked.push(c);
+    }
+
+    // 单色封面自动补齐邻近和谐色，确保流动渐变至少有 3 个层次
+    if let Some(&(h0, s0, l0)) = picked.first() {
+        if picked.len() == 1 {
+            picked.push(((h0 + 22.0) % 360.0, (s0 * 0.92).max(0.32), (l0 + 0.08).min(0.70)));
+            picked.push(((h0 + 338.0) % 360.0, (s0 * 0.85).max(0.28), (l0 - 0.08).max(0.24)));
+        } else if picked.len() == 2 {
+            let (_h1, s1, l1) = picked[1];
+            picked.push((
+                (h0 + 18.0) % 360.0,
+                ((s0 + s1) * 0.45).max(0.30),
+                ((l0 + l1) * 0.5).clamp(0.28, 0.68),
+            ));
+        }
+    }
+
+    let out = picked
+        .into_iter()
+        .map(|(h, s, l)| {
+            let s_out = (s * 1.12).clamp(0.34, 0.92);
+            let l_out = l.clamp(0.26, 0.72);
+            fmt_hsl(h, s_out, l_out)
+        })
+        .collect();
+    Ok(out)
+}
+
+/// 同步任务体：支持本地封面文件路径与远程 HTTP(S) 封面直链（规避 Windows WebView2 asset.localhost 跨域污染）
+fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
+    let raw = url.trim();
+    if raw.is_empty() {
+        return Ok(vec![]);
+    }
+
+    // 进程内取色缓存（容量 128）：切回播放页或重复播同一张专辑 0ms 秒出
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<(std::collections::HashMap<String, Vec<String>>, Vec<String>)>,
+    > = std::sync::OnceLock::new();
+    let cache =
+        CACHE.get_or_init(|| std::sync::Mutex::new((std::collections::HashMap::new(), Vec::new())));
+    if let Some(hit) = cache.lock().ok().and_then(|g| g.0.get(raw).cloned()) {
+        return Ok(hit);
+    }
+
+    let buf: Vec<u8> = if raw.starts_with("http://") || raw.starts_with("https://") {
+        // 网易云 CDN 支持 ?param=WxH 出缩略图，避免下载数 MB 原图
+        let req_url = if raw.contains("music.126.net") && !raw.contains("param=") {
+            let sep = if raw.contains('?') { '&' } else { '?' };
+            format!("{raw}{sep}param=350y350")
+        } else {
+            raw.to_string()
+        };
+        let referer = if req_url.contains("hdslb.com") || req_url.contains("bilibili.com") {
+            Some("https://www.bilibili.com/")
+        } else if req_url.contains("gtimg.cn") || req_url.contains("qq.com") {
+            Some("https://y.qq.com/")
+        } else {
+            None
+        };
+        let mut tmp: Vec<u8> = Vec::new();
+        for _ in 0..2 {
+            tmp.clear();
+            let mut req = crate::net::shared_agent()
+                .get(&req_url)
+                .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                .timeout(std::time::Duration::from_secs(10));
+            if let Some(r) = referer {
+                req = req.set("Referer", r);
+            }
+            let ok = match req.call() {
+                Ok(resp) => resp
+                    .into_reader()
+                    .take(12 * 1024 * 1024)
+                    .read_to_end(&mut tmp)
+                    .is_ok(),
+                Err(_) => false,
+            };
+            if ok && !tmp.is_empty() {
+                break;
             }
         }
-        let s2 = (s.max(0.55) * 1.1).min(1.0);
-        let l_out = (l.max(0.66)).min(0.85);
-        out.push(format!(
-            "hsl({}, {:.0}%, {:.0}%)",
-            h.round() as i64,
-            s2 * 100.0,
-            l_out * 100.0
-        ));
+        tmp
+    } else {
+        // 本地封面路径（资料库封面缓存、远程封面落盘路径等）直接读盘，毫秒级返回
+        let p = std::path::Path::new(raw);
+        if !p.is_file() {
+            return Ok(vec![]);
+        }
+        std::fs::read(p).unwrap_or_default()
+    };
+
+    if buf.is_empty() {
+        return Ok(vec![]);
+    }
+    let out = extract_palette_from_bytes(&buf)?;
+    if !out.is_empty() {
+        if let Ok(mut g) = cache.lock() {
+            let (map, order) = &mut *g;
+            if !map.contains_key(raw) {
+                order.push(raw.to_string());
+                while order.len() > 128 {
+                    let old = order.remove(0);
+                    map.remove(&old);
+                }
+            }
+            map.insert(raw.to_string(), out.clone());
+        }
     }
     Ok(out)
 }

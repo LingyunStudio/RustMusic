@@ -237,13 +237,23 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
     : "";
   const theme = useStore((s) => s.theme);
 
+  // 取色直接走 Rust 后端（支持本地封面路径与远程 HTTP(S) 链接），彻底避开 Windows WebView2
+  // 下 http://asset.localhost 导致 canvas 跨域污染、调色板始终为空的问题
+  const paletteSource = rawCover
+    ? isRemote
+      ? remoteLocal || rawCover
+      : rawCover
+    : "";
+
   const [palette, setPalette] = useState<string[]>([]);
-  const adaptive = palette.length >= 2 ? lyricAdaptiveColors(palette, theme) : null;
+  const adaptive = palette.length >= 1 ? lyricAdaptiveColors(palette, theme) : null;
   const lyricVars = (adaptive?.vars ?? {}) as React.CSSProperties;
   const scrim = adaptive?.scrim ?? "";
+  const meshColors = adaptive?.mesh ?? [];
+  const hasDynamicBg = meshColors.length >= 2 && !!adaptive?.baseBg;
 
   useEffect(() => {
-    if (!coverUrl) {
+    if (!paletteSource) {
       setPalette([]);
       return;
     }
@@ -251,37 +261,38 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
     const getPalette = async () => {
       try {
         let colors: string[] = [];
-        if (/^https?:\/\/(?!asset\.)/.test(coverUrl)) {
-          try {
-            colors = await api.extractCoverPalette(coverUrl);
-          } catch {
-            colors = [];
-          }
-          if (colors.length < 2) colors = await extractPalette(coverUrl, 4);
-        } else {
+        try {
+          colors = await api.extractCoverPalette(paletteSource);
+        } catch {
+          colors = [];
+        }
+        if (colors.length < 1 && coverUrl) {
           colors = await extractPalette(coverUrl, 4);
         }
-        if (alive) setPalette(colors);
+        if (alive && colors.length > 0) setPalette(colors);
       } catch {
-        if (alive) setPalette([]);
+        // 保留上一帧调色板或回退默认底，避免切歌闪烁
       }
     };
     getPalette();
     return () => {
       alive = false;
     };
-  }, [coverUrl]);
+  }, [paletteSource, coverUrl]);
 
   if (!current) return null;
 
   return (
     <div
-      className="absolute inset-0 z-40 anim-np overflow-hidden"
-      style={{ background: "var(--bg)", ...(lyricVars as React.CSSProperties) }}
+      className="absolute inset-0 z-40 anim-np overflow-hidden transition-colors duration-700"
+      style={{
+        background: hasDynamicBg ? adaptive.baseBg : "var(--bg)",
+        ...(lyricVars as React.CSSProperties),
+      }}
     >
-      {/* 背景：封面取色的流动渐变 */}
+      {/* 背景：封面取色的智能流动渐变（深色沉浸浓郁 / 浅色清透粉彩） */}
       <div className="absolute inset-0 overflow-hidden">
-        {palette.length < 2 && (
+        {!hasDynamicBg && (
           <div
             className="absolute inset-0 transition-colors duration-1000"
             style={{
@@ -290,42 +301,42 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
             }}
           />
         )}
-        {palette.length >= 2 && (
+        {hasDynamicBg && (
           <>
             <div
-              className="absolute -inset-[25%] dynamic-gradient-layer"
+              className="absolute -inset-[25%] dynamic-gradient-layer transition-opacity duration-700"
               style={{
-                background: `conic-gradient(from 0deg at 30% 35%, ${palette[0]}, ${palette[1] ?? palette[0]}, ${palette[2] ?? palette[0]}, ${palette[3] ?? palette[1] ?? palette[0]}, ${palette[0]})`,
-                opacity: 0.55,
-                filter: "blur(120px) saturate(1.35)",
-                animation: "slowSpin 40s linear infinite",
+                background: `conic-gradient(from 0deg at 32% 38%, ${meshColors[0]}, ${meshColors[1]}, ${meshColors[2] ?? meshColors[0]}, ${meshColors[3] ?? meshColors[1]}, ${meshColors[0]})`,
+                opacity: theme === "light" ? 0.62 : 0.72,
+                filter: theme === "light" ? "blur(115px) saturate(1.18)" : "blur(115px) saturate(1.32)",
+                animation: "slowSpin 42s linear infinite",
               }}
             />
             <div
               className="absolute rounded-full"
               style={{
-                background: `radial-gradient(circle at center, ${palette[0]} 0%, transparent 62%)`,
-                width: "56%",
-                height: "52%",
-                left: "4%",
-                top: "-8%",
+                background: `radial-gradient(circle at center, ${adaptive.blobs[0]} 0%, transparent 64%)`,
+                width: "60%",
+                height: "56%",
+                left: "2%",
+                top: "-10%",
                 filter: "blur(85px)",
                 animation: "blobDrift 17s ease-in-out infinite",
-                ["--blob-a" as string]: 0.4,
+                ["--blob-a" as string]: theme === "light" ? 0.48 : 0.44,
               }}
             />
             <div
               className="absolute rounded-full"
               style={{
-                background: `radial-gradient(circle at center, ${palette[1]} 0%, transparent 62%)`,
-                width: "52%",
-                height: "48%",
-                left: "48%",
-                top: "46%",
+                background: `radial-gradient(circle at center, ${adaptive.blobs[1]} 0%, transparent 64%)`,
+                width: "56%",
+                height: "52%",
+                left: "44%",
+                top: "44%",
                 filter: "blur(95px)",
                 animation: "blobDrift 21s ease-in-out infinite",
                 animationDelay: "-7s",
-                ["--blob-a" as string]: 0.35,
+                ["--blob-a" as string]: theme === "light" ? 0.44 : 0.38,
               }}
             />
           </>
@@ -334,7 +345,9 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
           className="absolute inset-0"
           style={{
             background:
-              "radial-gradient(ellipse 130% 110% at 50% 45%, transparent 55%, var(--vignette) 100%)",
+              theme === "light"
+                ? "radial-gradient(ellipse 130% 110% at 50% 45%, transparent 52%, rgba(255,255,255,0.22) 100%)"
+                : "radial-gradient(ellipse 130% 110% at 50% 45%, transparent 50%, rgba(4,6,10,0.48) 100%)",
           }}
         />
       </div>
@@ -674,7 +687,7 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
               aria-hidden
               className="absolute inset-0 pointer-events-none"
               style={{
-                background: `radial-gradient(ellipse 50% 50% at 50% 50%, ${scrim} 0%, transparent 100%)`,
+                background: `radial-gradient(ellipse 75% 65% at 50% 50%, ${scrim} 0%, transparent 100%)`,
               }}
             />
           )}
