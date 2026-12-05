@@ -3,6 +3,8 @@ import {
   Clock3,
   Cloud,
   Download,
+  Folder,
+  FolderOpen,
   Heart,
   Library,
   ListChecks,
@@ -22,10 +24,12 @@ import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "../store";
 import { useI18n } from "../i18n";
+import { api } from "../api";
 import Logo from "./Logo";
 import SkinPicker from "./SkinPicker";
 import { ConfirmModal, InputModal, PlaylistDownloadConfirmModal } from "./Dialogs";
 import { clampMenuPos } from "../utils";
+import { countTracksInFolder } from "../utils/libraryFolders";
 import { useDragList } from "../hooks/useDragList";
 import type { ViewName } from "../types";
 
@@ -47,8 +51,14 @@ export default function Sidebar() {
 
   const view = useStore((s) => s.view);
   const viewParam = useStore((s) => s.viewParam);
+  const activeFolderKey = useStore((s) => s.activeFolderKey);
   const setView = useStore((s) => s.setView);
+  const openFolderView = useStore((s) => s.openFolderView);
   const playlists = useStore((s) => s.playlists);
+  const pinnedFolders = useStore((s) => s.pinnedFolders);
+  const unpinFolderFromPlaylists = useStore((s) => s.unpinFolderFromPlaylists);
+  const renamePinnedFolder = useStore((s) => s.renamePinnedFolder);
+  const convertFolderToPlaylist = useStore((s) => s.convertFolderToPlaylist);
   const scan = useStore((s) => s.scan);
   const tracks = useStore((s) => s.tracks);
   const likedOnline = useStore((s) => s.likedOnline);
@@ -73,9 +83,18 @@ export default function Sidebar() {
   const [menu, setMenu] = useState<{ x: number; y: number; id: number } | null>(
     null
   );
+  const [folderMenu, setFolderMenu] = useState<{
+    x: number;
+    y: number;
+    key: string;
+  } | null>(null);
   const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(
     null
   );
+  const [renamingFolder, setRenamingFolder] = useState<{
+    key: string;
+    name: string;
+  } | null>(null);
   // 右键删除二次确认：第一次点"删除"只置位，再点"确认删除"才真删
   const [confirmDel, setConfirmDel] = useState<number | null>(null);
   const [skinOpen, setSkinOpen] = useState(false);
@@ -92,6 +111,15 @@ export default function Sidebar() {
     () => tracks.filter((t) => t.liked).length + likedOnline.length,
     [tracks, likedOnline]
   );
+
+  // 已固定到播放列表区的本地目录实时曲目数
+  const pinnedCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const f of pinnedFolders) {
+      m.set(f.key, countTracksInFolder(tracks, f.path));
+    }
+    return m;
+  }, [pinnedFolders, tracks]);
 
   return (
     <aside
@@ -447,7 +475,7 @@ export default function Sidebar() {
               </div>
             );
           })}
-          {!playlists.length && (
+          {!playlists.length && !pinnedFolders.length && (
             <button
               onClick={() => setPlModalOpen(true)}
               className={
@@ -460,6 +488,102 @@ export default function Sidebar() {
             >
               {tr("+ 创建播放列表", "+ New Playlist")}
             </button>
+          )}
+
+          {/* 用户从资料库添加到播放列表区的本地目录（实时同步该目录下歌曲） */}
+          {pinnedFolders.length > 0 && (
+            <>
+              {playlists.length > 0 && (
+                <div
+                  className={
+                    isSkeuo
+                      ? "my-1.5 mx-2 border-t border-[var(--sk-divider)] shadow-[0_1px_0_var(--sk-divider-hi)]"
+                      : "my-1.5 mx-2.5 border-t border-[var(--line)]"
+                  }
+                />
+              )}
+              {pinnedFolders.map((f) => {
+                const active = view === "folder" && activeFolderKey === f.key;
+                const count = pinnedCounts.get(f.key) ?? 0;
+                return (
+                  <div
+                    key={f.key}
+                    role="button"
+                    tabIndex={-1}
+                    title={tr(
+                      `本地目录：${f.path}（右键可重命名/打开/移出）`,
+                      `Local folder: ${f.path} (right-click for options)`
+                    )}
+                    onClick={() => {
+                      if (!batchMode) openFolderView(f.key);
+                    }}
+                    onContextMenu={(ev) => {
+                      if (batchMode) return;
+                      ev.preventDefault();
+                      setFolderMenu({ x: ev.clientX, y: ev.clientY, key: f.key });
+                    }}
+                    className={
+                      isSkeuo
+                        ? `nav-item relative h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] transition-all cursor-pointer ${
+                            batchMode ? "opacity-45 pointer-events-none" : ""
+                          } ${
+                            active
+                              ? "text-[var(--ink)] font-semibold"
+                              : "text-[var(--ink-2)] hover:text-[var(--ink)]"
+                          }`
+                        : isLiquid
+                        ? `nav-item relative h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
+                            batchMode ? "opacity-45 pointer-events-none" : ""
+                          } ${
+                            active
+                              ? "bg-[var(--shade-strong)] text-[var(--ink)] font-medium"
+                              : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                          }`
+                        : `nav-item relative h-10 pl-3 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
+                            batchMode ? "opacity-45 pointer-events-none" : ""
+                          } ${
+                            active
+                              ? "bg-[var(--shade-strong)] text-[var(--ink)]"
+                              : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                          }`
+                    }
+                    style={
+                      isSkeuo && active
+                        ? {
+                            background: "var(--sk-pressed-bg)",
+                            border: "1px solid var(--sk-pressed-border)",
+                            boxShadow: "var(--sk-pressed-shadow)",
+                          }
+                        : undefined
+                    }
+                  >
+                    {active ? (
+                      <FolderOpen
+                        size={isSkeuo ? 14 : 15}
+                        className={
+                          isSkeuo || isLiquid
+                            ? "text-[var(--accent-strong)] shrink-0"
+                            : "text-[var(--accent)] shrink-0"
+                        }
+                      />
+                    ) : (
+                      <Folder
+                        size={isSkeuo ? 14 : 15}
+                        className="text-[var(--ink-3)] shrink-0"
+                      />
+                    )}
+                    <span className="truncate">{f.name}</span>
+                    <span
+                      className={`ml-auto ${
+                        isSkeuo || isLiquid ? "text-[11px]" : "text-[11.5px]"
+                      } text-[var(--ink-3)] tabular-nums`}
+                    >
+                      {count}
+                    </span>
+                  </div>
+                );
+              })}
+            </>
           )}
         </div>
       </div>
@@ -709,6 +833,79 @@ export default function Sidebar() {
           )}
         </p>
       </ConfirmModal>
+
+      <InputModal
+        open={renamingFolder != null}
+        title={tr("重命名目录显示名", "Rename Folder Label")}
+        initialValue={renamingFolder?.name}
+        confirmText={tr("保存", "Save")}
+        onClose={() => setRenamingFolder(null)}
+        onConfirm={(name) => {
+          if (renamingFolder) renamePinnedFolder(renamingFolder.key, name);
+        }}
+      />
+
+      {/* 播放列表区固定目录的右键菜单 */}
+      {folderMenu &&
+        createPortal(
+          <div
+            className={`fixed z-[75] w-[176px] glass-strong ${
+              isLiquid ? "!rounded-2xl" : "rounded-xl"
+            } p-1.5 shadow-2xl anim-menu border border-[var(--line)]`}
+            style={(() => {
+              const p = clampMenuPos(folderMenu.x, folderMenu.y, 176, 165);
+              return { left: p.x, top: p.y };
+            })()}
+            onMouseDown={(ev) => ev.stopPropagation()}
+            onMouseLeave={() => setFolderMenu(null)}
+          >
+            <button
+              className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
+              onClick={() => {
+                const f = pinnedFolders.find((x) => x.key === folderMenu.key);
+                if (f) setRenamingFolder({ key: f.key, name: f.name });
+                setFolderMenu(null);
+              }}
+            >
+              <Pencil size={13} className="text-[var(--ink-3)]" />
+              {tr("重命名显示名", "Rename Label")}
+            </button>
+            <button
+              className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
+              onClick={() => {
+                const f = pinnedFolders.find((x) => x.key === folderMenu.key);
+                if (f) void convertFolderToPlaylist(f.path, f.name);
+                setFolderMenu(null);
+              }}
+            >
+              <ListMusic size={13} className="text-[var(--ink-3)]" />
+              {tr("另存为普通歌单", "Save as Playlist")}
+            </button>
+            <button
+              className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
+              onClick={() => {
+                const f = pinnedFolders.find((x) => x.key === folderMenu.key);
+                if (f) api.openFolder(f.path).catch((e) => toast(String(e), "error"));
+                setFolderMenu(null);
+              }}
+            >
+              <FolderOpen size={13} className="text-[var(--ink-3)]" />
+              {tr("打开所在目录", "Open Folder")}
+            </button>
+            <div className="my-1 border-t border-[var(--line)]" />
+            <button
+              className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[#e0533f] hover:bg-[var(--shade-strong)] text-left"
+              onClick={() => {
+                unpinFolderFromPlaylists(folderMenu.key);
+                setFolderMenu(null);
+              }}
+            >
+              <Trash2 size={13} />
+              {tr("移出播放列表区", "Remove from Playlists")}
+            </button>
+          </div>,
+          document.body
+        )}
 
       <PlaylistDownloadConfirmModal
         open={dlPlaylistTarget != null}

@@ -324,6 +324,7 @@ export type ViewName =
   | "kugou"
   | "settings"
   | "playlist"
+  | "folder"
   | "artist"
   | "album";
 
@@ -468,4 +469,14 @@ export interface BatchDownloadState {
   currentTitle: string;
   /** 节流等待 / 限流冷却等状态提示，空串表示正在下载当前曲 */
   statusText: string;
+}
+
+/** 用户添加到侧边栏“播放列表”区的本地目录（实时同步该目录及子目录下的本地歌曲） */
+export interface PinnedFolder {
+  /** 规范化目录路径键（用于去重与前缀匹配） */
+  key: string;
+  /** 原始目录完整路径（打开文件管理器 / tooltip 用） */
+  path: string;
+  /** 侧边栏展示名称（默认目录名，可单独重命名而不改磁盘目录） */
+  name: string;
 }

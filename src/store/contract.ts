@@ -15,6 +15,7 @@ import type {
   LyricsPayload,
   NeteaseTrack,
   OnlineDownloadRow,
+  PinnedFolder,
   QqSong,
   KgSong,
   Playlist,
@@ -55,10 +56,16 @@ export interface Store {
 
   view: ViewName;
   viewParam: number;
+  /** 当前打开的“播放列表区本地目录”规范化键（view = "folder" 时有效） */
+  activeFolderKey: string;
+  /** 资料库页当前选中的目录分类键（null = 全部歌曲） */
+  libraryFolderKey: string | null;
+  /** 资料库左侧目录分类栏显隐偏好（null = 检测到子目录时自动展开） */
+  libraryFolderRailOpen: boolean | null;
   /** 歌手/专辑详情页的名称（view = artist/album 时有效） */
   detailName: string;
   /** 详情页回退栈：openDetailPage 压入来源视图，popDetailPage 弹出恢复 */
-  viewHistory: { view: ViewName; viewParam: number; detailName: string }[];
+  viewHistory: { view: ViewName; viewParam: number; detailName: string; activeFolderKey?: string }[];
   /** 在线曲库推荐视图（随便听听/榜单/每日推荐/私人FM），按源存放：
    *  放 store 里保证跳转歌手/专辑页后返回时还原当时的推荐列表 */
   onlineRec: Record<OnlineSource, OnlineRecState | null>;
@@ -186,6 +193,9 @@ export interface Store {
   toast(msg: string, type?: Toast["type"]): number;
   dismissToast(id: number): void;
   setView(v: ViewName, param?: number): void;
+  openFolderView(key: string): void;
+  setLibraryFolderKey(key: string | null): void;
+  setLibraryFolderRailOpen(open: boolean): void;
   setOnlineRec(source: OnlineSource, rec: OnlineRecState | null): void;
   pushOnlineNav(source: OnlineSource, snap: OnlineNavSnapshot): void;
   /** 弹出栈顶快照；栈空返回 null */
@@ -481,6 +491,13 @@ export interface Store {
   /** “资料库 / 我喜欢”当前激活的排序方式（localStorage 持久化；最近播放不持久化） */
   listSort: Record<SortableList, ListSortPref>;
   setListSort(list: SortableList, key: SortKey, dir: 1 | -1): void;
+  /** 用户添加到侧边栏“播放列表”区的自定义本地目录（localStorage 持久化，实时同步目录曲目） */
+  pinnedFolders: PinnedFolder[];
+  pinFolderToPlaylists(path: string, name?: string): void;
+  unpinFolderFromPlaylists(key: string): void;
+  renamePinnedFolder(key: string, name: string): void;
+  /** 将指定本地目录内的歌曲另存为一个可自由编辑的普通播放列表 */
+  convertFolderToPlaylist(path: string, name: string): Promise<void>;
   /** 播放列表条目手动排序（按 rowid 序列重写 position） */
   reorderPlaylist(pid: number, rowids: number[]): Promise<void>;
   /** 侧边栏播放列表手动排序（按 id 序列重写 sort_pos，乐观更新本地 state） */

@@ -208,6 +208,7 @@ export default function App() {
   const ready = useStore((s) => s.ready);
   const view = useStore((s) => s.view);
   const viewParam = useStore((s) => s.viewParam);
+  const activeFolderKey = useStore((s) => s.activeFolderKey);
   const queueOpen = useStore((s) => s.queueOpen);
   const nowPlayingOpen = useStore((s) => s.nowPlayingOpen);
   const fullscreen = useStore((s) => s.fullscreen);
@@ -438,8 +439,12 @@ export default function App() {
               播放按钮组）固有宽度 ~880px，被压更窄时标题会挤成竖排换行；
               列表页头部另有 flex-wrap 优雅降级。窗口更窄时这里横向滚动兜底 */}
           <main className="flex-1 min-w-[880px] min-h-0 flex flex-col relative overflow-x-auto">
-            <div key={view + viewParam} className="flex-1 min-h-0 flex flex-col anim-view">
+            <div
+              key={view === "folder" ? `folder:${activeFolderKey}` : `${view}:${viewParam}`}
+              className="flex-1 min-h-0 flex flex-col anim-view"
+            >
               {view === "library" && <LibraryView mode="library" />}
+              {view === "folder" && <LibraryView mode="folder" folderKey={activeFolderKey} />}
               {view === "liked" && <LibraryView mode="liked" />}
               {view === "recent" && <LibraryView mode="recent" />}
               {view === "playlist" && <PlaylistDetail id={viewParam} />}

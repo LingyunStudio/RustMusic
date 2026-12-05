@@ -2,11 +2,13 @@
 import type { StateCreator } from "zustand";
 import { api } from "../api";
 import { tr } from "../i18n";
-import type { ListSortPref, SortableList, SortKey } from "../types";
+import type { ListSortPref, PinnedFolder, SortableList, SortKey } from "../types";
+import { dirBaseName, isTrackInFolder, normalizeDirPath } from "../utils/libraryFolders";
 import type { Store } from "./contract";
 import { jsonEq } from "./util";
 
 const LIST_SORT_STORAGE_KEY = "rustmusic.listSort";
+const PINNED_FOLDERS_STORAGE_KEY = "rustmusic.pinnedFolders";
 const VALID_SORT_KEYS: ReadonlySet<SortKey> = new Set([
   "manual",
   "added",
@@ -55,6 +57,41 @@ function saveListSort(next: Record<SortableList, ListSortPref>) {
   }
 }
 
+function loadPinnedFolders(): PinnedFolder[] {
+  try {
+    const raw = localStorage.getItem(PINNED_FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const out: PinnedFolder[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const path = typeof item.path === "string" ? item.path.trim() : "";
+      if (!path) continue;
+      const key = normalizeDirPath(path);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const name =
+        typeof item.name === "string" && item.name.trim()
+          ? item.name.trim()
+          : dirBaseName(path);
+      out.push({ key, path, name });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function savePinnedFolders(list: PinnedFolder[]) {
+  try {
+    localStorage.setItem(PINNED_FOLDERS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // localStorage 不可用时仅本次会话生效
+  }
+}
+
 type Fields = Pick<
   Store,
   | "playlists"
@@ -62,6 +99,11 @@ type Fields = Pick<
   | "manualOrderLoaded"
   | "listSort"
   | "setListSort"
+  | "pinnedFolders"
+  | "pinFolderToPlaylists"
+  | "unpinFolderFromPlaylists"
+  | "renamePinnedFolder"
+  | "convertFolderToPlaylist"
   | "refreshPlaylists"
   | "createPlaylist"
   | "deletePlaylist"
@@ -96,6 +138,69 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
     };
     set({ listSort: next });
     saveListSort(next);
+  },
+  /** 用户添加到侧边栏“播放列表”区的自定义本地目录 */
+  pinnedFolders: loadPinnedFolders(),
+  pinFolderToPlaylists(path, name) {
+    const cleanPath = path.trim();
+    const key = normalizeDirPath(cleanPath);
+    if (!key) return;
+    const prev = get().pinnedFolders;
+    const exists = prev.find((f) => f.key === key);
+    if (exists) {
+      get().toast(
+        tr(`目录「${exists.name}」已在播放列表区中`, `Folder "${exists.name}" is already in Playlists`),
+        "info"
+      );
+      return;
+    }
+    const label = (name?.trim() || dirBaseName(cleanPath)) || cleanPath;
+    const next = [...prev, { key, path: cleanPath, name: label }];
+    set({ pinnedFolders: next });
+    savePinnedFolders(next);
+    get().toast(
+      tr(`已将目录「${label}」添加到播放列表区`, `Added folder "${label}" to Playlists`),
+      "success"
+    );
+  },
+  unpinFolderFromPlaylists(key) {
+    const prev = get().pinnedFolders;
+    const target = prev.find((f) => f.key === key);
+    if (!target) return;
+    const next = prev.filter((f) => f.key !== key);
+    set({ pinnedFolders: next });
+    savePinnedFolders(next);
+    if (get().view === "folder" && get().activeFolderKey === key) {
+      set({ view: "library", activeFolderKey: "" });
+    }
+    get().toast(
+      tr(`已从播放列表区移出「${target.name}」`, `Removed folder "${target.name}" from Playlists`),
+      "info"
+    );
+  },
+  renamePinnedFolder(key, name) {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const next = get().pinnedFolders.map((f) =>
+      f.key === key ? { ...f, name: trimmed } : f
+    );
+    set({ pinnedFolders: next });
+    savePinnedFolders(next);
+  },
+  async convertFolderToPlaylist(path, name) {
+    const key = normalizeDirPath(path);
+    const ids = get()
+      .tracks.filter((t) => !t.missing && isTrackInFolder(t.path, key))
+      .map((t) => t.id);
+    if (!ids.length) {
+      get().toast(tr("该目录下暂无可添加的歌曲", "No tracks found in this folder"), "info");
+      return;
+    }
+    const label = (name.trim() || dirBaseName(path)) || tr("目录歌单", "Folder Playlist");
+    const pid = await get().createPlaylist(label);
+    if (pid >= 0) {
+      await get().addTracksToPlaylist(pid, ids);
+    }
   },
   async refreshPlaylists() {
     try {

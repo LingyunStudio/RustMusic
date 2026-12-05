@@ -37,6 +37,9 @@ type Fields = Pick<
   | "ready"
   | "view"
   | "viewParam"
+  | "activeFolderKey"
+  | "libraryFolderKey"
+  | "libraryFolderRailOpen"
   | "detailName"
   | "detailSource"
   | "viewHistory"
@@ -76,6 +79,9 @@ type Fields = Pick<
   | "toast"
   | "dismissToast"
   | "setView"
+  | "openFolderView"
+  | "setLibraryFolderKey"
+  | "setLibraryFolderRailOpen"
   | "setOnlineRec"
   | "pushOnlineNav"
   | "popOnlineNav"
@@ -229,6 +235,16 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   ready: false,
   view: "library",
   viewParam: 0,
+  activeFolderKey: "",
+  libraryFolderKey: null,
+  libraryFolderRailOpen: (() => {
+    try {
+      const v = localStorage.getItem("rustmusic.libraryFolderRailOpen");
+      if (v === "1") return true;
+      if (v === "0") return false;
+    } catch {}
+    return null;
+  })(),
   detailName: "",
   // 歌手/专辑详情页的音源上下文：从哪个音源的曲目点进来，就把该源结果排在最前
   detailSource: null as "netease" | "qq" | "kugou" | null,
@@ -681,6 +697,21 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     set({ view: v, viewParam: param, search: "" });
   },
 
+  openFolderView(key) {
+    set({ view: "folder", viewParam: 0, activeFolderKey: key, search: "" });
+  },
+
+  setLibraryFolderKey(key) {
+    set({ libraryFolderKey: key });
+  },
+
+  setLibraryFolderRailOpen(open) {
+    set({ libraryFolderRailOpen: open });
+    try {
+      localStorage.setItem("rustmusic.libraryFolderRailOpen", open ? "1" : "0");
+    } catch {}
+  },
+
   setOnlineRec(source, rec) {
     set((s) => ({ onlineRec: { ...s.onlineRec, [source]: rec } }));
   },
@@ -738,8 +769,13 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       search: "",
       viewHistory: [
         ...s.viewHistory.slice(-9),
-        // 记录 detailName：详情页可以嵌套跳转（歌手页→专辑页），返回时名字也要还原
-        { view: s.view, viewParam: s.viewParam, detailName: s.detailName },
+        // 记录 detailName 与 activeFolderKey：详情页跳转返回时原样还原来源视图
+        {
+          view: s.view,
+          viewParam: s.viewParam,
+          detailName: s.detailName,
+          activeFolderKey: s.activeFolderKey,
+        },
       ],
     }));
   },
@@ -752,6 +788,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         view: prev.view,
         viewParam: prev.viewParam,
         detailName: prev.detailName,
+        activeFolderKey: prev.activeFolderKey ?? "",
         viewHistory: s.viewHistory.slice(0, -1),
       };
     });
