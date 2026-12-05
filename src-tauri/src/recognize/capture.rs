@@ -41,7 +41,7 @@ pub struct CaptureTick {
     pub has_signal: bool,
 }
 
-/// 将多声道 f32/i16 采样降混为单声道并线性重采样到 16kHz i16
+/// 将单声道 f32 采样重采样到 16kHz i16（降采样时带汉宁窗低通抗混叠滤波，避免高频折叠污染指纹频谱）
 pub fn downmix_and_resample_to_16k(
     mono_f32: &[f32],
     src_rate: u32,
@@ -60,14 +60,51 @@ pub fn downmix_and_resample_to_16k(
     }
     let step = (src_rate as f64) / (TARGET_SAMPLE_RATE as f64);
     let len = mono_f32.len();
-    while *frac_pos < len as f64 {
-        let i0 = *frac_pos as usize;
-        let frac = *frac_pos - (i0 as f64);
-        let s0 = mono_f32[i0];
-        let s1 = if i0 + 1 < len { mono_f32[i0 + 1] } else { s0 };
-        let v = s0 + (s1 - s0) * (frac as f32);
-        out.push((v.clamp(-1.0, 1.0) * 32767.0).round() as i16);
-        *frac_pos += step;
+    let est = ((len as f64) / step).ceil() as usize + 1;
+    out.reserve(est);
+
+    if step > 1.05 {
+        // 降采样（如 44.1kHz / 48kHz / 96kHz → 16kHz）：用截断汉宁窗 sinc 核做抗混叠低通滤波
+        // 截止频率 0.45 / step（对应 7.2kHz），半宽 3 * ceil(step) 足够抑制 8kHz 以上混叠
+        let half_w = ((step * 2.5).ceil() as isize).clamp(3, 16);
+        let cutoff = 0.45 / step;
+        while *frac_pos < len as f64 {
+            let center = *frac_pos;
+            let i_center = center.floor() as isize;
+            let mut acc = 0.0f64;
+            let mut wsum = 0.0f64;
+            for d in -half_w..=half_w {
+                let idx = (i_center + d).clamp(0, (len - 1) as isize) as usize;
+                let x = (i_center + d) as f64 - center;
+                let norm = x / (half_w as f64 + 1.0);
+                if norm.abs() >= 1.0 {
+                    continue;
+                }
+                let sinc = if x.abs() < 1e-9 {
+                    2.0 * cutoff
+                } else {
+                    (2.0 * std::f64::consts::PI * cutoff * x).sin()
+                        / (std::f64::consts::PI * x)
+                };
+                let win = 0.5 * (1.0 + (std::f64::consts::PI * norm).cos());
+                let w = sinc * win;
+                acc += (mono_f32[idx] as f64) * w;
+                wsum += w;
+            }
+            let v = if wsum.abs() > 1e-9 { acc / wsum } else { 0.0 };
+            out.push((v.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+            *frac_pos += step;
+        }
+    } else {
+        while *frac_pos < len as f64 {
+            let i0 = *frac_pos as usize;
+            let frac = *frac_pos - (i0 as f64);
+            let s0 = mono_f32[i0];
+            let s1 = if i0 + 1 < len { mono_f32[i0 + 1] } else { s0 };
+            let v = s0 + (s1 - s0) * (frac as f32);
+            out.push((v.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+            *frac_pos += step;
+        }
     }
     *frac_pos -= len as f64;
 }
@@ -303,8 +340,12 @@ where
 
         let recent = &pcm_16k[got_new_start..];
         let level = rms_level(recent);
-        let has_signal = level > 0.03;
-        if has_signal {
+        let has_signal = level > 0.025;
+        if active_samples == 0 && !has_signal {
+            // 尚未检测到有效声音：丢弃前导静音（例如先点识曲再切去点播放，或空闲音频流输出全零），
+            // 避免前导静音稀释前几秒的指纹特征窗口
+            pcm_16k.truncate(got_new_start);
+        } else if has_signal {
             active_samples += recent.len();
         }
         got_new_start = pcm_16k.len();

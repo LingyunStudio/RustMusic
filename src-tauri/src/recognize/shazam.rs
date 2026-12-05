@@ -43,7 +43,7 @@ fn hanning_window() -> Vec<f64> {
 }
 
 /// 原地基-2 Cooley-Tukey FFT（N 必须为 2 的幂；2048 点单帧 < 0.1ms）
-fn fft_in_place(re: &mut [f64], im: &mut [f64]) {
+pub(crate) fn fft_in_place(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     // 位反转重排
     let mut j = 0usize;
@@ -105,6 +105,26 @@ fn crc32_ieee(data: &[u8]) -> u32 {
     !crc
 }
 
+/// 对 16kHz PCM 做自动增益归一化（AGC）：
+/// 低音量系统回录或 5.1/7.1 声道降混后信号偏小时，放大到合理幅度，
+/// 避免 Shazam 的 `1/64` 能量门槛漏检真实音乐峰值。
+fn normalize_pcm_16k(samples: &[i16]) -> Vec<i16> {
+    let peak = samples
+        .iter()
+        .map(|&s| (s as i32).abs())
+        .max()
+        .unwrap_or(0);
+    // 静音或极微弱底噪不放大；音量已足够大（>= 12000）也不做多余缩放
+    if peak < 120 || peak >= 12_000 {
+        return samples.to_vec();
+    }
+    let gain = (24_000.0 / (peak as f64)).min(24.0);
+    samples
+        .iter()
+        .map(|&s| ((s as f64) * gain).clamp(-32767.0, 32767.0).round() as i16)
+        .collect()
+}
+
 /// 从 16kHz 单声道 i16 PCM 生成 Shazam `.sig` Base64 Data URI 与采样时长（毫秒）
 pub fn build_signature_uri(samples_16k: &[i16]) -> Result<(String, u64, usize), String> {
     if samples_16k.len() < TARGET_SAMPLE_RATE as usize {
@@ -112,11 +132,13 @@ pub fn build_signature_uri(samples_16k: &[i16]) -> Result<(String, u64, usize), 
     }
     // 最多取 12 秒（Shazam 单次签名上限约 12 秒）
     let max_samples = (TARGET_SAMPLE_RATE as usize) * 12;
-    let slice = if samples_16k.len() > max_samples {
+    let raw_slice = if samples_16k.len() > max_samples {
         &samples_16k[samples_16k.len() - max_samples..]
     } else {
         samples_16k
     };
+    let normalized = normalize_pcm_16k(raw_slice);
+    let slice = normalized.as_slice();
 
     let window = hanning_window();
     let mut ring_pcm = vec![0i16; FFT_SIZE];
@@ -331,8 +353,32 @@ fn rand_uuid_v4() -> String {
     )
 }
 
-/// 将 16kHz 单声道 PCM 音频发送至 Shazam 发现接口进行曲目识别
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Shazam 全局限流冷却时间戳（Unix 秒）：避免高频触发 Apple 429
+static SHAZAM_NEXT_ALLOWED_SECS: AtomicU64 = AtomicU64::new(0);
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 当前是否处于 Shazam 冷却期
+pub fn is_rate_limited() -> bool {
+    unix_now_secs() < SHAZAM_NEXT_ALLOWED_SECS.load(Ordering::Acquire)
+}
+
+/// 将 16kHz 单声道 PCM 音频发送至 Shazam 发现接口进行曲目识别（带 429 冷却保护）
 pub fn recognize_pcm_16k(samples_16k: &[i16]) -> Result<Option<RecognizedMeta>, String> {
+    let now_s = unix_now_secs();
+    if now_s < SHAZAM_NEXT_ALLOWED_SECS.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    // 正常请求间隔至少 12 秒，避免被 Apple 风控
+    SHAZAM_NEXT_ALLOWED_SECS.store(now_s + 12, Ordering::Release);
+
     let (uri, sample_ms, total_peaks) = build_signature_uri(samples_16k)?;
     let uuid1 = rand_uuid_v4();
     let uuid2 = rand_uuid_v4();
@@ -354,7 +400,7 @@ pub fn recognize_pcm_16k(samples_16k: &[i16]) -> Result<Option<RecognizedMeta>, 
         "geolocation": {},
     });
     let payload = serde_json::to_string(&body).map_err(|e| e.to_string())?;
-    let resp = crate::net::shared_agent()
+    let resp = match crate::net::shared_agent()
         .post(&url)
         .set("Content-Type", "application/json")
         .set("Content-Language", "zh-CN")
@@ -364,13 +410,22 @@ pub fn recognize_pcm_16k(samples_16k: &[i16]) -> Result<Option<RecognizedMeta>, 
         )
         .timeout(Duration::from_secs(12))
         .send_string(&payload)
-        .map_err(|e| {
+    {
+        Ok(r) => r,
+        Err(ureq::Error::Status(429, _)) => {
+            // 遭遇 429：进入 5 分钟冷却并静默降级，避免反复报错打扰用户
+            SHAZAM_NEXT_ALLOWED_SECS.store(unix_now_secs() + 300, Ordering::Release);
+            eprintln!("[recognize] shazam HTTP 429, entering 5m cooldown");
+            return Ok(None);
+        }
+        Err(e) => {
             let msg = crate::net::sanitize_err(&e);
-            crate::i18n::pick(
+            return Err(crate::i18n::pick(
                 format!("识曲服务请求失败：{msg}"),
                 format!("Recognition service request failed: {msg}"),
-            )
-        })?;
+            ));
+        }
+    };
     let text = resp.into_string().map_err(|e| e.to_string())?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
         crate::i18n::pick(

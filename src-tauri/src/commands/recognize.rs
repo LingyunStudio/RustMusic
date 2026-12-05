@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::recognize::{self, CaptureMode, RecognizeResult, RecognizedMeta};
+use crate::recognize::{self, CaptureMode, RecognizeHit, RecognizeResult};
 use crate::AppState;
 
 static SESSION_GEN: AtomicU64 = AtomicU64::new(0);
@@ -68,10 +68,14 @@ fn run_recognize_session(
     let state = app.state::<AppState>();
     let netease_cookie = crate::credentials::get("netease_music_u");
 
-    // 后台渐进式识别通道：4.5s / 8.5s 触发提前识曲，命中即刻停止采集（最快 ~5 秒出结果）
-    let matched: Arc<Mutex<Option<RecognizedMeta>>> = Arc::new(Mutex::new(None));
+    // 后台渐进式识别通道（网易云 AFP 主引擎）：
+    // 3.5s / 6.5s / 9.5s 渐进探测，命中即刻停止采集（最快 ~3.5 秒出结果）；
+    // 整个会话最多在 9.5s 或结束兜底触发 1 次 Shazam，彻底杜绝高频 429 限流。
+    let matched: Arc<Mutex<Option<RecognizeHit>>> = Arc::new(Mutex::new(None));
     let probe_busy = Arc::new(AtomicBool::new(false));
-    let mut next_probe_samples: usize = 16_000 * 4 + 8_000; // 4.5s
+    let shazam_tried = Arc::new(AtomicBool::new(false));
+    let mut next_probe_samples: usize = 16_000 * 3 + 8_000; // 3.5s（对应网易云 3s/4s 档位）
+    let mut probe_round: u32 = 0;
     let mut last_probe_err: Option<String> = None;
     let probe_err_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
@@ -110,13 +114,16 @@ fn run_recognize_session(
             if samples.len() >= next_probe_samples
                 && !probe_busy.swap(true, Ordering::AcqRel)
             {
-                next_probe_samples += 16_000 * 4; // 下一次 8.5s
+                probe_round += 1;
+                next_probe_samples += 16_000 * 3; // 3.5s -> 6.5s -> 9.5s
+                // 仅在第 3 轮（9.5s，网易云仍未命中时）才允许触发一次 Shazam 兜底
+                let allow_shazam = probe_round >= 3 && !shazam_tried.swap(true, Ordering::AcqRel);
                 let snapshot = samples.to_vec();
                 let m_clone = matched.clone();
                 let b_clone = probe_busy.clone();
                 let e_clone = probe_err_slot.clone();
                 std::thread::spawn(move || {
-                    match recognize::recognize_pcm_16k(&snapshot) {
+                    match recognize::recognize_pcm_16k(&snapshot, allow_shazam) {
                         Ok(Some(hit)) => {
                             *m_clone.lock().unwrap() = Some(hit);
                         }
@@ -137,8 +144,8 @@ fn run_recognize_session(
         return Err(crate::i18n::pick("已取消识曲", "Recognition cancelled").into());
     }
 
-    // 等待在途提前探针结束（最多 2 秒），看是否已命中
-    let wait_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    // 等待在途提前探针结束（最多 2.5 秒），看是否已命中
+    let wait_deadline = std::time::Instant::now() + Duration::from_millis(2500);
     while probe_busy.load(Ordering::Acquire) && std::time::Instant::now() < wait_deadline {
         if matched.lock().unwrap().is_some() || stop.load(Ordering::Acquire) {
             break;
@@ -146,14 +153,14 @@ fn run_recognize_session(
         std::thread::sleep(Duration::from_millis(30));
     }
 
-    let mut final_meta = matched.lock().unwrap().take();
+    let mut final_hit = matched.lock().unwrap().take();
     if let Ok(mut e) = probe_err_slot.lock() {
         last_probe_err = e.take();
     }
 
     let captured_ms = ((pcm.len() as u64) * 1000) / (recognize::shazam::TARGET_SAMPLE_RATE as u64);
 
-    if final_meta.is_none() {
+    if final_hit.is_none() {
         if pcm.len() < 16_000 * 2 || peak_active_ms < 800 {
             return Err(match mode {
                 CaptureMode::Loopback => crate::i18n::pick(
@@ -177,15 +184,24 @@ fn run_recognize_session(
                 "hasSignal": true,
             }),
         );
-        match recognize::recognize_pcm_16k(&pcm) {
-            Ok(Some(hit)) => final_meta = Some(hit),
+        // 最终尝试：用完整 12 秒音频跑网易云 AFP；若本次会话尚未用过 Shazam，再允许一次 Shazam 兜底
+        let allow_shazam = !shazam_tried.swap(true, Ordering::AcqRel);
+        match recognize::recognize_pcm_16k(&pcm, allow_shazam) {
+            Ok(Some(hit)) => final_hit = Some(hit),
             Ok(None) => {}
             Err(e) => last_probe_err = Some(e),
         }
+        // 若完整 12 秒仍未命中且片段较长，补试最后 6 秒（官方 6s 黄金窗口，避开前奏静音或切歌过渡）
+        if final_hit.is_none() && pcm.len() > 16_000 * 7 {
+            let tail_6s = &pcm[pcm.len() - 16_000 * 6..];
+            if let Ok(Some(hit)) = recognize::recognize_pcm_16k(tail_6s, false) {
+                final_hit = Some(hit);
+            }
+        }
     }
 
-    let recognized = match final_meta {
-        Some(m) => m,
+    let hit = match final_hit {
+        Some(h) => h,
         None => {
             if let Some(err) = last_probe_err {
                 return Err(err);
@@ -207,16 +223,20 @@ fn run_recognize_session(
             "elapsedMs": captured_ms,
             "activeMs": peak_active_ms,
             "hasSignal": true,
-            "recognized": recognized,
+            "recognized": hit.meta,
         }),
     );
 
     let _ = state;
-    let (netease, qq, kugou) =
-        recognize::match_sources(&recognized, sources, netease_cookie.as_deref());
+    let (netease, qq, kugou) = recognize::match_sources(
+        &hit.meta,
+        hit.direct_netease.as_ref(),
+        sources,
+        netease_cookie.as_deref(),
+    );
 
     Ok(RecognizeResult {
-        recognized,
+        recognized: hit.meta,
         netease,
         qq,
         kugou,
