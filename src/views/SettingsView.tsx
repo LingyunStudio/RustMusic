@@ -341,7 +341,7 @@ export default function SettingsView() {
           className={`${sectionClass} min-[1300px]:col-span-2`}
         >
           <h2 className="text-[14.5px] font-semibold mb-3.5">{tr("通用", "General")}</h2>
-          <div className="flex flex-wrap items-center gap-x-10 gap-y-3">
+          <div className="flex flex-col min-[1180px]:flex-row min-[1180px]:items-center gap-y-3 min-[1180px]:gap-x-6">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className={labelClass}>
                 {tr("界面语言", "Language")}
@@ -377,6 +377,11 @@ export default function SettingsView() {
                 ))}
               </div>
             </div>
+            <div
+              aria-hidden
+              className="h-px w-full min-[1180px]:h-6 min-[1180px]:w-px shrink-0 rounded-full"
+              style={{ background: "color-mix(in srgb, var(--ink-3) 26%, transparent)" }}
+            />
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className={labelClass}>
                 {tr("关闭窗口时", "On Close")}
@@ -1333,7 +1338,7 @@ export default function SettingsView() {
           className={`${sectionClass} min-[1300px]:col-span-2`}
         >
           <h2 className="text-[14.5px] font-semibold mb-3">{tr("关于与更新", "About & Updates")}</h2>
-          <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+          <div className="flex flex-col min-[1180px]:flex-row min-[1180px]:items-center gap-y-3 min-[1180px]:gap-x-6">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className={labelClass}>
                 {tr("当前版本", "Version")}
@@ -1354,6 +1359,11 @@ export default function SettingsView() {
                 {tr("检查更新", "Check for Updates")}
               </button>
             </div>
+            <div
+              aria-hidden
+              className="h-px w-full min-[1180px]:h-6 min-[1180px]:w-px shrink-0 rounded-full"
+              style={{ background: "color-mix(in srgb, var(--ink-3) 26%, transparent)" }}
+            />
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className={labelClass}>
                 {tr("自动检查", "Auto Check")}
