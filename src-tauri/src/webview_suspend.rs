@@ -7,33 +7,40 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::AppState;
 
-pub(crate) fn show_main(app: &AppHandle) {
-    let was_suspended = app
-        .state::<AppState>()
-        .webview_suspended
-        .load(Ordering::SeqCst);
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        if !was_suspended {
+fn reveal_main_on_ui_thread(app: &AppHandle) {
+    let app2 = app.clone();
+    // 在主 UI 线程顺序执行 unminimize → show → set_focus：
+    // tao 在 Windows 上对 show/unminimize 走异步投递，而 set_focus 同步读取
+    // WindowFlags::VISIBLE/MINIMIZED；若从后台线程依次调用，set_focus 会读到
+    // 过期的隐藏/最小化标记并静默跳过置前。放回主线程后三步同步顺序生效。
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app2.get_webview_window("main") {
+            let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();
         }
+    });
+}
+
+pub(crate) fn show_main(app: &AppHandle) {
+    let was_suspended = app
+        .try_state::<AppState>()
+        .map(|st| st.webview_suspended.load(Ordering::SeqCst))
+        .unwrap_or(false);
+    if !was_suspended {
+        reveal_main_on_ui_thread(app);
+        return;
     }
-    if was_suspended {
-        // 先恢复 WebView（Resume + SetIsVisible(true)），再延迟显示窗口：
-        // 恢复后的前几帧合成器/毛玻璃背景/封面图需要重新采样渲染，
-        // 直接 show 会看到 1~2 帧过渡画面（闪屏）。等渲染稳定后再显示，
-        // 过渡帧发生在窗口不可见期间，用户看不到。
-        resume_main_webview(app, true);
-        let app2 = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
-            if let Some(w) = app2.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-        });
-    }
+    // 先恢复 WebView（Resume + SetIsVisible(true)），再延迟显示窗口：
+    // 恢复后的前几帧合成器/毛玻璃背景/封面图需要重新采样渲染，
+    // 直接 show 会看到 1~2 帧过渡画面（闪屏）。等渲染稳定后再显示，
+    // 过渡帧发生在窗口不可见期间，用户看不到。
+    resume_main_webview(app, true);
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        reveal_main_on_ui_thread(&app2);
+    });
 }
 /// 挂起主窗口 WebView（WebView2 TrySuspend）：托盘隐藏时冻结并释放渲染进程内存。
 /// 音频由后端 rodio 播放，不依赖 WebView，挂起不影响播放。

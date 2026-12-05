@@ -20,6 +20,7 @@ mod qq;
 mod qrc;
 #[cfg(test)]
 mod quality_audit;
+mod single_instance;
 mod smtc;
 mod streaming;
 mod symdec;
@@ -74,6 +75,12 @@ fn is_virtual_machine() -> bool {
 }
 
 fn main() {
+    // 单实例检查放在最早期：已有实例运行时直接唤醒它并退出，
+    // 不拉起 WebView / 数据库 / 音频引擎，彻底避免多开与窗口闪烁
+    let Some(instance_guard) = single_instance::InstanceGuard::acquire() else {
+        return;
+    };
+
     // WebKitGTK 2.4x 默认的 DMABUF 渲染器在虚拟机（vmwgfx）等无 DMA-BUF
     // 支持的显卡驱动上整窗黑屏（界面与音频均正常，仅画面不绘制）。
     // 未显式设置时禁用它，回退旧渲染路径；真机有 DMABUF 支持时两种路径
@@ -164,7 +171,7 @@ fn main() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             // Linux：部分窗口管理器（KWin 等）对启动期映射的窗口按"启动时最小化"
             // 处理（焦窃取防护）；配置里窗口 visible=false，setup 完成后显式
@@ -325,6 +332,14 @@ fn main() {
             commands::spawn_qq_keepalive(handle.clone());
 
             setup_tray(&handle)?;
+
+            // AppState 与主窗口均已就绪，开启单实例唤醒监听并把守卫交给 Tauri 托管至进程退出
+            let wake_handle = handle.clone();
+            instance_guard.start_watcher(move || {
+                webview_suspend::show_main(&wake_handle);
+            });
+            app.manage(instance_guard);
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -495,21 +510,24 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // macOS 关闭窗口是隐藏（关闭行为=托盘）；Dock 图标始终存在，
-            // 点它就应当把隐藏的主窗口唤回来，否则只能从菜单栏托盘菜单进入
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen {
-                has_visible_windows,
-                ..
-            } = event
-            {
-                if !has_visible_windows {
-                    webview_suspend::show_main(app);
+            match event {
+                // macOS 关闭窗口是隐藏（关闭行为=托盘）；Dock 图标始终存在，
+                // 点它就应当把隐藏的主窗口唤回来，否则只能从菜单栏托盘菜单进入
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen {
+                    has_visible_windows,
+                    ..
+                } => {
+                    if !has_visible_windows {
+                        webview_suspend::show_main(app);
+                    }
                 }
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = (app, event);
+                tauri::RunEvent::Exit => {
+                    if let Some(guard) = app.try_state::<single_instance::InstanceGuard>() {
+                        guard.cleanup();
+                    }
+                }
+                _ => {}
             }
         });
 }
