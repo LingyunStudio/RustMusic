@@ -100,13 +100,13 @@ export default function ShortcutsSection({
 
   return (
     <section style={{ ["--row-idx" as string]: rowIdx }} className={sectionClass}>
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2">
-          <Keyboard size={15} className="text-[var(--ink-2)]" />
-          <h2 className="text-[14.5px] font-semibold">{tr("快捷键", "Keyboard Shortcuts")}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3">
+        <div className="flex items-center gap-2 shrink-0">
+          <Keyboard size={15} className="text-[var(--ink-2)] shrink-0" />
+          <h2 className="text-[14.5px] font-semibold whitespace-nowrap">{tr("快捷键", "Keyboard Shortcuts")}</h2>
         </div>
         <button
-          className="btn-secondary !py-1 !px-2.5 !text-[12px] flex items-center gap-1.5"
+          className="btn-secondary !py-1 !px-2.5 !text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           disabled={!anyCustom}
           onClick={() => {
             setRecordingId(null);
@@ -122,7 +122,7 @@ export default function ShortcutsSection({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
         {SHORTCUT_LIST.map((item) => {
           const combo = map[item.id];
           const isRec = recordingId === item.id;
@@ -132,9 +132,9 @@ export default function ShortcutsSection({
           return (
             <div
               key={item.id}
-              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl transition-colors ${rowBgClass}`}
+              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl transition-colors min-w-0 ${rowBgClass}`}
             >
-              <span className="text-[12.5px] text-[var(--ink)] truncate">
+              <span className="text-[12.5px] text-[var(--ink)] truncate min-w-0">
                 {tr(item.zh, item.en)}
               </span>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -146,7 +146,7 @@ export default function ShortcutsSection({
                     "点击录制新快捷键（Esc 取消，Backspace 清除）",
                     "Click to record shortcut (Esc to cancel, Backspace to clear)"
                   )}
-                  className={`min-w-[82px] h-7 px-2.5 rounded-lg text-[11.5px] flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                  className={`min-w-[82px] h-7 px-2.5 rounded-lg text-[11.5px] flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     isRec
                       ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent)] font-medium animate-pulse"
                       : isSkeuo

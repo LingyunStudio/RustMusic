@@ -908,6 +908,8 @@ html[data-ui="skeuo"] .skeuo-pill {
   border-radius: 8px;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--ink-2);
   background: linear-gradient(180deg, rgba(255, 248, 236, 0.05) 0%, rgba(255, 248, 236, 0.015) 100%);
   border: 1px solid rgba(255, 248, 236, 0.08);
@@ -1227,7 +1229,9 @@ html[data-ui="skeuo"] .skeuo-switch.active .skeuo-switch-thumb {
 /* 7) 分段选择底槽（.skeuo-segmented） */
 html[data-ui="skeuo"] .skeuo-segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  max-width: 100%;
   padding: 3px;
   border-radius: 10px;
   background: var(--sk-groove-bg);
@@ -1240,6 +1244,8 @@ html[data-ui="skeuo"] .skeuo-segmented-btn {
   border-radius: 7px;
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--ink-2);
   transition: all 0.15s ease;
   border: 1px solid transparent;
