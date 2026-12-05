@@ -54,7 +54,7 @@ interface TrackListProps {
   onPlayMerged?: (idx: number) => void;
 }
 
-export type SortKey = "manual" | "title" | "artist" | "album" | "duration" | "added";
+export type { SortKey } from "../types";
 
 type MergedRow =
   | { type: "local"; t: TrackMeta }

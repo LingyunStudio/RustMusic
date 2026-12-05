@@ -10,6 +10,7 @@ import type {
   BiliFollow,
   DownloadState,
   Folder,
+  ListSortPref,
   LyricsPayload,
   NeteaseTrack,
   QqSong,
@@ -18,6 +19,8 @@ import type {
   QueueItem,
   RepeatMode,
   ScanState,
+  SortableList,
+  SortKey,
   SourceItem,
   Toast,
   TrackMeta,
@@ -466,7 +469,12 @@ export interface Store {
   saveManualOrder(list: "library" | "liked", keys: string[]): Promise<void>;
   /** 手动序号缓存（list → row_key → pos；排序时用，0 = 无记录排最后） */
   manualOrder: Record<string, Record<string, number>>;
+  /** 各列表的手动序号是否已从 SQLite 加载完成（防启动竞态下误判为空并覆盖） */
+  manualOrderLoaded: Record<string, boolean>;
   loadManualOrder(list: "library" | "liked"): Promise<void>;
+  /** “资料库 / 我喜欢”当前激活的排序方式（localStorage 持久化；最近播放不持久化） */
+  listSort: Record<SortableList, ListSortPref>;
+  setListSort(list: SortableList, key: SortKey, dir: 1 | -1): void;
   /** 播放列表条目手动排序（按 rowid 序列重写 position） */
   reorderPlaylist(pid: number, rowids: number[]): Promise<void>;
   /** 侧边栏播放列表手动排序（按 id 序列重写 sort_pos，乐观更新本地 state） */

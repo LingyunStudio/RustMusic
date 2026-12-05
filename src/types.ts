@@ -428,3 +428,14 @@ export interface Toast {
   msg: string;
   type: "info" | "error" | "success";
 }
+
+/** 资料库 / 我喜欢 / 最近播放的排序键 */
+export type SortKey = "manual" | "title" | "artist" | "album" | "duration" | "added";
+
+/** 需要持久化排序偏好的列表视图（最近播放保持时间线语义，不持久化） */
+export type SortableList = "library" | "liked";
+
+export interface ListSortPref {
+  key: SortKey;
+  dir: 1 | -1;
+}

@@ -2,13 +2,66 @@
 import type { StateCreator } from "zustand";
 import { api } from "../api";
 import { tr } from "../i18n";
+import type { ListSortPref, SortableList, SortKey } from "../types";
 import type { Store } from "./contract";
 import { jsonEq } from "./util";
+
+const LIST_SORT_STORAGE_KEY = "rustmusic.listSort";
+const VALID_SORT_KEYS: ReadonlySet<SortKey> = new Set([
+  "manual",
+  "added",
+  "title",
+  "artist",
+  "album",
+  "duration",
+]);
+const DEFAULT_LIST_SORT: ListSortPref = { key: "added", dir: -1 };
+
+function normalizeListSortPref(raw: unknown): ListSortPref {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_LIST_SORT };
+  const rec = raw as Record<string, unknown>;
+  const key =
+    typeof rec.key === "string" && VALID_SORT_KEYS.has(rec.key as SortKey)
+      ? (rec.key as SortKey)
+      : DEFAULT_LIST_SORT.key;
+  const dir: 1 | -1 = rec.dir === 1 ? 1 : -1;
+  return { key, dir };
+}
+
+function loadListSort(): Record<SortableList, ListSortPref> {
+  try {
+    const raw = localStorage.getItem(LIST_SORT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      return {
+        library: normalizeListSortPref(parsed?.library),
+        liked: normalizeListSortPref(parsed?.liked),
+      };
+    }
+  } catch {
+    // 损坏或隐私模式不可用时回落默认排序
+  }
+  return {
+    library: { ...DEFAULT_LIST_SORT },
+    liked: { ...DEFAULT_LIST_SORT },
+  };
+}
+
+function saveListSort(next: Record<SortableList, ListSortPref>) {
+  try {
+    localStorage.setItem(LIST_SORT_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // localStorage 不可用时仅本次会话生效
+  }
+}
 
 type Fields = Pick<
   Store,
   | "playlists"
   | "manualOrder"
+  | "manualOrderLoaded"
+  | "listSort"
+  | "setListSort"
   | "refreshPlaylists"
   | "createPlaylist"
   | "deletePlaylist"
@@ -33,6 +86,17 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
   playlists: [],
   /** 手动排序序号缓存：{ list → row_key → pos } */
   manualOrder: {},
+  manualOrderLoaded: {},
+  /** “资料库 / 我喜欢”各自独立的当前排序方式（跨页与重启持久化） */
+  listSort: loadListSort(),
+  setListSort(list, key, dir) {
+    const next: Record<SortableList, ListSortPref> = {
+      ...get().listSort,
+      [list]: { key, dir },
+    };
+    set({ listSort: next });
+    saveListSort(next);
+  },
   async refreshPlaylists() {
     try {
       const playlists = await api.listPlaylists();
@@ -215,9 +279,15 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
   async loadManualOrder(list) {
     try {
       const map = await api.getManualOrder(list);
-      set((s) => ({ manualOrder: { ...s.manualOrder, [list]: map } }));
+      set((s) => ({
+        manualOrder: { ...s.manualOrder, [list]: map },
+        manualOrderLoaded: { ...s.manualOrderLoaded, [list]: true },
+      }));
     } catch {
       // 静默：无排序记录时按默认排序展示
+      set((s) => ({
+        manualOrderLoaded: { ...s.manualOrderLoaded, [list]: true },
+      }));
     }
   },
 

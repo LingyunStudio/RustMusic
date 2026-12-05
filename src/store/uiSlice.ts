@@ -582,12 +582,22 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     try {
       // 本地数据与登录态分离：任一在线 status 失败（cookie 损坏等）不该让
       // tracks/playlists 全空——此前 Promise.all 一损俱损，应用呈现“空资料库”
-      const [settings, tracks, folders, playlists, sources] = await Promise.all([
+      const [
+        settings,
+        tracks,
+        folders,
+        playlists,
+        sources,
+        manualLibrary,
+        manualLiked,
+      ] = await Promise.all([
         api.getSettings(),
         api.listTracks(),
         api.listFolders(),
         api.listPlaylists(),
         api.listSources(),
+        api.getManualOrder("library").catch(() => ({} as Record<string, number>)),
+        api.getManualOrder("liked").catch(() => ({} as Record<string, number>)),
       ]);
       const langPref = normalizeLanguagePref(settings.language);
       setLanguagePref(langPref);
@@ -615,6 +625,8 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         folders,
         playlists,
         sources,
+        manualOrder: { library: manualLibrary, liked: manualLiked },
+        manualOrderLoaded: { library: true, liked: true },
         neteaseLoggedIn: neteaseStatus.loggedIn,
         neteaseNickname: neteaseStatus.nickname,
         qqLoggedIn: qqStatus.loggedIn,
@@ -640,8 +652,6 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       if (neteaseStatus.loggedIn) get().neteaseSyncLikes();
       get().refreshLikedOnline();
       get().refreshRecentOnline();
-      get().loadManualOrder("library");
-      get().loadManualOrder("liked");
     } catch (e) {
       set({ ready: true });
       get().toast(tr(`初始化失败：${e}`, `Initialization failed: ${e}`), "error");

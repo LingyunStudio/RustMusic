@@ -83,9 +83,11 @@ export default function LibraryView({ mode }: { mode: Mode }) {
   const recentOnline = useStore((s) => s.recentOnline);
   const playEntries = useStore((s) => s.playEntries);
   const manualOrder = useStore((s) => s.manualOrder);
+  const manualOrderLoaded = useStore((s) => s.manualOrderLoaded);
+  const listSort = useStore((s) => s.listSort);
+  const setListSort = useStore((s) => s.setListSort);
   const rowKeyOf = useStore((s) => s.rowKeyOf);
   const saveManualOrder = useStore((s) => s.saveManualOrder);
-  const loadManualOrder = useStore((s) => s.loadManualOrder);
   // 批量操作（本地 + 在线条目统一处理）
   const addToPlaylist = useStore((s) => s.addToPlaylist);
   const addTracksToPlaylist = useStore((s) => s.addTracksToPlaylist);
@@ -108,9 +110,15 @@ export default function LibraryView({ mode }: { mode: Mode }) {
   const [newPlName, setNewPlName] = useState("");
   // “创建并添加”进行中：双击会创建两个同名歌单（后端不按名去重）
   const [creatingPl, setCreatingPl] = useState(false);
-  // 默认排序“添加时间”（资料库=入库顺序；最近播放/我喜欢=列表时间，本地与在线归并）
-  const [sortKey, setSortKey] = useState<SortKey>("added");
-  const [dir, setDir] = useState<1 | -1>(-1);
+  // 默认排序“添加时间”（资料库=入库顺序；最近播放/我喜欢=列表时间，本地与在线归并）。
+  // 资料库与我喜欢各自独立持久化当前排序；最近播放保持时间线语义，切页/重启回到最新播放优先
+  const [recentSort, setRecentSort] = useState<{ key: SortKey; dir: 1 | -1 }>({
+    key: "added",
+    dir: -1,
+  });
+  const activeSort = mode === "recent" ? recentSort : listSort[mode];
+  const sortKey = activeSort.key;
+  const dir = activeSort.dir;
   // 搜索防抖：每键击全表三字段过滤在万级曲库下是 15 万次字符串分配，
   // 180ms 合并到最后一击（输入框本身不受影响）
   const [debouncedSearch, setDebouncedSearch] = useState(search);
@@ -520,36 +528,37 @@ export default function LibraryView({ mode }: { mode: Mode }) {
     saveManualOrder(orderList, without);
   };
 
-  // 首次切入“手动排序”且无历史记录时预填当前显示顺序（否则第一拖只存 2 行）
-  const [manualSeeded, setManualSeeded] = useState(false);
-  useEffect(() => {
-    if (!manualActive || manualSeeded || dragRows.length === 0) return;
-    setManualSeeded(true);
-    if (Object.keys(manualMap).length === 0) {
-      saveManualOrder(
-        orderList,
-        dragRows.map((r) =>
-          r.type === "local"
-            ? rowKeyOf({ kind: "local", trackId: r.t.id })
-            : rowKeyOf({ kind: r.e.kind, onlineId: r.e.onlineId })
-        )
-      );
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [manualActive, manualSeeded, dragRows]);
-
-  // 切回其他排序时不再重复预填（下次再切手动排序重新判断即可）
-  useEffect(() => {
-    if (!manualActive && manualSeeded) setManualSeeded(false);
-  }, [manualActive, manualSeeded]);
-
   const onSort = (k: SortKey) => {
     if (k === sortKey) {
-      if (k !== "manual") setDir((d) => (d === 1 ? -1 : 1));
+      if (k !== "manual") {
+        const nextDir: 1 | -1 = dir === 1 ? -1 : 1;
+        if (mode === "recent") setRecentSort({ key: k, dir: nextDir });
+        else setListSort(mode, k, nextDir);
+      }
       return;
     }
-    setSortKey(k);
-    setDir(k === "title" || k === "artist" || k === "album" ? 1 : -1);
+    // 切入手动排序时退出批量多选（手动模式下批量按钮会被禁用）
+    if (k === "manual" && batchMode) {
+      setBatchMode(false);
+      setSel(new Set());
+    }
+    // 首次切入“手动排序”且尚无历史手动序：以当前排序下的全量序列作为初始基准，
+    // 避免首次点击列表跳序；若已有历史手动序则直接恢复，绝不覆盖
+    if (
+      k === "manual" &&
+      mode !== "recent" &&
+      manualOrderLoaded[orderList] &&
+      Object.keys(manualMap).length === 0 &&
+      allRows.length > 0
+    ) {
+      const baseline = [...allRows].sort(
+        (a, b) => (sortKey === "manual" ? 1 : dir) * rowCmp(a, b)
+      );
+      saveManualOrder(orderList, baseline.map(keyOfRow));
+    }
+    const nextDir: 1 | -1 = k === "title" || k === "artist" || k === "album" ? 1 : -1;
+    if (mode === "recent") setRecentSort({ key: k, dir: nextDir });
+    else setListSort(mode, k, nextDir);
   };
 
   const headerContent = (
