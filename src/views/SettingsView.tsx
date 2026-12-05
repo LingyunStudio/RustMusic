@@ -321,7 +321,7 @@ export default function SettingsView() {
             : "px-6 pt-5 pb-[96px]"
       }`}
     >
-      <div className="w-full max-w-[1440px] mx-auto">
+      <div className="w-full max-w-[820px] min-[1300px]:max-w-[1440px] min-[1300px]:mx-auto">
       <h1
         className={
           isLiquid
@@ -333,8 +333,8 @@ export default function SettingsView() {
         {tr("设置", "Settings")}
       </h1>
 
-      {/* 宽屏/全屏双列均衡排版（两列独立纵向堆叠避免行高差留白），窄屏自动回落单列；快捷键底部通栏三列 */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+      {/* 宽屏/全屏（>=1300px）双列均衡排版，默认 1280 及更窄窗口保持单列；快捷键与关于更新固定在底部 */}
+      <div className="grid grid-cols-1 min-[1300px]:grid-cols-2 gap-4 items-start">
         <div className="flex flex-col gap-4 min-w-0">
         {/* 通用 */}
         <section style={{ ["--row-idx" as string]: 0 }} className={sectionClass}>
@@ -899,73 +899,6 @@ export default function SettingsView() {
             )}
           </p>
         </section>
-
-        {/* 关于与更新 */}
-        <section style={{ ["--row-idx" as string]: 4 }} className={sectionClass}>
-          <h2 className="text-[14.5px] font-semibold mb-3">{tr("关于与更新", "About & Updates")}</h2>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <span className={labelClass}>
-              {tr("当前版本", "Version")}
-            </span>
-            <span className="text-[12.5px] text-[var(--ink)] tabular-nums whitespace-nowrap">
-              {appVersion ? `v${appVersion}` : "…"}
-            </span>
-            <button
-              className="btn-secondary !py-1.5 !px-3 whitespace-nowrap shrink-0"
-              onClick={checkForUpdate}
-              disabled={checkingUpdate}
-            >
-              {checkingUpdate ? (
-                <Loader2 size={12.5} className="animate-spin" />
-              ) : (
-                <RefreshCw size={12.5} />
-              )}
-              {tr("检查更新", "Check for Updates")}
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3">
-            <span className={labelClass}>
-              {tr("自动检查", "Auto Check")}
-            </span>
-            {isSkeuo ? (
-              <button
-                className={`skeuo-switch shrink-0 ${autoUpdate ? "active" : ""}`}
-                onClick={() => setAutoUpdate(!autoUpdate)}
-                title={
-                  autoUpdate
-                    ? tr("关闭自动检查更新", "Disable auto update check")
-                    : tr("开启自动检查更新", "Enable auto update check")
-                }
-              >
-                <span className="skeuo-switch-thumb" />
-              </button>
-            ) : (
-              <button
-                className={`relative w-10 h-[22px] rounded-full shrink-0 transition-colors ${
-                  autoUpdate ? "bg-[var(--accent)]" : "bg-[var(--shade-strong)]"
-                }`}
-                onClick={() => setAutoUpdate(!autoUpdate)}
-                title={
-                  autoUpdate
-                    ? tr("关闭自动检查更新", "Disable auto update check")
-                    : tr("开启自动检查更新", "Enable auto update check")
-                }
-              >
-                <span
-                  className={`absolute top-[3px] w-4 h-4 rounded-full bg-white shadow transition-all ${
-                    autoUpdate ? "left-[21px]" : "left-[3px]"
-                  }`}
-                />
-              </button>
-            )}
-            <span className="text-[11.5px] text-[var(--ink-3)] min-w-[200px] flex-1 leading-snug">
-              {tr(
-                "启动时自动检测 GitHub 上的新版本",
-                "Automatically check GitHub releases on startup"
-              )}
-            </span>
-          </div>
-        </section>
         </div>
 
         {/* 右列：播放 + 均衡器 + 输出设备 + 缓存 */}
@@ -1380,7 +1313,7 @@ export default function SettingsView() {
         </div>
 
         {/* 快捷键（宽屏底部通栏三列，充分利用全屏空间） */}
-        <div className="xl:col-span-2 min-w-0">
+        <div className="min-[1300px]:col-span-2 min-w-0">
           <ShortcutsSection
             sectionClass={sectionClass}
             isSkeuo={isSkeuo}
@@ -1388,6 +1321,78 @@ export default function SettingsView() {
             rowIdx={5}
           />
         </div>
+
+        {/* 关于与更新（始终固定在最底部） */}
+        <section
+          style={{ ["--row-idx" as string]: 6 }}
+          className={`${sectionClass} min-[1300px]:col-span-2`}
+        >
+          <h2 className="text-[14.5px] font-semibold mb-3">{tr("关于与更新", "About & Updates")}</h2>
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className={labelClass}>
+                {tr("当前版本", "Version")}
+              </span>
+              <span className="text-[12.5px] text-[var(--ink)] tabular-nums whitespace-nowrap">
+                {appVersion ? `v${appVersion}` : "…"}
+              </span>
+              <button
+                className="btn-secondary !py-1.5 !px-3 whitespace-nowrap shrink-0"
+                onClick={checkForUpdate}
+                disabled={checkingUpdate}
+              >
+                {checkingUpdate ? (
+                  <Loader2 size={12.5} className="animate-spin" />
+                ) : (
+                  <RefreshCw size={12.5} />
+                )}
+                {tr("检查更新", "Check for Updates")}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className={labelClass}>
+                {tr("自动检查", "Auto Check")}
+              </span>
+              {isSkeuo ? (
+                <button
+                  className={`skeuo-switch shrink-0 ${autoUpdate ? "active" : ""}`}
+                  onClick={() => setAutoUpdate(!autoUpdate)}
+                  title={
+                    autoUpdate
+                      ? tr("关闭自动检查更新", "Disable auto update check")
+                      : tr("开启自动检查更新", "Enable auto update check")
+                  }
+                >
+                  <span className="skeuo-switch-thumb" />
+                </button>
+              ) : (
+                <button
+                  className={`relative w-10 h-[22px] rounded-full shrink-0 transition-colors ${
+                    autoUpdate ? "bg-[var(--accent)]" : "bg-[var(--shade-strong)]"
+                  }`}
+                  onClick={() => setAutoUpdate(!autoUpdate)}
+                  title={
+                    autoUpdate
+                      ? tr("关闭自动检查更新", "Disable auto update check")
+                      : tr("开启自动检查更新", "Enable auto update check")
+                  }
+                >
+                  <span
+                    className={`absolute top-[3px] w-4 h-4 rounded-full bg-white shadow transition-all ${
+                      autoUpdate ? "left-[21px]" : "left-[3px]"
+                    }`}
+                  />
+                </button>
+              )}
+              <span className="text-[11.5px] text-[var(--ink-3)] min-w-[200px] flex-1 leading-snug">
+                {tr(
+                  "启动时自动检测 GitHub 上的新版本",
+                  "Automatically check GitHub releases on startup"
+                )}
+              </span>
+            </div>
+          </div>
+        </section>
       </div>
 
       <div className="text-[11.5px] text-[var(--ink-3)] px-1 pt-4 pb-2">
