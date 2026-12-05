@@ -40,6 +40,9 @@ pub struct OnlineSaveReq {
     pub sq_hash: String,
     #[serde(default)]
     pub super_hash: String,
+    /// 可选保存子目录（歌单批量下载自动建子目录时传入；仅允许单级安全目录名）
+    #[serde(default)]
+    pub sub_dir: Option<String>,
 }
 
 fn save_dir(state: &State<AppState>) -> std::path::PathBuf {
@@ -64,6 +67,160 @@ fn sanitize_filename(s: &str) -> String {
         .collect::<String>()
         .trim_matches(|c: char| c.is_whitespace() || c == '.')
         .to_string()
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let upper = name.trim().to_ascii_uppercase();
+    let stem = upper.split('.').next().unwrap_or(&upper);
+    matches!(
+        stem,
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// 歌单名清洗为合法的单级子目录名（去非法字符、折叠连续空白、限长、规避 Windows 保留设备名）
+fn sanitize_dir_name(raw: &str) -> String {
+    let cleaned = sanitize_filename(raw);
+    let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut name: String = collapsed.chars().take(80).collect();
+    name = name
+        .trim_matches(|c: char| c.is_whitespace() || c == '.')
+        .to_string();
+    if name.is_empty() {
+        name = crate::i18n::pick("未命名歌单", "Untitled Playlist").to_string();
+    }
+    if is_windows_reserved_name(&name) {
+        name.push('_');
+    }
+    name
+}
+
+/// 校验前端传入的 `sub_dir` 仅为安全单级相对目录名，严防路径穿越
+fn validate_sub_dir(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.chars().any(|c| c.is_control())
+        || is_windows_reserved_name(trimmed)
+    {
+        return Err(crate::i18n::pick("无效的下载子目录名称", "Invalid download subfolder name").into());
+    }
+    Ok(trimmed.to_string())
+}
+
+/// 在下载根目录下为歌单原子分配不重名的子目录：
+/// 若 `歌单名` 已存在（Windows 大小写不敏感），依次顺延为 `歌单名 (2)`、`歌单名 (3)`…
+fn allocate_unique_subdir(
+    base: &std::path::Path,
+    playlist_name: &str,
+) -> Result<(String, std::path::PathBuf), String> {
+    std::fs::create_dir_all(base).map_err(|e| {
+        crate::i18n::pick(
+            format!("创建下载目录失败: {e}"),
+            format!("Failed to create download folder: {e}"),
+        )
+    })?;
+    let stem = sanitize_dir_name(playlist_name);
+
+    // 预扫描现有同级目录名，辅助大小写不敏感判重；真正落盘用 create_dir 原子排重
+    let existing: std::collections::HashSet<String> = std::fs::read_dir(base)
+        .ok()
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .map(|s| {
+                    if cfg!(windows) {
+                        s.to_lowercase()
+                    } else {
+                        s
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    for idx in 1u32..=999 {
+        let candidate = if idx == 1 {
+            stem.clone()
+        } else {
+            format!("{stem} ({idx})")
+        };
+        let key = if cfg!(windows) {
+            candidate.to_lowercase()
+        } else {
+            candidate.clone()
+        };
+        let target = base.join(&candidate);
+        if existing.contains(&key) || target.exists() {
+            continue;
+        }
+        match std::fs::create_dir(&target) {
+            Ok(()) => return Ok((candidate, target)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(crate::i18n::pick(
+                    format!("创建歌单下载子目录失败: {e}"),
+                    format!("Failed to create playlist download subfolder: {e}"),
+                ))
+            }
+        }
+    }
+    Err(crate::i18n::pick(
+        "同名下载子目录数量过多，请先清理下载目录",
+        "Too many duplicate download subfolders; please clean up the download folder",
+    )
+    .into())
+}
+
+/// 为歌单批量下载准备唯一子目录（同名歌单自动顺延编号），返回子目录名与完整路径
+#[tauri::command]
+pub async fn prepare_playlist_download_dir(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<serde_json::Value, String> {
+    let base = save_dir(&state);
+    let (sub_dir, full_path) = allocate_unique_subdir(&base, &name)?;
+    Ok(json!({
+        "subDir": sub_dir,
+        "fullPath": crate::library::norm_path(&full_path),
+    }))
+}
+
+/// 批量下载取消或全部失败时清理空子目录（remove_dir 仅在目录完全为空时删除，非空静默保留）
+#[tauri::command]
+pub async fn cleanup_empty_download_subdir(
+    state: State<'_, AppState>,
+    sub_dir: String,
+) -> Result<(), String> {
+    let safe = validate_sub_dir(&sub_dir)?;
+    let target = save_dir(&state).join(safe);
+    let _ = std::fs::remove_dir(target);
+    Ok(())
 }
 
 /// 收藏在线歌曲到“我喜欢”（轻量引用，不下载；播放时按权益取链接）
@@ -220,9 +377,13 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
         _ => return Err(crate::i18n::pick("未知音源类型", "Unknown audio source type").into()),
     };
 
-    // 2) 下载到保存目录：先写 .part 临时文件，成功后原子改名——
+    // 2) 下载到保存目录（可选落入歌单子目录）：先写 .part 临时文件，成功后原子改名——
     //    直接 create 目标文件会在网络中断时把已有完好文件截断损毁
-    let dir = save_dir(&state);
+    let base_dir = save_dir(&state);
+    let dir = match req.sub_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(sd) => base_dir.join(validate_sub_dir(sd)?),
+        None => base_dir.clone(),
+    };
     std::fs::create_dir_all(&dir).map_err(|e| {
         crate::i18n::pick(
             format!("创建保存目录失败: {e}"),
@@ -294,7 +455,17 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
     }
     let _guard = Guard(reg_key);
     let part = dest.with_file_name(format!("{initial_name}.part"));
-    let result = download_to_dest(app, &state, &req, &url, &title, &dest, &part, ext == "auto");
+    let result = download_to_dest(
+        app,
+        &state,
+        &req,
+        &url,
+        &title,
+        &base_dir,
+        &dest,
+        &part,
+        ext == "auto",
+    );
     match result {
         Ok(final_name) => Ok(serde_json::json!({ "name": final_name, "quality": q_label })),
         Err(e) => {
@@ -334,6 +505,7 @@ fn download_to_dest(
     req: &OnlineSaveReq,
     url: &str,
     title: &str,
+    base_dir: &std::path::Path,
     dest: &std::path::Path,
     part: &std::path::Path,
     auto_ext: bool,
@@ -507,7 +679,9 @@ fn download_to_dest(
             false,
         );
         db::mark_online_downloaded(&conn, &req.kind, &req.id);
-        let norm_dir = crate::library::norm_path(dir_of(&final_dest));
+        // 登记下载根目录（而非单个歌单子目录），扫描器 WalkDir 会递归扫描全部子目录，
+        // 避免监控目录列表膨胀，也让资料库的按目录分类直接展示各歌单子目录
+        let norm_dir = crate::library::norm_path(base_dir);
         let _ = db::add_folder(&conn, &norm_dir);
     }
     let final_name = final_dest
@@ -515,10 +689,6 @@ fn download_to_dest(
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     Ok(final_name)
-}
-
-fn dir_of(p: &std::path::Path) -> &std::path::Path {
-    p.parent().unwrap_or_else(|| std::path::Path::new("."))
 }
 
 /// “我喜欢”列表：在线条目部分
@@ -728,4 +898,44 @@ fn write_tags(
             .map_err(|e| e.to_string())?;
         Ok(())
     })();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocate_unique_subdir_handles_duplicates_and_illegal_chars() {
+        let root = std::env::temp_dir().join(format!("rustmusic-dl-subdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let (d1, p1) = allocate_unique_subdir(&root, "周杰伦/精选:*?").unwrap();
+        assert_eq!(d1, "周杰伦 精选");
+        assert!(p1.is_dir());
+
+        let (d2, p2) = allocate_unique_subdir(&root, "周杰伦/精选").unwrap();
+        assert_eq!(d2, "周杰伦 精选 (2)");
+        assert!(p2.is_dir());
+
+        let (d3, p3) = allocate_unique_subdir(&root, "周杰伦 精选").unwrap();
+        assert_eq!(d3, "周杰伦 精选 (3)");
+        assert!(p3.is_dir());
+
+        // Windows 保留设备名规避
+        let (d4, _) = allocate_unique_subdir(&root, "CON").unwrap();
+        assert_eq!(d4, "CON_");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_sub_dir_blocks_traversal() {
+        assert!(validate_sub_dir("周杰伦精选 (2)").is_ok());
+        assert!(validate_sub_dir("..").is_err());
+        assert!(validate_sub_dir("../evil").is_err());
+        assert!(validate_sub_dir("a/b").is_err());
+        assert!(validate_sub_dir("a\\b").is_err());
+        assert!(validate_sub_dir("C:foo").is_err());
+        assert!(validate_sub_dir("NUL").is_err());
+    }
 }

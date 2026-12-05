@@ -117,3 +117,58 @@ export function ConfirmModal({
     </Modal>
   );
 }
+
+interface PlaylistDownloadConfirmModalProps {
+  open: boolean;
+  playlistName: string;
+  onlineCount: number;
+  localCount?: number;
+  onClose: () => void;
+  onConfirm: () => void;
+}
+
+/** 歌单整单批量下载确认弹窗：明示自动建子目录（重名自动顺延）与防风控节流策略 */
+export function PlaylistDownloadConfirmModal({
+  open,
+  playlistName,
+  onlineCount,
+  localCount = 0,
+  onClose,
+  onConfirm,
+}: PlaylistDownloadConfirmModalProps) {
+  const { tr } = useI18n();
+  return (
+    <ConfirmModal
+      open={open}
+      title={tr("下载歌单到本地", "Download Playlist")}
+      confirmText={tr(`开始下载（${onlineCount} 首）`, `Start Download (${onlineCount})`)}
+      onClose={onClose}
+      onConfirm={onConfirm}
+    >
+      <div className="space-y-2.5">
+        <p className="text-[13px] text-[var(--ink)] font-medium">
+          {tr(
+            `将下载歌单「${playlistName}」中的 ${onlineCount} 首在线歌曲${localCount > 0 ? `（自动跳过 ${localCount} 首本地歌曲）` : ""}。`,
+            `Download ${onlineCount} online track(s) from "${playlistName}"${localCount > 0 ? ` (${localCount} local track(s) skipped)` : ""}.`
+          )}
+        </p>
+        <div className="rounded-xl bg-[var(--shade)] border border-[var(--line)] px-3 py-2.5 text-[12px] text-[var(--ink-2)] space-y-1.5">
+          <div>
+            •{" "}
+            {tr(
+              "自动在下载目录下建立同名子目录保存；若已存在同名目录，会自动顺延编号（如 (2)）避免覆盖。",
+              'A subfolder named after the playlist is created automatically; duplicates get numbered (e.g. "(2)").'
+            )}
+          </div>
+          <div>
+            •{" "}
+            {tr(
+              "防风控保护：逐首串行下载，曲目间随机间隔 1.5–3 秒（每 15 首短暂冷却），触发限流会自动退避或在连续受限时暂停以保护账号安全。",
+              "Rate-limit protection: downloads run serially with 1.5–3s random pacing (plus cooldown every 15 tracks) and auto-pause on repeated limits."
+            )}
+          </div>
+        </div>
+      </div>
+    </ConfirmModal>
+  );
+}

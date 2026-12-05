@@ -27,6 +27,7 @@ import type { NeteaseTrack, OnlineNavSnapshot, OnlineRecState, QqSong, QueueItem
 import { fmtTime } from "../utils";
 import { ImportPlaylistModal } from "./online/ImportPlaylistModal";
 import { PlaylistPickerModal } from "./online/PlaylistPickerModal";
+import { PlaylistDownloadConfirmModal } from "../components/Dialogs";
 import { QrLoginModal } from "./online/QrLoginModal";
 import { RowMenu } from "./online/RowMenu";
 import { TrackRowItem } from "./online/TrackRowItem";
@@ -71,6 +72,8 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const savedOnline = useStore((s) => s.savedOnline);
   const toggleLikeOnline = useStore((s) => s.toggleLikeOnline);
   const downloadOnline = useStore((s) => s.downloadOnline);
+  const downloadPlaylistBatch = useStore((s) => s.downloadPlaylistBatch);
+  const batchDownloadState = useStore((s) => s.batchDownload);
   const addOnlineToPlaylist = useStore((s) => s.addOnlineToPlaylist);
   const neteaseLiked = useStore((s) => s.neteaseLiked);
   const playNetease = useStore((s) => s.playNetease);
@@ -127,6 +130,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   // 批量加入播放列表的待选行（非空时打开歌单选择弹窗）
   const [pickerRows, setPickerRows] = useState<OnlineRow[] | null>(null);
   const [batchMode, setBatchMode] = useState(false);
+  const [recDlConfirmOpen, setRecDlConfirmOpen] = useState(false);
   const [searchHistory, setSearchHistory] = useState<string[]>(loadSearchHistory);
 
   // ---------- 视图内导航历史（点歌手/专辑/搜索后可返回上一页） ----------
@@ -1083,6 +1087,20 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                   {tr("收藏歌单", "Save Playlist")}
                 </button>
               )}
+              {rows.length > 0 && (
+                <button
+                  className="btn-secondary !py-1.5 !px-3 shrink-0 whitespace-nowrap"
+                  disabled={batchDownloadState != null}
+                  onClick={() => setRecDlConfirmOpen(true)}
+                  title={tr(
+                    "将当前歌单全部歌曲批量下载到本地同名子目录（含防风控限速）",
+                    "Batch download all tracks in this playlist to a subfolder (rate-limit safe)",
+                  )}
+                >
+                  <Download size={13} />
+                  {tr("下载歌单", "Download Playlist")}
+                </button>
+              )}
               <button
                 className="btn-ghost w-8 h-8 shrink-0"
                 onClick={() => {
@@ -1409,6 +1427,29 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
 
       {/* 扫码登录弹窗 */}
       <QrLoginModal source={qrSource} onClose={() => setQrSource(null)} />
+
+      <PlaylistDownloadConfirmModal
+        open={recDlConfirmOpen && rec != null}
+        playlistName={rec?.title ?? ""}
+        onlineCount={rows.length}
+        onClose={() => setRecDlConfirmOpen(false)}
+        onConfirm={() => {
+          if (!rec || !rows.length) return;
+          void downloadPlaylistBatch(
+            rec.title,
+            rows.map((r) => ({
+              kind: r.kind,
+              id: r.id,
+              name: r.name,
+              artist: r.artist,
+              album: r.album,
+              cover: r.cover,
+              durationMs: r.durationMs,
+              mediaMid: r.mediaMid,
+            }))
+          );
+        }}
+      />
     </>
   );
 }

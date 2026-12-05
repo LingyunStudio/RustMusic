@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   Ban,
   Check,
+  Download,
   FileDown,
   FileUp,
   Heart,
@@ -22,7 +23,7 @@ import { useStore } from "../store";
 import { useI18n } from "../i18n";
 import { useDragList } from "../hooks/useDragList";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
-import { ConfirmModal, InputModal } from "../components/Dialogs";
+import { ConfirmModal, InputModal, PlaylistDownloadConfirmModal } from "../components/Dialogs";
 import LocateCurrentPill from "../components/LocateCurrentPill";
 import { useLocatePill } from "../hooks/useLocatePill";
 import { clampMenuPos, fmtTime, matchSearch } from "../utils";
@@ -117,6 +118,8 @@ export default function PlaylistDetail({ id }: { id: number }) {
   const toggleLike = useStore((s) => s.toggleLike);
   const toggleLikeOnline = useStore((s) => s.toggleLikeOnline);
   const downloadOnline = useStore((s) => s.downloadOnline);
+  const downloadPlaylistBatch = useStore((s) => s.downloadPlaylistBatch);
+  const batchDownload = useStore((s) => s.batchDownload);
   const playNext = useStore((s) => s.playNext);
   const addToQueue = useStore((s) => s.addToQueue);
   const addManyToQueue = useStore((s) => s.addManyToQueue);
@@ -128,6 +131,11 @@ export default function PlaylistDetail({ id }: { id: number }) {
   const [batchMode, setBatchMode] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [confirmBatchRemove, setConfirmBatchRemove] = useState(false);
+  const [downloadConfirm, setDownloadConfirm] = useState<{
+    name: string;
+    rows: import("../types").OnlineDownloadRow[];
+    localCount: number;
+  } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; e: PlaylistEntryMeta } | null>(
     null
   );
@@ -318,6 +326,41 @@ export default function PlaylistDetail({ id }: { id: number }) {
     setConfirmBatchRemove(false);
   };
 
+  const toDownloadRow = (r: DetailRow): import("../types").OnlineDownloadRow | null =>
+    r.kind === "track"
+      ? null
+      : {
+          kind: r.kind,
+          id: r.id,
+          name: r.name,
+          artist: r.artist,
+          album: r.album,
+          cover: r.cover,
+          durationMs: r.durationMs,
+          mediaMid: r.entry.mediaMid,
+        };
+
+  const openDownloadConfirm = (rowsToCheck: DetailRow[]) => {
+    if (!pl) return;
+    const online = rowsToCheck
+      .map(toDownloadRow)
+      .filter((x): x is NonNullable<typeof x> => x != null);
+    const localCount = rowsToCheck.length - online.length;
+    if (!online.length) {
+      toast(
+        tr("当前所选曲目均为本地文件，无需下载", "All tracks here are local files"),
+        "info"
+      );
+      return;
+    }
+    setDownloadConfirm({ name: pl.name, rows: online, localCount });
+  };
+
+  const playlistOnlineCount = useMemo(
+    () => (pl ? pl.entries.filter((e) => e.kind !== "local").length : 0),
+    [pl]
+  );
+
   // 长按拖拽调序：提交时按 rowid 序列重写 position。
   // 搜索过滤时 list 只是可见子集——基于全量 entries 重排（被拖行插到
   // 目标行之后，其余行保持相对顺序），保证隐藏行不丢
@@ -476,6 +519,24 @@ export default function PlaylistDetail({ id }: { id: number }) {
             {tr("随机", "Shuffle")}
           </button>
           <button
+            className="btn-secondary shrink-0 whitespace-nowrap"
+            disabled={playlistOnlineCount === 0 || batchDownload != null}
+            onClick={() => openDownloadConfirm(list)}
+            title={
+              batchDownload != null
+                ? tr("已有歌单正在批量下载中", "A playlist download is already in progress")
+                : playlistOnlineCount === 0
+                  ? tr("该歌单全部为本地歌曲，无需下载", "All tracks are local files")
+                  : tr(
+                      "将歌单内在线歌曲批量下载到本地子目录（含防风控限速）",
+                      "Batch download online tracks into a playlist subfolder (rate-limit safe)"
+                    )
+            }
+          >
+            <Download size={13} />
+            {tr("下载歌单", "Download")}
+          </button>
+          <button
             className={`btn-secondary shrink-0 whitespace-nowrap ${batchMode ? "!text-[var(--accent)] !border-[var(--accent)]" : ""}`}
             onClick={() => {
               setBatchMode((v) => !v);
@@ -606,6 +667,14 @@ export default function PlaylistDetail({ id }: { id: number }) {
           disabled={sel.size === 0}
         >
           {tr("清除", "Clear")}
+        </button>
+        <button
+          className="btn-secondary !py-1 !px-2.5 !text-[12px]"
+          onClick={() => openDownloadConfirm(list.filter((r) => sel.has(r.entry.rowid)))}
+          disabled={sel.size === 0 || batchDownload != null}
+          title={tr("批量下载勾选的在线歌曲到歌单子目录", "Download selected online tracks into a subfolder")}
+        >
+          {tr("下载所选", "Download")}
         </button>
         <button
           className="btn-secondary !py-1 !px-2.5 !text-[12px] !text-[#e0533f] hover:!bg-[#e0533f]/15"
@@ -1082,6 +1151,22 @@ export default function PlaylistDetail({ id }: { id: number }) {
         </div>,
         document.body
       )}
+
+      <PlaylistDownloadConfirmModal
+        open={downloadConfirm != null}
+        playlistName={downloadConfirm?.name ?? ""}
+        onlineCount={downloadConfirm?.rows.length ?? 0}
+        localCount={downloadConfirm?.localCount ?? 0}
+        onClose={() => setDownloadConfirm(null)}
+        onConfirm={() => {
+          if (!downloadConfirm) return;
+          void downloadPlaylistBatch(downloadConfirm.name, downloadConfirm.rows, {
+            skippedLocal: downloadConfirm.localCount,
+          });
+          setBatchMode(false);
+          setSel(new Set());
+        }}
+      />
     </>
   );
 }

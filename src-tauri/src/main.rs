@@ -437,6 +437,8 @@ fn main() {
             commands::qq_logout,
             commands::like_online,
             commands::download_online,
+            commands::prepare_playlist_download_dir,
+            commands::cleanup_empty_download_subdir,
             commands::downloaded_online_list,
             commands::liked_online_list,
             commands::recent_online_list,

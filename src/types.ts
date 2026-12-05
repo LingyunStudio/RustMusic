@@ -439,3 +439,33 @@ export interface ListSortPref {
   key: SortKey;
   dir: 1 | -1;
 }
+
+/** 批量下载单条在线曲目描述（歌单整单下载 / 批量多选下载共用） */
+export interface OnlineDownloadRow {
+  kind: string;
+  id: string | number;
+  name: string;
+  artist: string;
+  album: string;
+  cover: string;
+  durationMs: number;
+  mediaMid?: string;
+  albumAudioId?: number;
+  hqHash?: string;
+  sqHash?: string;
+  superHash?: string;
+}
+
+/** 歌单批量下载实时进度（驱动播放条顶部进度与取消入口） */
+export interface BatchDownloadState {
+  playlistName: string;
+  subDir: string;
+  total: number;
+  done: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  currentTitle: string;
+  /** 节流等待 / 限流冷却等状态提示，空串表示正在下载当前曲 */
+  statusText: string;
+}

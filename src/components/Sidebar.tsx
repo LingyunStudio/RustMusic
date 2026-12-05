@@ -2,6 +2,7 @@ import {
   Check,
   Clock3,
   Cloud,
+  Download,
   Heart,
   Library,
   ListChecks,
@@ -23,7 +24,7 @@ import { useStore } from "../store";
 import { useI18n } from "../i18n";
 import Logo from "./Logo";
 import SkinPicker from "./SkinPicker";
-import { ConfirmModal, InputModal } from "./Dialogs";
+import { ConfirmModal, InputModal, PlaylistDownloadConfirmModal } from "./Dialogs";
 import { clampMenuPos } from "../utils";
 import { useDragList } from "../hooks/useDragList";
 import type { ViewName } from "../types";
@@ -55,7 +56,15 @@ export default function Sidebar() {
   const renamePlaylist = useStore((s) => s.renamePlaylist);
   const deletePlaylist = useStore((s) => s.deletePlaylist);
   const deletePlaylists = useStore((s) => s.deletePlaylists);
+  const downloadPlaylistBatch = useStore((s) => s.downloadPlaylistBatch);
+  const batchDownload = useStore((s) => s.batchDownload);
+  const toast = useStore((s) => s.toast);
   const [plModalOpen, setPlModalOpen] = useState(false);
+  const [dlPlaylistTarget, setDlPlaylistTarget] = useState<{
+    name: string;
+    rows: import("../types").OnlineDownloadRow[];
+    localCount: number;
+  } | null>(null);
   // 歌单批量选择模式与状态
   const [batchMode, setBatchMode] = useState(false);
   const [batchSel, setBatchSel] = useState<Set<number>>(new Set());
@@ -579,7 +588,7 @@ export default function Sidebar() {
           <div
             className={`fixed z-[75] w-[150px] glass-strong ${isLiquid ? "!rounded-2xl" : "rounded-xl"} p-1.5 shadow-2xl anim-menu`}
             style={(() => {
-              const p = clampMenuPos(menu.x, menu.y, 150, 110);
+              const p = clampMenuPos(menu.x, menu.y, 160, 145);
               return { left: p.x, top: p.y };
             })()}
             onMouseDown={(ev) => ev.stopPropagation()}
@@ -588,6 +597,42 @@ export default function Sidebar() {
               setConfirmDel(null);
             }}
           >
+            <button
+              className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left disabled:opacity-40"
+              disabled={batchDownload != null}
+              onClick={() => {
+                const pl = playlists.find((p) => p.id === menu.id);
+                setMenu(null);
+                if (!pl) return;
+                const online = pl.entries
+                  .filter((e) => e.kind !== "local")
+                  .map((e) => ({
+                    kind: e.kind,
+                    id: e.kind === "netease" ? Number(e.onlineId ?? 0) : (e.onlineId ?? ""),
+                    name: e.title,
+                    artist: e.artist,
+                    album: e.album,
+                    cover: e.cover,
+                    durationMs: Math.round(e.duration * 1000),
+                    mediaMid: e.mediaMid,
+                  }));
+                if (!online.length) {
+                  toast(
+                    tr("该歌单全部为本地歌曲，无需下载", "All tracks in this playlist are local files"),
+                    "info"
+                  );
+                  return;
+                }
+                setDlPlaylistTarget({
+                  name: pl.name,
+                  rows: online,
+                  localCount: pl.entries.length - online.length,
+                });
+              }}
+            >
+              <Download size={13} className="text-[var(--ink-3)]" />
+              {tr("下载歌单", "Download Playlist")}
+            </button>
             <button
               className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
               onClick={() => {
@@ -664,6 +709,20 @@ export default function Sidebar() {
           )}
         </p>
       </ConfirmModal>
+
+      <PlaylistDownloadConfirmModal
+        open={dlPlaylistTarget != null}
+        playlistName={dlPlaylistTarget?.name ?? ""}
+        onlineCount={dlPlaylistTarget?.rows.length ?? 0}
+        localCount={dlPlaylistTarget?.localCount ?? 0}
+        onClose={() => setDlPlaylistTarget(null)}
+        onConfirm={() => {
+          if (!dlPlaylistTarget) return;
+          void downloadPlaylistBatch(dlPlaylistTarget.name, dlPlaylistTarget.rows, {
+            skippedLocal: dlPlaylistTarget.localCount,
+          });
+        }}
+      />
     </aside>
   );
 }

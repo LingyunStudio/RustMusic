@@ -254,7 +254,12 @@ export const api = {
     hqHash?: string;
     sqHash?: string;
     superHash?: string;
+    subDir?: string;
   }) => invoke<{ name: string; quality: string | null }>("download_online", { req }),
+  preparePlaylistDownloadDir: (name: string) =>
+    invoke<{ subDir: string; fullPath: string }>("prepare_playlist_download_dir", { name }),
+  cleanupEmptyDownloadSubdir: (subDir: string) =>
+    invoke<void>("cleanup_empty_download_subdir", { subDir }),
   likedOnlineList: () =>
     invoke<import("./types").PlaylistEntryMeta[]>("liked_online_list"),
   recentOnlineList: () =>

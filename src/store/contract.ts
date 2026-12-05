@@ -6,6 +6,7 @@ import type {
   OnlineRecState,
   OnlineSource,
   PlaylistEntryMeta,
+  BatchDownloadState,
   BiliTrack,
   BiliFollow,
   DownloadState,
@@ -13,6 +14,7 @@ import type {
   ListSortPref,
   LyricsPayload,
   NeteaseTrack,
+  OnlineDownloadRow,
   QqSong,
   KgSong,
   Playlist,
@@ -73,6 +75,8 @@ export interface Store {
   miniPlayer: boolean;
   scan: ScanState;
   download: DownloadState | null;
+  /** 歌单批量下载实时状态（进行中时驱动底部进度条与防风控提示） */
+  batchDownload: BatchDownloadState | null;
   toasts: Toast[];
   lyrics: LyricsPayload | null;
   lyricsLoading: boolean;
@@ -418,16 +422,18 @@ export interface Store {
     mediaMid?: string;
     vip?: boolean;
   }): Promise<void>;
-  downloadOnline(row: {
-    kind: string;
-    id: string | number;
-    name: string;
-    artist: string;
-    album: string;
-    cover: string;
-    durationMs: number;
-    mediaMid?: string;
-  }): Promise<boolean>;
+  downloadOnline(
+    row: OnlineDownloadRow,
+    opts?: { subDir?: string; quiet?: boolean }
+  ): Promise<boolean>;
+  /** 整张歌单批量下载：自动建不重名子目录 + 串行随机间隔防风控 + 限流退避与熔断保护 */
+  downloadPlaylistBatch(
+    playlistName: string,
+    rows: OnlineDownloadRow[],
+    opts?: { skippedLocal?: number }
+  ): Promise<void>;
+  /** 立即取消正在进行的歌单批量下载（含节流等待与剩余队列） */
+  cancelBatchDownload(): void;
   refreshLikedOnline(): Promise<void>;
   refreshRecentOnline(): Promise<void>;
   addOnlineToPlaylist(
