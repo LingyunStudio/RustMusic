@@ -122,7 +122,7 @@ export default function ShortcutsSection({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 min-[1300px]:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-2.5">
         {SHORTCUT_LIST.map((item) => {
           const combo = map[item.id];
           const isRec = recordingId === item.id;

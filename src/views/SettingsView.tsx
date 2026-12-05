@@ -333,85 +333,89 @@ export default function SettingsView() {
         {tr("设置", "Settings")}
       </h1>
 
-      {/* 宽屏/全屏（>=1300px）双列均衡排版，默认 1280 及更窄窗口保持单列；快捷键与关于更新固定在底部 */}
-      <div className="grid grid-cols-1 min-[1300px]:grid-cols-2 gap-4 items-start">
-        <div className="flex flex-col gap-4 min-w-0">
-        {/* 通用 */}
-        <section style={{ ["--row-idx" as string]: 0 }} className={sectionClass}>
-          <h2 className="text-[14.5px] font-semibold mb-4">{tr("通用", "General")}</h2>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4">
-            <span className={labelClass}>
-              {tr("界面语言", "Language")}
-            </span>
-            <div className={isSkeuo ? "skeuo-segmented" : "flex items-center gap-1.5 flex-wrap"}>
-              {(
-                [
-                  { key: "auto", label: tr("自动（跟随系统）", "Auto (System)") },
-                  { key: "zh", label: "简体中文" },
-                  { key: "en", label: "English" },
-                ] as const
-              ).map((o) => (
-                <button
-                  key={o.key}
-                  onClick={() => setLanguage(o.key)}
-                  className={
-                    isSkeuo
-                      ? `skeuo-segmented-btn ${language === o.key ? "active" : ""}`
-                      : `px-3.5 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
-                          language === o.key
-                            ? "text-[var(--accent-strong)] font-medium"
-                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
-                        }`
-                  }
-                  style={
-                    !isSkeuo && language === o.key
-                      ? { background: "var(--accent-weak)" }
-                      : undefined
-                  }
-                >
-                  {o.label}
-                </button>
-              ))}
+      {/* 宽屏/全屏（>=1300px）行对齐对称双列 Bento 排版：每行左右等高无缺口；默认 1280 及更窄保持单列 */}
+      <div className="grid grid-cols-1 min-[1300px]:grid-cols-2 gap-4 items-stretch">
+        {/* 顶部通栏：通用（宽屏横向并排，紧凑不占纵向空间） */}
+        <section
+          style={{ ["--row-idx" as string]: 0 }}
+          className={`${sectionClass} min-[1300px]:col-span-2`}
+        >
+          <h2 className="text-[14.5px] font-semibold mb-3.5">{tr("通用", "General")}</h2>
+          <div className="flex flex-wrap items-center gap-x-10 gap-y-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className={labelClass}>
+                {tr("界面语言", "Language")}
+              </span>
+              <div className={isSkeuo ? "skeuo-segmented" : "flex items-center gap-1.5 flex-wrap"}>
+                {(
+                  [
+                    { key: "auto", label: tr("自动（跟随系统）", "Auto (System)") },
+                    { key: "zh", label: "简体中文" },
+                    { key: "en", label: "English" },
+                  ] as const
+                ).map((o) => (
+                  <button
+                    key={o.key}
+                    onClick={() => setLanguage(o.key)}
+                    className={
+                      isSkeuo
+                        ? `skeuo-segmented-btn ${language === o.key ? "active" : ""}`
+                        : `px-3.5 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
+                            language === o.key
+                              ? "text-[var(--accent-strong)] font-medium"
+                              : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                          }`
+                    }
+                    style={
+                      !isSkeuo && language === o.key
+                        ? { background: "var(--accent-weak)" }
+                        : undefined
+                    }
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <span className={labelClass}>
-              {tr("关闭窗口时", "On Close")}
-            </span>
-            <div className={isSkeuo ? "skeuo-segmented" : "flex items-center gap-1.5 flex-wrap"}>
-              {(
-                [
-                  { key: "tray", label: tr("最小化到托盘", "Minimize to Tray") },
-                  { key: "exit", label: tr("直接退出应用", "Quit App") },
-                ] as const
-              ).map((o) => (
-                <button
-                  key={o.key}
-                  onClick={() => setCloseAction(o.key)}
-                  className={
-                    isSkeuo
-                      ? `skeuo-segmented-btn ${closeAction === o.key ? "active" : ""}`
-                      : `px-3.5 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
-                          closeAction === o.key
-                            ? "text-[var(--accent-strong)] font-medium"
-                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
-                        }`
-                  }
-                  style={
-                    !isSkeuo && closeAction === o.key
-                      ? { background: "var(--accent-weak)" }
-                      : undefined
-                  }
-                >
-                  {o.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className={labelClass}>
+                {tr("关闭窗口时", "On Close")}
+              </span>
+              <div className={isSkeuo ? "skeuo-segmented" : "flex items-center gap-1.5 flex-wrap"}>
+                {(
+                  [
+                    { key: "tray", label: tr("最小化到托盘", "Minimize to Tray") },
+                    { key: "exit", label: tr("直接退出应用", "Quit App") },
+                  ] as const
+                ).map((o) => (
+                  <button
+                    key={o.key}
+                    onClick={() => setCloseAction(o.key)}
+                    className={
+                      isSkeuo
+                        ? `skeuo-segmented-btn ${closeAction === o.key ? "active" : ""}`
+                        : `px-3.5 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
+                            closeAction === o.key
+                              ? "text-[var(--accent-strong)] font-medium"
+                              : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                          }`
+                    }
+                    style={
+                      !isSkeuo && closeAction === o.key
+                        ? { background: "var(--accent-weak)" }
+                        : undefined
+                    }
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </section>
 
-        {/* 外观 */}
-        <section style={{ ["--row-idx" as string]: 1 }} className={sectionClass}>
+        {/* 第一行左：外观 */}
+        <section style={{ ["--row-idx" as string]: 1 }} className={`${sectionClass} h-full flex flex-col`}>
           <h2 className="text-[14.5px] font-semibold mb-4">{tr("外观", "Appearance")}</h2>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4">
             <span className={labelClass}>
@@ -786,125 +790,8 @@ export default function SettingsView() {
           )}
         </section>
 
-        {/* 音乐文件夹 */}
-        <section style={{ ["--row-idx" as string]: 2 }} className={sectionClass}>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h2 className="text-[14.5px] font-semibold whitespace-nowrap">{tr("音乐文件夹", "Music Folders")}</h2>
-            <div className="flex items-center gap-2 flex-wrap">
-              {scan.active && (
-                <span className="text-[12px] text-[var(--accent)] flex items-center gap-1.5 whitespace-nowrap">
-                  <Loader2 size={12} className="animate-spin shrink-0" />
-                  {scan.total ? `${scan.done}/${scan.total}` : tr("扫描中…", "Scanning…")}
-                </span>
-              )}
-              <button className="btn-secondary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={rescan}>
-                <RefreshCw size={12.5} />
-                {tr("重新扫描", "Rescan")}
-              </button>
-              <button className="btn-primary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={addFolderByDialog}>
-                <FolderPlus size={13} />
-                {tr("添加文件夹", "Add Folder")}
-              </button>
-            </div>
-          </div>
-          {folders.length ? (
-            <div className="flex flex-col gap-1.5">
-              {folders.map((f) => (
-                <div
-                  key={f.id}
-                  className={`flex flex-wrap items-center gap-2 py-2 px-3 rounded-lg transition-colors ${
-                    isLiquid
-                      ? "bg-[var(--shade)] hover:bg-[var(--shade-hover)]"
-                      : "bg-white/[0.03] hover:bg-[var(--shade)]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 flex-1 min-w-[180px]">
-                    <Folder size={14} className="text-[var(--ink-2)] shrink-0" />
-                    <span
-                      className="text-[12.5px] text-[var(--ink)] truncate flex-1 min-w-0"
-                      title={f.path}
-                    >
-                      {f.path}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      className="btn-secondary !py-1 !px-2.5 text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                      onClick={() =>
-                        api.openFolder(f.path).catch((e) => useStore.getState().toast(String(e), "error"))
-                      }
-                      title={tr("在文件管理器中打开", "Open in File Manager")}
-                    >
-                      <FolderOpen size={13} />
-                      {tr("打开目录", "Open")}
-                    </button>
-                    <button
-                      className="btn-secondary !py-1 !px-2.5 text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:!text-rose-400"
-                      onClick={() => removeFolder(f.id)}
-                      title={tr("移除（不会删除文件）", "Remove folder (files stay on disk)")}
-                    >
-                      <Trash2 size={13} />
-                      {tr("移除", "Remove")}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-[12.5px] text-[var(--ink-2)] py-2 leading-relaxed">
-              {tr(
-                "还没有添加文件夹。也可以直接把文件 / 文件夹拖进窗口。",
-                "No folders added yet. You can also drag and drop files or folders here."
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* 下载目录 */}
-        <section style={{ ["--row-idx" as string]: 3 }} className={sectionClass}>
-          <h2 className="text-[14.5px] font-semibold mb-3">{tr("下载保存目录", "Download Folder")}</h2>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2 flex-1 min-w-[180px]">
-              <Folder size={14} className="text-[var(--ink-2)] shrink-0" />
-              <span
-                className="text-[12.5px] text-[var(--ink)] truncate flex-1 min-w-0"
-                title={saveDir || saveDirDefault}
-              >
-                {saveDir || saveDirDefault}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              <button
-                className="btn-secondary !py-1.5 !px-3 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                onClick={() => {
-                  const target = saveDir || saveDirDefault;
-                  if (target) {
-                    api.openFolder(target).catch((e) => useStore.getState().toast(String(e), "error"));
-                  }
-                }}
-                title={tr("在资源管理器中显示", "Open in File Manager")}
-              >
-                <FolderOpen size={13} />
-                {tr("打开目录", "Open Folder")}
-              </button>
-              <button className="btn-secondary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={pickSaveDir}>
-                {tr("更改目录", "Change Folder")}
-              </button>
-            </div>
-          </div>
-          <p className="text-[11.5px] text-[var(--ink-3)] mt-2 leading-relaxed">
-            {tr(
-              "在线歌曲“下载到本地”及歌单批量下载将保存到此目录（歌单自动建同名子目录），并自动加入资料库。",
-              'Online tracks and batch playlist downloads are saved here (playlists auto-create subfolders) and added to your library.'
-            )}
-          </p>
-        </section>
-        </div>
-
-        {/* 右列：播放 + 均衡器 + 输出设备 + 缓存 */}
-        <div className="flex flex-col gap-4 min-w-0">
-        {/* 播放 */}
-        <section style={{ ["--row-idx" as string]: 1 }} className={sectionClass}>
+        {/* 第一行右：播放（与外观自然高度相近，行底齐平） */}
+        <section style={{ ["--row-idx" as string]: 2 }} className={`${sectionClass} h-full flex flex-col`}>
           <h2 className="text-[14.5px] font-semibold mb-4">{tr("播放", "Playback")}</h2>
           <div className="flex flex-wrap items-start gap-x-4 gap-y-2 mb-4">
             <span className={`${labelClass} pt-1.5`}>
@@ -1012,7 +899,7 @@ export default function SettingsView() {
               ))}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-4 border-t border-[var(--line)]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-auto pt-4 border-t border-[var(--line)]">
             <span className={labelClass}>
               {tr("播放速度", "Playback Speed")}
             </span>
@@ -1032,8 +919,8 @@ export default function SettingsView() {
           </div>
         </section>
 
-        {/* 均衡器 */}
-        <section style={{ ["--row-idx" as string]: 2 }} className={sectionClass}>
+        {/* 第二行左：均衡器 */}
+        <section style={{ ["--row-idx" as string]: 3 }} className={`${sectionClass} h-full flex flex-col`}>
           <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
             <h2 className="text-[14.5px] font-semibold whitespace-nowrap shrink-0">
               {tr("均衡器", "Equalizer")}
@@ -1101,7 +988,7 @@ export default function SettingsView() {
               )}
             </div>
           </div>
-          <div className={`flex justify-between gap-1.5 overflow-x-auto pb-1 ${eqEnabled ? "" : "opacity-40"}`}>
+          <div className={`flex justify-between gap-1.5 overflow-x-auto pb-1 my-auto ${eqEnabled ? "" : "opacity-40"}`}>
             {EQ_FREQS.map((label, i) => (
               <div key={label} className="flex flex-col items-center gap-1.5 flex-1 min-w-[30px]">
                 <span className="text-[10.5px] text-[var(--ink-2)] tabular-nums whitespace-nowrap">
@@ -1121,8 +1008,8 @@ export default function SettingsView() {
           </div>
         </section>
 
-        {/* 输出设备 */}
-        <section style={{ ["--row-idx" as string]: 3 }} className={sectionClass}>
+        {/* 第二行右：输出设备（与均衡器同属音频输出，高度齐平） */}
+        <section style={{ ["--row-idx" as string]: 4 }} className={`${sectionClass} h-full flex flex-col`}>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-[14.5px] font-semibold">{tr("输出设备", "Output Device")}</h2>
             <button
@@ -1212,8 +1099,125 @@ export default function SettingsView() {
           )}
         </section>
 
-        {/* 缓存 */}
-        <section style={{ ["--row-idx" as string]: 4 }} className={sectionClass}>
+        {/* 第三行左：音乐文件夹 + 下载保存目录（纵向组合撑满行高，与右侧缓存精确齐底，绝无 L 型缺口） */}
+        <div className="flex flex-col gap-4 h-full min-w-0">
+        {/* 音乐文件夹 */}
+        <section style={{ ["--row-idx" as string]: 5 }} className={`${sectionClass} flex-1 flex flex-col`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 className="text-[14.5px] font-semibold whitespace-nowrap">{tr("音乐文件夹", "Music Folders")}</h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              {scan.active && (
+                <span className="text-[12px] text-[var(--accent)] flex items-center gap-1.5 whitespace-nowrap">
+                  <Loader2 size={12} className="animate-spin shrink-0" />
+                  {scan.total ? `${scan.done}/${scan.total}` : tr("扫描中…", "Scanning…")}
+                </span>
+              )}
+              <button className="btn-secondary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={rescan}>
+                <RefreshCw size={12.5} />
+                {tr("重新扫描", "Rescan")}
+              </button>
+              <button className="btn-primary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={addFolderByDialog}>
+                <FolderPlus size={13} />
+                {tr("添加文件夹", "Add Folder")}
+              </button>
+            </div>
+          </div>
+          {folders.length ? (
+            <div className="flex flex-col gap-1.5">
+              {folders.map((f) => (
+                <div
+                  key={f.id}
+                  className={`flex flex-wrap items-center gap-2 py-2 px-3 rounded-lg transition-colors ${
+                    isLiquid
+                      ? "bg-[var(--shade)] hover:bg-[var(--shade-hover)]"
+                      : "bg-white/[0.03] hover:bg-[var(--shade)]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                    <Folder size={14} className="text-[var(--ink-2)] shrink-0" />
+                    <span
+                      className="text-[12.5px] text-[var(--ink)] truncate flex-1 min-w-0"
+                      title={f.path}
+                    >
+                      {f.path}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      className="btn-secondary !py-1 !px-2.5 text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      onClick={() =>
+                        api.openFolder(f.path).catch((e) => useStore.getState().toast(String(e), "error"))
+                      }
+                      title={tr("在文件管理器中打开", "Open in File Manager")}
+                    >
+                      <FolderOpen size={13} />
+                      {tr("打开目录", "Open")}
+                    </button>
+                    <button
+                      className="btn-secondary !py-1 !px-2.5 text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:!text-[#d9463e]"
+                      onClick={() => removeFolder(f.id)}
+                      title={tr("移除（不会删除文件）", "Remove folder (files stay on disk)")}
+                    >
+                      <Trash2 size={13} />
+                      {tr("移除", "Remove")}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[12.5px] text-[var(--ink-2)] py-2 leading-relaxed">
+              {tr(
+                "还没有添加文件夹。也可以直接把文件 / 文件夹拖进窗口。",
+                "No folders added yet. You can also drag and drop files or folders here."
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* 下载目录 */}
+        <section style={{ ["--row-idx" as string]: 6 }} className={sectionClass}>
+          <h2 className="text-[14.5px] font-semibold mb-3">{tr("下载保存目录", "Download Folder")}</h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+              <Folder size={14} className="text-[var(--ink-2)] shrink-0" />
+              <span
+                className="text-[12.5px] text-[var(--ink)] truncate flex-1 min-w-0"
+                title={saveDir || saveDirDefault}
+              >
+                {saveDir || saveDirDefault}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                className="btn-secondary !py-1.5 !px-3 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                onClick={() => {
+                  const target = saveDir || saveDirDefault;
+                  if (target) {
+                    api.openFolder(target).catch((e) => useStore.getState().toast(String(e), "error"));
+                  }
+                }}
+                title={tr("在资源管理器中显示", "Open in File Manager")}
+              >
+                <FolderOpen size={13} />
+                {tr("打开目录", "Open Folder")}
+              </button>
+              <button className="btn-secondary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={pickSaveDir}>
+                {tr("更改目录", "Change Folder")}
+              </button>
+            </div>
+          </div>
+          <p className="text-[11.5px] text-[var(--ink-3)] mt-2 leading-relaxed">
+            {tr(
+              "在线歌曲“下载到本地”及歌单批量下载将保存到此目录（歌单自动建同名子目录），并自动加入资料库。",
+              'Online tracks and batch playlist downloads are saved here (playlists auto-create subfolders) and added to your library.'
+            )}
+          </p>
+        </section>
+        </div>
+
+        {/* 第三行右：缓存 */}
+        <section style={{ ["--row-idx" as string]: 7 }} className={`${sectionClass} h-full flex flex-col`}>
           <h2 className="text-[14.5px] font-semibold mb-3">{tr("缓存", "Cache")}</h2>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3.5">
             <span className={labelClass}>
@@ -1301,30 +1305,31 @@ export default function SettingsView() {
               ))}
             </div>
           </div>
-          <button
-            className="btn-secondary !text-rose-300/80 hover:!bg-rose-500/15 mt-4 whitespace-nowrap"
-            disabled={cacheMigrating}
-            onClick={clearCache}
-          >
-            <Trash2 size={13} />
-            {tr("立即清理全部缓存", "Clear All Cache")}
-          </button>
+          <div className="mt-auto pt-4">
+            <button
+              className="btn-secondary !text-[#d9463e] hover:!bg-[#d9463e]/12 whitespace-nowrap"
+              disabled={cacheMigrating}
+              onClick={clearCache}
+            >
+              <Trash2 size={13} />
+              {tr("立即清理全部缓存", "Clear All Cache")}
+            </button>
+          </div>
         </section>
-        </div>
 
-        {/* 快捷键（宽屏底部通栏三列，充分利用全屏空间） */}
+        {/* 第四行通栏：快捷键（自适应多列平铺，杜绝超宽单行空洞） */}
         <div className="min-[1300px]:col-span-2 min-w-0">
           <ShortcutsSection
             sectionClass={sectionClass}
             isSkeuo={isSkeuo}
             isLiquid={isLiquid}
-            rowIdx={5}
+            rowIdx={8}
           />
         </div>
 
-        {/* 关于与更新（始终固定在最底部） */}
+        {/* 最底部通栏：关于与更新 */}
         <section
-          style={{ ["--row-idx" as string]: 6 }}
+          style={{ ["--row-idx" as string]: 9 }}
           className={`${sectionClass} min-[1300px]:col-span-2`}
         >
           <h2 className="text-[14.5px] font-semibold mb-3">{tr("关于与更新", "About & Updates")}</h2>
