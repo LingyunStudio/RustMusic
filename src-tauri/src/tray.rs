@@ -13,6 +13,7 @@ use crate::AppState;
 struct TrayItems {
     show: MenuItem<tauri::Wry>,
     dlyrics: MenuItem<tauri::Wry>,
+    last_dlyrics_text: String,
     pp: MenuItem<tauri::Wry>,
     prev: MenuItem<tauri::Wry>,
     next: MenuItem<tauri::Wry>,
@@ -43,9 +44,10 @@ fn dlyrics_label(app: &AppHandle) -> &'static str {
 /// 刷新系统托盘全部菜单文案（语言切换时调用）
 pub(crate) fn refresh_tray_labels(app: &AppHandle) {
     let dlyrics = dlyrics_label(app);
-    if let Some(items) = TRAY_ITEMS.lock().unwrap().as_ref() {
+    if let Some(items) = TRAY_ITEMS.lock().unwrap().as_mut() {
         let _ = items.show.set_text(crate::i18n::pick("显示主界面", "Show Main Window"));
         let _ = items.dlyrics.set_text(dlyrics);
+        items.last_dlyrics_text = dlyrics.to_string();
         let _ = items.pp.set_text(crate::i18n::pick("播放 / 暂停", "Play / Pause"));
         let _ = items.prev.set_text(crate::i18n::pick("上一首", "Previous"));
         let _ = items.next.set_text(crate::i18n::pick("下一首", "Next"));
@@ -92,11 +94,14 @@ pub(crate) fn media_control(app: &AppHandle, action: &str, value: Option<f64>) {
     });
 }
 
-/// 更新托盘菜单中桌面歌词控制项的文本（开启 / 关闭 / 解锁）
+/// 更新托盘菜单中桌面歌词控制项的文本（开启 / 关闭 / 解锁）；文案未变时跳过系统调用
 pub(crate) fn update_dlyrics_tray(app: &AppHandle) {
     let text = dlyrics_label(app);
-    if let Some(items) = TRAY_ITEMS.lock().unwrap().as_ref() {
-        let _ = items.dlyrics.set_text(text);
+    if let Some(items) = TRAY_ITEMS.lock().unwrap().as_mut() {
+        if items.last_dlyrics_text != text {
+            let _ = items.dlyrics.set_text(text);
+            items.last_dlyrics_text = text.to_string();
+        }
     }
 }
 
@@ -148,6 +153,7 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     *TRAY_ITEMS.lock().unwrap() = Some(TrayItems {
         show: show.clone(),
         dlyrics: dlyrics.clone(),
+        last_dlyrics_text: crate::i18n::pick("开启桌面歌词", "Show Desktop Lyrics").to_string(),
         pp: pp.clone(),
         prev: prev.clone(),
         next: next.clone(),
@@ -198,16 +204,24 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "quit" => app.exit(0),
             _ => {}
         })
-        .on_tray_icon_event(|tray, ev| {
-            update_dlyrics_tray(tray.app_handle());
-            if let TrayIconEvent::Click {
+        .on_tray_icon_event(|tray, ev| match ev {
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = ev
-            {
+            } => {
                 show_main(tray.app_handle());
             }
+            TrayIconEvent::Click {
+                button: MouseButton::Right,
+                button_state: MouseButtonState::Down,
+                ..
+            }
+            | TrayIconEvent::Enter { .. } => {
+                // 仅右键按下/首次移入时同步菜单项，绝不在每次 Move 像素事件上改 Win32 菜单
+                update_dlyrics_tray(tray.app_handle());
+            }
+            _ => {}
         })
         .build(app)?;
     Ok(())

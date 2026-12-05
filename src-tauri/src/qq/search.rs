@@ -74,93 +74,141 @@ fn song_from_search_json(s: &serde_json::Value) -> Option<QqSong> {
     })
 }
 
-pub fn search(keyword: &str, limit: i64, page: i64) -> Result<Vec<QqSong>, String> {
-    let keyword = keyword.trim();
-    if keyword.is_empty() {
-        return Ok(vec![]);
-    }
-    // 主通道：soso 明文接口 search_for_qq_cp（匿名 GET 可用）。
-    // 同族 client_search_cp 已 500，签名版 SearchCgiService 对部分网络
-    // 返回 500003（拒绝匿名请求），故以明文 soso 为主。
-    let url = format!(
-        "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?w={}&format=json&n={}&p={}&g_tk=5381",
-        form_encode(keyword),
-        limit,
-        page
-    );
-    let mut last_err: String = match plain_get(&url, "https://y.qq.com/") {
-        Err(e) => e,
-        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-            Err(e) => crate::i18n::pick(
-                format!("soso 通道解析失败: {e}"),
-                format!("soso channel parse failed: {e}"),
-            ),
-            Ok(resp) => {
-                if resp.get("code").and_then(|c| c.as_i64()) == Some(0) {
-                    if let Some(list) = resp.pointer("/data/song/list").and_then(|v| v.as_array()) {
-                        let out: Vec<QqSong> = list.iter().filter_map(song_from_search_json).collect();
-                        // code == 0 且返回了合法数组（含 0 条/已过末页）直接返回，不误报搜索失败
-                        return Ok(out);
-                    }
-                }
-                let c = resp.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-                crate::i18n::pick(
-                    format!("soso 通道无数据（code {c}）"),
-                    format!("soso channel returned no data (code {c})"),
-                )
-            }
-        },
-    };
-
-    // 备用通道：musicu 的 SearchCgiService（网页版现行搜索，部分网络可用）
+/// 统一桌面搜索通道：music.search.SearchCgiService / DoSearchForQQMusicDesktop。
+/// 支持全部 5 种类型（0=单曲 1=歌手 2=专辑 3=歌单 7=歌词），匿名带 zzc 签名即可用；
+/// 偶发 2001 限流或瞬时异常时短暂退避重试一次。
+/// 注：旧 soso 接口（search_for_qq_cp / client_search_cp）及 adsense 接口已失效
+/// （前者挂起 5s 后返回 HTTP 500，后者返回 500003），不再调用。
+fn desktop_search(
+    keyword: &str,
+    st_code: i64,
+    limit: i64,
+    page: i64,
+) -> Result<serde_json::Value, String> {
     let payload = serde_json::json!({
-        "comm": {"ct": 19, "cv": 1859},
+        "comm": {"ct": 19, "cv": 1859, "uin": "0"},
         "req_1": {
-            "module": "music.adsense.SearchCgiService",
-            "method": "DoSearchForQmicMusic",
+            "module": "music.search.SearchCgiService",
+            "method": "DoSearchForQQMusicDesktop",
             "param": {
-                "search_type": 0,
+                "search_type": st_code,
                 "query": keyword,
                 "page_num": page,
                 "num_per_page": limit
             }
         }
     });
-    if let Ok(resp) = musicu_signed(&payload, None) {
-        let code = resp
-            .pointer("/req_1/code")
-            .and_then(|c| c.as_i64())
-            .unwrap_or(-1);
-        if code == 0 {
-            if let Some(list) = resp
-                .pointer("/req_1/data/body/song/list")
-                .and_then(|v| v.as_array())
-            {
-                let out: Vec<QqSong> = list.iter().filter_map(song_from_search_json).collect();
-                if !out.is_empty() {
-                    return Ok(out);
-                }
-            }
-            last_err = crate::i18n::pick(
-                format!("{last_err}，签名通道无歌曲数据"),
-                format!("{last_err}, signed channel returned no songs"),
-            );
-        } else {
-            last_err = crate::i18n::pick(
-                format!("{last_err}，签名通道 code {code}"),
-                format!("{last_err}, signed channel code {code}"),
-            );
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
         }
-    } else {
-        last_err = crate::i18n::pick(
-            format!("{last_err}，签名通道请求失败"),
-            format!("{last_err}, signed channel request failed"),
-        );
+        match musicu_signed(&payload, None) {
+            Ok(resp) => {
+                let code = resp
+                    .pointer("/req_1/code")
+                    .and_then(|c| c.as_i64())
+                    .unwrap_or(-1);
+                if code == 0 {
+                    return Ok(resp);
+                }
+                last_err = crate::i18n::pick(
+                    format!("搜索接口返回异常（code {code}）"),
+                    format!("Search API error (code {code})"),
+                );
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+    }
+    // 歌单类型（search_type=3）明文 musicu.fcg 亦可用；其余类型明文固定 2001，跳过以省耗时
+    if st_code == 3 {
+        if let Ok(resp) = super::browse::musicu_plain(&payload) {
+            if resp.pointer("/req_1/code").and_then(|c| c.as_i64()) == Some(0) {
+                return Ok(resp);
+            }
+        }
     }
     Err(crate::i18n::pick(
         format!("QQ 音乐搜索失败: {last_err}"),
         format!("QQ Music search failed: {last_err}"),
     ))
+}
+
+fn fetch_smartbox(keyword: &str) -> Option<serde_json::Value> {
+    let url = format!(
+        "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key={}&format=json&g_tk=5381",
+        form_encode(keyword)
+    );
+    let text = plain_get(&url, "https://y.qq.com/").ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()
+}
+
+fn smartbox_songs(keyword: &str) -> Vec<QqSong> {
+    let Some(v) = fetch_smartbox(keyword) else {
+        return vec![];
+    };
+    let Some(list) = v.pointer("/data/song/itemlist").and_then(|x| x.as_array()) else {
+        return vec![];
+    };
+    list.iter()
+        .filter_map(|s| {
+            let mid = s.get("mid").and_then(|x| x.as_str())?.trim();
+            let name = s.get("name").and_then(|x| x.as_str())?.trim();
+            if mid.is_empty() || name.is_empty() {
+                return None;
+            }
+            let song_id = s
+                .get("id")
+                .and_then(|x| {
+                    x.as_u64()
+                        .or_else(|| x.as_str().and_then(|s| s.parse::<u64>().ok()))
+                })
+                .unwrap_or(0);
+            Some(QqSong {
+                id: mid.to_string(),
+                song_id,
+                name: name.to_string(),
+                singer: s
+                    .get("singer")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                album: String::new(),
+                album_mid: String::new(),
+                media_mid: String::new(),
+                duration_ms: 0,
+                vip: false,
+            })
+        })
+        .collect()
+}
+
+pub fn search(keyword: &str, limit: i64, page: i64) -> Result<Vec<QqSong>, String> {
+    let keyword = keyword.trim();
+    if keyword.is_empty() {
+        return Ok(vec![]);
+    }
+    match desktop_search(keyword, 0, limit, page) {
+        Ok(resp) => {
+            let out = resp
+                .pointer("/req_1/data/body/song/list")
+                .and_then(|v| v.as_array())
+                .map(|list| list.iter().filter_map(song_from_search_json).collect())
+                .unwrap_or_default();
+            Ok(out)
+        }
+        Err(err) => {
+            if page == 1 {
+                let fallback = smartbox_songs(keyword);
+                if !fallback.is_empty() {
+                    return Ok(fallback);
+                }
+            }
+            Err(err)
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -220,15 +268,6 @@ pub fn search_typed(
         return Ok(out);
     }
 
-    if kind == "song" {
-        let songs = search(keyword, limit, page)?;
-        let got = songs.len() as i64;
-        out.total = got;
-        out.has_more = got >= limit;
-        out.songs = songs;
-        return Ok(out);
-    }
-
     let st_code = match kind {
         "artist" => 1,
         "album" => 2,
@@ -237,30 +276,10 @@ pub fn search_typed(
         _ => 0,
     };
 
-    // 主通道：DoSearchForQQMusicDesktop（先签名后明文；部分时段或高频可能返回 2001，失败自动回退 soso/smartbox 通道）
-    let payload = serde_json::json!({
-        "comm": {"ct": 19, "cv": 1859, "uin": "0"},
-        "req_1": {
-            "module": "music.search.SearchCgiService",
-            "method": "DoSearchForQQMusicDesktop",
-            "param": {
-                "search_type": st_code,
-                "query": keyword,
-                "page_num": page,
-                "num_per_page": limit
-            }
-        }
-    });
-    let desktop_ok = musicu_signed(&payload, None)
-        .ok()
-        .filter(|r| r.pointer("/req_1/code").and_then(|c| c.as_i64()) == Some(0))
-        .or_else(|| {
-            super::browse::musicu_plain(&payload)
-                .ok()
-                .filter(|r| r.pointer("/req_1/code").and_then(|c| c.as_i64()) == Some(0))
-        });
+    // 主通道：DoSearchForQQMusicDesktop（全类型统一，偶发 2001 自动短暂重试一次）
+    let desktop_res = desktop_search(keyword, st_code, limit, page);
 
-    if let Some(resp) = desktop_ok {
+    if let Ok(resp) = desktop_res {
         let total = resp
             .pointer("/req_1/data/meta/sum")
             .and_then(|v| v.as_i64())
@@ -271,6 +290,17 @@ pub fn search_typed(
             .unwrap_or(-1);
 
         match kind {
+            "song" => {
+                let songs: Vec<QqSong> = resp
+                    .pointer("/req_1/data/body/song/list")
+                    .and_then(|v| v.as_array())
+                    .map(|list| list.iter().filter_map(song_from_search_json).collect())
+                    .unwrap_or_default();
+                let got = songs.len() as i64;
+                out.total = total.max(got);
+                out.has_more = got > 0 && (next_page > 0 || page * limit < total);
+                out.songs = songs;
+            }
             "artist" => {
                 let list = resp
                     .pointer("/req_1/data/body/singer/list")
@@ -441,213 +471,131 @@ pub fn search_typed(
         return Ok(out);
     }
 
-    // 备用通道：soso / smartbox 明文接口（抗 2001 限流，匿名全类型可用）
-    search_typed_soso_fallback(keyword, kind, limit, page, out)
+    let desktop_err = desktop_res.unwrap_err();
+    // 备用通道：仅使用仍在线的快速接口（smartbox / client_music_search_songlist），
+    // 不再调用已永久 500 且挂起 5s 的 search_for_qq_cp。
+    search_typed_fallback(keyword, kind, limit, page, out, desktop_err)
 }
 
-/// 批量用 CgiGetTrackInfo 将数字 songid 补齐为真实 songmid / album_mid / media_mid
-fn backfill_qq_song_mids(items: &mut Vec<QqLyricItem>) {
-    let ids: Vec<u64> = items
-        .iter()
-        .filter(|it| (it.song.id.is_empty() || it.song.id == "0") && it.song.song_id > 0)
-        .map(|it| it.song.song_id)
-        .collect();
-    if ids.is_empty() {
-        return;
-    }
-    let types = vec![0i64; ids.len()];
-    let payload = serde_json::json!({
-        "comm": {"ct": 24, "cv": 0},
-        "req_1": {
-            "module": "music.trackInfo.UniformRuleCtrl",
-            "method": "CgiGetTrackInfo",
-            "param": {"ids": ids, "types": types}
-        }
-    });
-    if let Ok(resp) = super::browse::musicu_plain(&payload) {
-        if let Some(tracks) = resp
-            .pointer("/req_1/data/tracks")
-            .and_then(|v| v.as_array())
-        {
-            for trk in tracks {
-                let sid = trk.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
-                let mid = trk.get("mid").and_then(|v| v.as_str()).unwrap_or("");
-                if sid == 0 || mid.is_empty() {
-                    continue;
-                }
-                let album_mid = trk
-                    .pointer("/album/mid")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let media_mid = trk
-                    .pointer("/file/media_mid")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                for it in items.iter_mut() {
-                    if it.song.song_id == sid {
-                        it.song.id = mid.to_string();
-                        if !album_mid.is_empty() {
-                            it.song.album_mid = album_mid.to_string();
-                        }
-                        if !media_mid.is_empty() {
-                            it.song.media_mid = media_mid.to_string();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    items.retain(|it| !it.song.id.is_empty() && it.song.id != "0");
-}
-
-fn search_typed_soso_fallback(
+fn search_typed_fallback(
     keyword: &str,
     kind: &str,
     limit: i64,
     page: i64,
     mut out: QqTypedSearchResult,
+    desktop_err: String,
 ) -> Result<QqTypedSearchResult, String> {
-    let kw_enc = form_encode(keyword);
     match kind {
-        "artist" => {
+        "song" if page == 1 => {
+            let songs = smartbox_songs(keyword);
+            if songs.is_empty() {
+                return Err(desktop_err);
+            }
+            out.total = songs.len() as i64;
+            out.has_more = false;
+            out.songs = songs;
+            Ok(out)
+        }
+        "artist" if page == 1 => {
             let mut seen = std::collections::HashSet::<String>::new();
             let mut artists = Vec::new();
-            // 1. smartbox 精准匹配歌手（含头像）
-            if page == 1 {
-                let sb_url = format!(
-                    "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key={kw_enc}&format=json&g_tk=5381"
-                );
-                if let Ok(text) = plain_get(&sb_url, "https://y.qq.com/") {
-                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                        if let Some(list) = v
-                            .pointer("/data/singer/itemlist")
-                            .and_then(|x| x.as_array())
-                        {
-                            for s in list {
-                                let mid = s.get("mid").and_then(|x| x.as_str()).unwrap_or("").trim();
-                                let name = s.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
-                                if mid.is_empty() || name.is_empty() || !seen.insert(mid.to_string()) {
-                                    continue;
-                                }
-                                let cover = s
-                                    .get("pic")
-                                    .and_then(|x| x.as_str())
-                                    .map(qq_https)
-                                    .filter(|u| !u.is_empty())
-                                    .unwrap_or_else(|| {
-                                        format!("https://y.gtimg.cn/music/photo_new/T001R300x300M000{mid}.jpg")
-                                    });
-                                artists.push(crate::models::OnlineArtistItem {
-                                    source: "qq".into(),
-                                    id: mid.to_string(),
-                                    name: name.to_string(),
-                                    cover,
-                                    alias: String::new(),
-                                    song_count: 0,
-                                    album_count: 0,
-                                });
-                            }
+            if let Some(v) = fetch_smartbox(keyword) {
+                if let Some(list) = v
+                    .pointer("/data/singer/itemlist")
+                    .and_then(|x| x.as_array())
+                {
+                    for s in list {
+                        let mid = s.get("mid").and_then(|x| x.as_str()).unwrap_or("").trim();
+                        let name = s.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
+                        if mid.is_empty() || name.is_empty() || !seen.insert(mid.to_string()) {
+                            continue;
                         }
+                        let cover = s
+                            .get("pic")
+                            .and_then(|x| x.as_str())
+                            .map(qq_https)
+                            .filter(|u| !u.is_empty())
+                            .unwrap_or_else(|| {
+                                format!(
+                                    "https://y.gtimg.cn/music/photo_new/T001R300x300M000{mid}.jpg"
+                                )
+                            });
+                        artists.push(crate::models::OnlineArtistItem {
+                            source: "qq".into(),
+                            id: mid.to_string(),
+                            name: name.to_string(),
+                            cover,
+                            alias: String::new(),
+                            song_count: 0,
+                            album_count: 0,
+                        });
                     }
                 }
             }
-            // 2. 补充从 soso 歌曲结果中提取的关联歌手
-            let song_url = format!(
-                "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?w={kw_enc}&format=json&n={limit}&p={page}&t=0&g_tk=5381"
-            );
-            if let Ok(text) = plain_get(&song_url, "https://y.qq.com/") {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                    if let Some(list) = v.pointer("/data/song/list").and_then(|x| x.as_array()) {
-                        for item in list {
-                            let Some(singers) = item.get("singer").and_then(|x| x.as_array()) else {
-                                continue;
-                            };
-                            for s in singers {
-                                let mid = s.get("mid").and_then(|x| x.as_str()).unwrap_or("").trim();
-                                let name = s.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
-                                if mid.is_empty() || name.is_empty() || !seen.insert(mid.to_string()) {
-                                    continue;
-                                }
-                                artists.push(crate::models::OnlineArtistItem {
-                                    source: "qq".into(),
-                                    id: mid.to_string(),
-                                    name: name.to_string(),
-                                    cover: format!(
-                                        "https://y.gtimg.cn/music/photo_new/T001R300x300M000{mid}.jpg"
-                                    ),
-                                    alias: String::new(),
-                                    song_count: 0,
-                                    album_count: 0,
-                                });
-                            }
-                        }
-                    }
-                }
+            if artists.is_empty() {
+                return Err(desktop_err);
             }
             out.total = artists.len() as i64;
             out.has_more = false;
             out.artists = artists;
             Ok(out)
         }
-        "album" => {
-            let url = format!(
-                "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?w={kw_enc}&format=json&n={limit}&p={page}&t=8&g_tk=5381"
-            );
-            let text = plain_get(&url, "https://y.qq.com/")?;
-            let resp: serde_json::Value =
-                serde_json::from_str(&text).map_err(|e| format!("QQ album parse failed: {e}"))?;
-            let total = resp
-                .pointer("/data/album/totalnum")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let list = resp
-                .pointer("/data/album/list")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            let albums: Vec<crate::models::OnlineAlbumItem> = list
-                .into_iter()
-                .filter_map(|a| {
-                    let mid = a.get("albumMID").and_then(|v| v.as_str())?.trim();
-                    let name = a.get("albumName").and_then(|v| v.as_str())?.trim();
-                    if mid.is_empty() || name.is_empty() {
-                        return None;
+        "album" if page == 1 => {
+            let mut albums = Vec::new();
+            if let Some(v) = fetch_smartbox(keyword) {
+                if let Some(list) = v
+                    .pointer("/data/album/itemlist")
+                    .and_then(|x| x.as_array())
+                {
+                    for a in list {
+                        let mid = a.get("mid").and_then(|x| x.as_str()).unwrap_or("").trim();
+                        let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
+                        if mid.is_empty() || name.is_empty() {
+                            continue;
+                        }
+                        let cover = a
+                            .get("pic")
+                            .and_then(|x| x.as_str())
+                            .map(qq_https)
+                            .filter(|u| !u.is_empty())
+                            .unwrap_or_else(|| {
+                                format!(
+                                    "https://y.gtimg.cn/music/photo_new/T002R300x300M000{mid}.jpg"
+                                )
+                            });
+                        albums.push(crate::models::OnlineAlbumItem {
+                            source: "qq".into(),
+                            id: mid.to_string(),
+                            name: crate::models::clean_lyric_snippet(name),
+                            artist: a
+                                .get("singer")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            cover,
+                            publish_time: String::new(),
+                            song_count: 0,
+                        });
                     }
-                    Some(crate::models::OnlineAlbumItem {
-                        source: "qq".into(),
-                        id: mid.to_string(),
-                        name: crate::models::clean_lyric_snippet(name),
-                        artist: a
-                            .get("singerName")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        cover: format!(
-                            "https://y.gtimg.cn/music/photo_new/T002R300x300M000{mid}.jpg"
-                        ),
-                        publish_time: a
-                            .get("publicTime")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        song_count: a.get("song_count").and_then(|v| v.as_i64()).unwrap_or(0),
-                    })
-                })
-                .collect();
-            let got = albums.len() as i64;
-            out.total = total.max(got);
-            out.has_more = got > 0 && page * limit < total;
+                }
+            }
+            if albums.is_empty() {
+                return Err(desktop_err);
+            }
+            out.total = albums.len() as i64;
+            out.has_more = false;
             out.albums = albums;
             Ok(out)
         }
         "playlist" => {
+            let kw_enc = form_encode(keyword);
             let page_no = (page - 1).max(0);
             let url = format!(
                 "https://c.y.qq.com/soso/fcgi-bin/client_music_search_songlist?remoteplace=txt.yqq.playlist&query={kw_enc}&page_no={page_no}&num_per_page={limit}&format=json&g_tk=5381"
             );
-            let text = plain_get(&url, "https://y.qq.com/")?;
+            let text = plain_get(&url, "https://y.qq.com/").map_err(|_| desktop_err.clone())?;
             let resp: serde_json::Value =
-                serde_json::from_str(&text).map_err(|e| format!("QQ playlist parse failed: {e}"))?;
+                serde_json::from_str(&text).map_err(|_| desktop_err.clone())?;
             let total = resp.pointer("/data/sum").and_then(|v| v.as_i64()).unwrap_or(0);
             let list = resp
                 .pointer("/data/list")
@@ -696,45 +644,6 @@ fn search_typed_soso_fallback(
             out.playlists = playlists;
             Ok(out)
         }
-        "lyric" => {
-            let url = format!(
-                "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp?w={kw_enc}&format=json&n={limit}&p={page}&t=7&g_tk=5381"
-            );
-            let text = plain_get(&url, "https://y.qq.com/")?;
-            let resp: serde_json::Value =
-                serde_json::from_str(&text).map_err(|e| format!("QQ lyric parse failed: {e}"))?;
-            let total = resp
-                .pointer("/data/lyric/totalnum")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let list = resp
-                .pointer("/data/lyric/list")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            let mut lyrics: Vec<QqLyricItem> = list
-                .iter()
-                .filter_map(|item| {
-                    let song = song_from_search_json(item)?;
-                    let raw = item
-                        .get("lyric")
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.trim().is_empty())
-                        .or_else(|| item.get("content").and_then(|v| v.as_str()))
-                        .unwrap_or("");
-                    Some(QqLyricItem {
-                        song,
-                        lyric_snippet: crate::models::clean_lyric_snippet(raw),
-                    })
-                })
-                .collect();
-            backfill_qq_song_mids(&mut lyrics);
-            let got = lyrics.len() as i64;
-            out.total = total.max(got);
-            out.has_more = got > 0 && page * limit < total;
-            out.lyrics = lyrics;
-            Ok(out)
-        }
-        _ => Ok(out),
+        _ => Err(desktop_err),
     }
 }

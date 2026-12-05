@@ -268,12 +268,22 @@ fn fetch_cover_task(app_data: std::path::PathBuf, url: String) -> Result<String,
         return Ok(dest.to_string_lossy().into_owned());
     }
 
-    let resp = crate::net::shared_agent()
-        .get(&url)
-        .set("User-Agent", "Mozilla/5.0")
-        .timeout(std::time::Duration::from_secs(10))
-        .call()
-        .map_err(|e| {
+    let resp = if url.contains("/rest/getCoverArt") {
+        crate::net::call_direct_then_proxy(&url, std::time::Duration::from_secs(10), |agent| {
+            agent
+                .get(&url)
+                .set("User-Agent", "Mozilla/5.0")
+                .timeout(std::time::Duration::from_secs(10))
+                .call()
+        })
+    } else {
+        crate::net::shared_agent()
+            .get(&url)
+            .set("User-Agent", "Mozilla/5.0")
+            .timeout(std::time::Duration::from_secs(10))
+            .call()
+    }
+    .map_err(|e| {
             let msg = crate::net::sanitize_err(&e);
             crate::i18n::pick(format!("封面下载失败: {msg}"), format!("Cover download failed: {msg}"))
         })?;
@@ -533,17 +543,33 @@ fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
         } else {
             None
         };
+        let is_nd_cover = req_url.contains("/rest/getCoverArt");
         let mut tmp: Vec<u8> = Vec::new();
         for _ in 0..2 {
             tmp.clear();
-            let mut req = crate::net::shared_agent()
-                .get(&req_url)
-                .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-                .timeout(std::time::Duration::from_secs(10));
-            if let Some(r) = referer {
-                req = req.set("Referer", r);
-            }
-            let ok = match req.call() {
+            let call_res = if is_nd_cover {
+                crate::net::call_direct_then_proxy(
+                    &req_url,
+                    std::time::Duration::from_secs(10),
+                    |agent| {
+                        agent
+                            .get(&req_url)
+                            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                            .timeout(std::time::Duration::from_secs(10))
+                            .call()
+                    },
+                )
+            } else {
+                let mut req = crate::net::shared_agent()
+                    .get(&req_url)
+                    .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                    .timeout(std::time::Duration::from_secs(10));
+                if let Some(r) = referer {
+                    req = req.set("Referer", r);
+                }
+                req.call()
+            };
+            let ok = match call_res {
                 Ok(resp) => resp
                     .into_reader()
                     .take(12 * 1024 * 1024)
@@ -594,23 +620,38 @@ static DLYRICS_GEOM_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> =
 /// 立即把桌面歌词窗口的位置尺寸存进设置表（逻辑像素 "x,y,w,h" 四元组）。
 /// 几何里存的是"歌词区高度"：实际窗口顶部还有 40px 控制条预留区（前端
 /// 常驻，不 hover 时全透明）——保存时减、打开时加，保证歌词区尺寸稳定
-pub(crate) fn persist_dlyrics_geom(app: &AppHandle) {
+fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
     const CTRL_STRIP: f64 = 40.0;
-    let Some(w) = app.get_webview_window("desktop-lyrics") else {
-        return;
-    };
+    let w = app.get_webview_window("desktop-lyrics")?;
     let scale = w.scale_factor().unwrap_or(1.0);
-    if let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) {
-        let geom = format!(
-            "{},{},{},{}",
-            pos.x as f64 / scale,
-            pos.y as f64 / scale + CTRL_STRIP,
-            size.width as f64 / scale,
-            ((size.height as f64 / scale) - CTRL_STRIP).max(70.0)
-        );
+    let (pos, size) = (w.outer_position().ok()?, w.inner_size().ok()?);
+    Some(format!(
+        "{},{},{},{}",
+        pos.x as f64 / scale,
+        pos.y as f64 / scale + CTRL_STRIP,
+        size.width as f64 / scale,
+        ((size.height as f64 / scale) - CTRL_STRIP).max(70.0)
+    ))
+}
+
+pub(crate) fn persist_dlyrics_geom(app: &AppHandle) {
+    if let Some(geom) = capture_dlyrics_geom(app) {
         let st = app.state::<AppState>();
         let conn = st.db.lock();
         let _ = db::set_setting(&conn, "dlyrics_geom", &geom);
+    }
+}
+
+/// 在 UI 事件循环线程（如 CloseRequested）调用：主线程只读取几何，落库异步丢给后台线程，
+/// 避免 SQLite 锁竞争导致窗口无响应。
+pub(crate) fn persist_dlyrics_geom_async(app: &AppHandle) {
+    if let Some(geom) = capture_dlyrics_geom(app) {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let st = app.state::<AppState>();
+            let conn = st.db.lock();
+            let _ = db::set_setting(&conn, "dlyrics_geom", &geom);
+        });
     }
 }
 
@@ -1057,7 +1098,7 @@ pub async fn taskbar_lyrics_list_displays(
 ) -> Result<Vec<crate::taskbar_lyric::DisplayInfo>, String> {
     #[cfg(windows)]
     {
-        return Ok(crate::taskbar_lyric::list_displays());
+        return super::blocking(|| Ok(crate::taskbar_lyric::list_displays())).await;
     }
     #[cfg(not(windows))]
     {

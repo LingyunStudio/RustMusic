@@ -1,6 +1,7 @@
 //! 在线曲目行（虚拟窗口渲染的单行）：当前行高亮、多选勾选、行内操作。
 //! 组件自身从 store 读 current/playing/savedOnline/openDetailPage/toggleLikeOnline，
 //! 父组件只传行数据与回调，保证列表逻辑集中在上层。
+import { memo } from "react";
 import { Heart, MoreHorizontal, Pause, Play, Check } from "lucide-react";
 import { useStore } from "../../store";
 import { useI18n } from "../../i18n";
@@ -8,7 +9,7 @@ import { fmtTime } from "../../utils";
 import CoverImg from "../../components/CoverImg";
 import type { OnlineRow } from "./shared";
 
-export function TrackRowItem({
+function TrackRowItemInner({
   row: t,
   index: i,
   batchMode,
@@ -38,30 +39,30 @@ export function TrackRowItem({
   ) => void;
 }) {
   const { tr } = useI18n();
-  const current = useStore((s) => s.current);
-  const playing = useStore((s) => s.playing);
-  const savedOnline = useStore((s) => s.savedOnline);
+  // 窄布尔选择器：仅受影响的 1~2 行重渲染，避免切歌/暂停/收藏单曲触发全部可见行重绘
+  const active = useStore((s) => {
+    const c = s.current;
+    if (!c || c.kind !== t.kind) return false;
+    return t.kind === "qq"
+      ? c.qid === t.id
+      : t.kind === "kugou"
+        ? c.kgid === t.id
+        : t.kind === "netease"
+          ? c.nid === t.id
+          : false;
+  });
+  const playing = useStore((s) => (active ? s.playing : false));
+  const saved = useStore((s) => Boolean(s.savedOnline[`${t.kind}-${t.id}`]));
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
-
-  const active =
-    current?.kind === t.kind &&
-    (t.kind === "qq"
-      ? current.qid === t.id
-      : t.kind === "kugou"
-        ? current.kgid === t.id
-        : t.kind === "netease"
-          ? current.nid === t.id
-          : false);
-  const saved = !!savedOnline[`${t.kind}-${t.id}`];
 
   const rowClass = isSkeuo
     ? `${i < 24 ? "anim-row" : ""} skeuo-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
         batchMode ? (checked ? "checked" : "") : active ? "active" : ""
       }`
     : isLiquid
-      ? `${i < 24 ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-all duration-200 cursor-default ${
+      ? `${i < 24 ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
           batchMode
             ? checked
               ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm"
@@ -246,3 +247,5 @@ export function TrackRowItem({
     </div>
   );
 }
+
+export const TrackRowItem = memo(TrackRowItemInner);

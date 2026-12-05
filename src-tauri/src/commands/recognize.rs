@@ -96,7 +96,8 @@ fn run_recognize_session(
             } else {
                 "listening"
             };
-            let _ = app.emit(
+            let _ = app.emit_to(
+                "main",
                 "recognize://tick",
                 json!({
                     "phase": phase,

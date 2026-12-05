@@ -12,13 +12,15 @@ use super::engine_clone;
 /// 解析 B 站视频（链接 / BV 号 / av 号 / b23.tv 短链）并加入在线音源列表：
 /// 多P视频每个分P各加一条，已存在的自动跳过。返回本次实际新增条数。
 #[tauri::command]
-pub async fn bilibili_add(state: State<'_, AppState>, input: String) -> Result<usize, String> {
-    let rows = super::blocking(move || crate::bilibili::resolve_pages(&input)).await?;
-    let mut added = 0usize;
-    {
+pub async fn bilibili_add(app: AppHandle, input: String) -> Result<usize, String> {
+    super::blocking(move || {
+        let rows = crate::bilibili::resolve_pages(&input)?;
+        let state = app.state::<AppState>();
         let conn = state.db.lock();
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let mut added = 0usize;
         for (url, title) in &rows {
-            let dup = conn
+            let dup = tx
                 .query_row(
                     "SELECT 1 FROM sources WHERE url = ?1",
                     rusqlite::params![url],
@@ -28,11 +30,13 @@ pub async fn bilibili_add(state: State<'_, AppState>, input: String) -> Result<u
             if dup {
                 continue;
             }
-            db::add_source(&conn, url, title)?;
+            db::add_source(&tx, url, title)?;
             added += 1;
         }
-    }
-    Ok(added)
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(added)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -48,11 +52,14 @@ pub async fn bilibili_qr_check(
 ) -> Result<serde_json::Value, String> {
     let r = super::blocking(move || crate::bilibili::login_qr_check(&key)).await?;
     if r.status == "success" {
-        if let Some(c) = &r.cookies {
-            crate::credentials::set("bili_sessdata", &c.sessdata)?;
-            crate::credentials::set("bili_buvid3", &c.buvid3)?;
-            let conn = state.db.lock();
+        if let Some(c) = r.cookies.clone() {
+            super::blocking(move || {
+                crate::credentials::set("bili_sessdata", &c.sessdata)?;
+                crate::credentials::set("bili_buvid3", &c.buvid3)
+            })
+            .await?;
             if let Some(nick) = &r.nickname {
+                let conn = state.db.lock();
                 db::set_setting(&conn, "bili_nickname", nick);
             }
         }
@@ -62,9 +69,11 @@ pub async fn bilibili_qr_check(
 
 #[tauri::command]
 pub async fn bilibili_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let conn = state.db.lock();
     let sessdata = crate::credentials::get("bili_sessdata").unwrap_or_default();
-    let nickname = db::get_setting(&conn, "bili_nickname").unwrap_or_default();
+    let nickname = {
+        let conn = state.db.lock();
+        db::get_setting(&conn, "bili_nickname").unwrap_or_default()
+    };
     Ok(json!({
         "loggedIn": !sessdata.is_empty(),
         "nickname": nickname,
@@ -73,9 +82,13 @@ pub async fn bilibili_status(state: State<'_, AppState>) -> Result<serde_json::V
 
 #[tauri::command]
 pub async fn bilibili_logout(state: State<'_, AppState>) -> Result<(), String> {
+    super::blocking(|| {
+        crate::credentials::clear("bili_sessdata");
+        crate::credentials::clear("bili_buvid3");
+        Ok(())
+    })
+    .await?;
     let conn = state.db.lock();
-    crate::credentials::clear("bili_sessdata");
-    crate::credentials::clear("bili_buvid3");
     db::set_setting(&conn, "bili_nickname", "");
     Ok(())
 }
@@ -134,15 +147,10 @@ fn bili_lyric_fetch(
 
 /// 播放前后台预取字幕（与音频下载并行）：开播时歌词缓存已就绪，秒出。
 /// 失败静默——播放不受影响，前端随后请求时再重试。
-pub(crate) fn spawn_bili_lyric_warmup(state: &State<'_, AppState>, rid: String) {
-    let (sessdata, buvid3) = {
-        let _conn = state.db.lock();
-        (
-            crate::credentials::get("bili_sessdata").unwrap_or_default(),
-            crate::credentials::get("bili_buvid3").unwrap_or_default(),
-        )
-    };
+pub(crate) fn spawn_bili_lyric_warmup(_state: &State<'_, AppState>, rid: String) {
     std::thread::spawn(move || {
+        let sessdata = crate::credentials::get("bili_sessdata").unwrap_or_default();
+        let buvid3 = crate::credentials::get("bili_buvid3").unwrap_or_default();
         let _ = bili_lyric_fetch(&rid, &sessdata, &buvid3);
     });
 }
@@ -150,27 +158,20 @@ pub(crate) fn spawn_bili_lyric_warmup(state: &State<'_, AppState>, rid: String) 
 /// B 站字幕歌词：rid = "BVxxx-cid"。字幕列表需登录（SESSDATA），
 /// 未登录返回无歌词（字幕接口匿名一律为空列表）。
 #[tauri::command]
-pub async fn bilibili_lyric(
-    state: State<'_, AppState>,
-    rid: String,
-) -> Result<crate::models::LyricsPayload, String> {
-    let (sessdata, buvid3) = {
-        let _conn = state.db.lock();
-        (
-            crate::credentials::get("bili_sessdata").unwrap_or_default(),
-            crate::credentials::get("bili_buvid3").unwrap_or_default(),
-        )
-    };
-    super::blocking(move || bili_lyric_fetch(&rid, &sessdata, &buvid3)).await
+pub async fn bilibili_lyric(rid: String) -> Result<crate::models::LyricsPayload, String> {
+    super::blocking(move || {
+        let sessdata = crate::credentials::get("bili_sessdata").unwrap_or_default();
+        let buvid3 = crate::credentials::get("bili_buvid3").unwrap_or_default();
+        bili_lyric_fetch(&rid, &sessdata, &buvid3)
+    })
+    .await
 }
 
 // ---------- B 站 UP 主空间 ----------
 
-/// 空间登录态 cookie：有 SESSDATA 用登录态；未登录也带 buvid3 指纹降风控。
-/// playurl 取流/下载也用它：登录态可拿大会员专稿与更高音质
-pub(crate) fn bili_cookies_opt(
-    _state: &State<'_, AppState>,
-) -> Option<crate::bilibili::BiliCookies> {
+/// 阻塞线程内取 B 站 cookie：有 SESSDATA 用登录态；未登录也带 buvid3 指纹降风控。
+/// 注：`login_buvid3()` 缓存未命中时会发同步 HTTP，必须在 `super::blocking` 内调用。
+fn bili_cookies_opt_blocking() -> Option<crate::bilibili::BiliCookies> {
     let sessdata = crate::credentials::get("bili_sessdata").unwrap_or_default();
     let buvid3 = crate::credentials::get("bili_buvid3").unwrap_or_default();
     if sessdata.is_empty() && buvid3.is_empty() {
@@ -180,6 +181,13 @@ pub(crate) fn bili_cookies_opt(
         });
     }
     Some(crate::bilibili::BiliCookies { sessdata, buvid3 })
+}
+
+/// 兼容外部调用（download.rs 等已在阻塞线程中）
+pub(crate) fn bili_cookies_opt(
+    _state: &State<'_, AppState>,
+) -> Option<crate::bilibili::BiliCookies> {
+    bili_cookies_opt_blocking()
 }
 
 #[derive(serde::Serialize)]
@@ -218,17 +226,17 @@ fn space_items(rows: Vec<crate::bilibili::SpaceVideo>, up: &str) -> Vec<BiliSpac
 /// B 站关键词搜索视频（WBI 签名，匿名可用；order: totalrank|click|pubdate|stow）
 #[tauri::command]
 pub async fn bilibili_search(
-    state: State<'_, AppState>,
     keyword: String,
     order: Option<String>,
     page: Option<i64>,
 ) -> Result<serde_json::Value, String> {
-    let c = bili_cookies_opt(&state);
     let ord = order.unwrap_or_else(|| "totalrank".into());
     let pn = page.unwrap_or(1).clamp(1, 50) as u32;
-    let (rows, total, has_more) =
-        super::blocking(move || crate::bilibili::search_videos(&keyword, &ord, pn, c.as_ref()))
-            .await?;
+    let (rows, total, has_more) = super::blocking(move || {
+        let c = bili_cookies_opt_blocking();
+        crate::bilibili::search_videos(&keyword, &ord, pn, c.as_ref())
+    })
+    .await?;
     let items: Vec<BiliSpaceItem> = rows
         .into_iter()
         .map(|v| BiliSpaceItem {
@@ -255,16 +263,12 @@ pub async fn bilibili_search(
 
 /// UP 主信息 + 投稿列表第一页（order: pubdate|click|stow，服务端全量排序）+ 合集列表
 #[tauri::command]
-pub async fn bilibili_space(
-    state: State<'_, AppState>,
-    input: String,
-    order: String,
-) -> Result<serde_json::Value, String> {
+pub async fn bilibili_space(input: String, order: String) -> Result<serde_json::Value, String> {
     let mid = crate::bilibili::parse_space(&input)?;
-    let c = bili_cookies_opt(&state);
     let mid2 = mid.clone();
     let (name, face, fans, card_total, rows, list_total, has_more, seasons) =
         super::blocking(move || -> Result<_, String> {
+            let c = bili_cookies_opt_blocking();
             let (name, face, fans, card_total) = crate::bilibili::space_card(&mid2)?;
             let (rows, list_total, has_more) =
                 crate::bilibili::space_videos(&mid2, &order, 1, c.as_ref())?;
@@ -294,15 +298,14 @@ pub async fn bilibili_space(
 /// UP 主投稿列表翻页
 #[tauri::command]
 pub async fn bilibili_space_more(
-    state: State<'_, AppState>,
     mid: String,
     order: String,
     pn: i64,
 ) -> Result<serde_json::Value, String> {
-    let c = bili_cookies_opt(&state);
     let pn = pn.max(1) as u32;
     let (rows, list_total, has_more, name, _face, _fans, card_total) =
         super::blocking(move || -> Result<_, String> {
+            let c = bili_cookies_opt_blocking();
             let (rows, list_total, has_more) =
                 crate::bilibili::space_videos(&mid, &order, pn, c.as_ref())?;
             let (name, _face, _fans, card_total) = crate::bilibili::space_card(&mid)?;
@@ -321,9 +324,9 @@ pub async fn bilibili_space_more(
     }))
 }
 
-/// 需要登录态的 B 站调用：取出 SESSDATA cookie，未登录报错
-fn bili_cookies_req(state: &State<'_, AppState>) -> Result<crate::bilibili::BiliCookies, String> {
-    let c = bili_cookies_opt(state).unwrap_or(crate::bilibili::BiliCookies {
+/// 需要登录态的 B 站调用（必须在阻塞线程内调用）：取出 SESSDATA cookie，未登录报错
+fn bili_cookies_req_blocking() -> Result<crate::bilibili::BiliCookies, String> {
+    let c = bili_cookies_opt_blocking().unwrap_or(crate::bilibili::BiliCookies {
         sessdata: String::new(),
         buvid3: String::new(),
     });
@@ -339,9 +342,12 @@ fn bili_cookies_req(state: &State<'_, AppState>) -> Result<crate::bilibili::Bili
 
 /// 登录用户创建的收藏夹列表（需 B 站登录；私密收藏夹一并可见）
 #[tauri::command]
-pub async fn bilibili_fav_folders(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let c = bili_cookies_req(&state)?;
-    let (user, folders) = super::blocking(move || crate::bilibili::fav_folders(&c)).await?;
+pub async fn bilibili_fav_folders() -> Result<serde_json::Value, String> {
+    let (user, folders) = super::blocking(move || {
+        let c = bili_cookies_req_blocking()?;
+        crate::bilibili::fav_folders(&c)
+    })
+    .await?;
     Ok(json!({
         "folders": folders,
         "name": user.uname,
@@ -351,15 +357,13 @@ pub async fn bilibili_fav_folders(state: State<'_, AppState>) -> Result<serde_js
 
 /// 收藏夹内容列表（media_id + 页码；分页逻辑同合集）
 #[tauri::command]
-pub async fn bilibili_fav_list(
-    state: State<'_, AppState>,
-    media_id: i64,
-    pn: i64,
-) -> Result<serde_json::Value, String> {
-    let c = bili_cookies_req(&state)?;
+pub async fn bilibili_fav_list(media_id: i64, pn: i64) -> Result<serde_json::Value, String> {
     let pn = pn.max(1) as u32;
-    let (rows, total, has_more) =
-        super::blocking(move || crate::bilibili::fav_folder_videos(media_id, pn, &c)).await?;
+    let (rows, total, has_more) = super::blocking(move || {
+        let c = bili_cookies_req_blocking()?;
+        crate::bilibili::fav_folder_videos(media_id, pn, &c)
+    })
+    .await?;
     Ok(json!({
         "total": total,
         "hasMore": has_more,
@@ -370,28 +374,24 @@ pub async fn bilibili_fav_list(
 /// 合集 / 系列视频列表第一页
 #[tauri::command]
 pub async fn bilibili_space_collection(
-    state: State<'_, AppState>,
     mid: String,
     id: i64,
     kind: String,
 ) -> Result<serde_json::Value, String> {
-    let c = bili_cookies_opt(&state);
-    // "fav"：登录用户收藏夹（复用结果区 UI，id = media_id）——登录态先取好再进阻塞线程
-    let sess = bili_cookies_req(&state).ok();
     let (rows, total, has_more) = super::blocking(move || -> Result<_, String> {
         match kind.as_str() {
-            "season" => crate::bilibili::space_season_archives(&mid, id, 1, c.as_ref()),
+            "season" => {
+                let c = bili_cookies_opt_blocking();
+                crate::bilibili::space_season_archives(&mid, id, 1, c.as_ref())
+            }
             "fav" => {
-                let sess = sess.ok_or_else(|| {
-                    crate::i18n::pick(
-                        "请先扫码登录 B 站账号",
-                        "Please scan the QR code to sign in to Bilibili first",
-                    )
-                    .to_string()
-                })?;
+                let sess = bili_cookies_req_blocking()?;
                 crate::bilibili::fav_folder_videos(id, 1, &sess)
             }
-            _ => crate::bilibili::space_series_archives(&mid, id, 1, c.as_ref()),
+            _ => {
+                let c = bili_cookies_opt_blocking();
+                crate::bilibili::space_series_archives(&mid, id, 1, c.as_ref())
+            }
         }
     })
     .await?;
@@ -405,29 +405,26 @@ pub async fn bilibili_space_collection(
 /// 合集 / 系列视频翻页
 #[tauri::command]
 pub async fn bilibili_space_collection_more(
-    state: State<'_, AppState>,
     mid: String,
     id: i64,
     kind: String,
     pn: i64,
 ) -> Result<serde_json::Value, String> {
-    let c = bili_cookies_opt(&state);
-    let sess = bili_cookies_req(&state).ok();
     let pn = pn.max(1) as u32;
     let (rows, total, has_more) = super::blocking(move || -> Result<_, String> {
         match kind.as_str() {
-            "season" => crate::bilibili::space_season_archives(&mid, id, pn, c.as_ref()),
+            "season" => {
+                let c = bili_cookies_opt_blocking();
+                crate::bilibili::space_season_archives(&mid, id, pn, c.as_ref())
+            }
             "fav" => {
-                let sess = sess.ok_or_else(|| {
-                    crate::i18n::pick(
-                        "请先扫码登录 B 站账号",
-                        "Please scan the QR code to sign in to Bilibili first",
-                    )
-                    .to_string()
-                })?;
+                let sess = bili_cookies_req_blocking()?;
                 crate::bilibili::fav_folder_videos(id, pn, &sess)
             }
-            _ => crate::bilibili::space_series_archives(&mid, id, pn, c.as_ref()),
+            _ => {
+                let c = bili_cookies_opt_blocking();
+                crate::bilibili::space_series_archives(&mid, id, pn, c.as_ref())
+            }
         }
     })
     .await?;

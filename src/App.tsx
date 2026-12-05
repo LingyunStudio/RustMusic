@@ -19,7 +19,7 @@ import RecognizeView from "./views/RecognizeView";
 import ArtistAlbumView from "./views/ArtistAlbumView";
 import { Music2 } from "lucide-react";
 import { coverSrc } from "./api";
-import { extractColor } from "./utils";
+import { extractColor, extractCoverPaletteCached } from "./utils";
 import { applySkin, skinSupportsFx, skinUri } from "./skins";
 import { initFx, setFxWanted } from "./fx";
 import { getShortcuts, isShortcutRecording, matchShortcut } from "./shortcuts";
@@ -32,16 +32,18 @@ function DynamicBackdrop() {
   const cover = useStore((s) => s.current?.cover);
   const skin = useStore((s) => s.skin);
   const fxAudio = useStore((s) => s.fxAudio);
+  const nowPlayingOpen = useStore((s) => s.nowPlayingOpen);
   const skinUrl = skinUri(skin);
-  // 音频律动：仅对提供基座版的皮肤生效（当前为黑胶）
+  // 音频律动：仅对提供基座版的皮肤生效，且全屏播放页盖住背景时停掉后端 30Hz FFT 与前台 rAF
   const reactive = fxAudio && skinSupportsFx(skin);
+  const reactiveVisible = reactive && !nowPlayingOpen;
 
   // 律动开关/皮肤切换时：背景换用基座版并同步后端分析开关
   useEffect(() => {
     if (skinUrl) applySkin(skin, reactive);
-    setFxWanted(reactive, "backdrop");
+    setFxWanted(reactiveVisible, "backdrop");
     return () => setFxWanted(false, "backdrop");
-  }, [skin, reactive, skinUrl]);
+  }, [skin, reactive, reactiveVisible, skinUrl]);
   // http 封面直接用原始 URL，本地路径才走 asset 协议
   const url = cover
     ? cover.startsWith("http://") || cover.startsWith("https://")
@@ -60,12 +62,8 @@ function DynamicBackdrop() {
       try {
         // 统一走后端取色（支持本地封面路径与远程 HTTP(S) 链接），彻底避开 Windows asset.localhost 跨域污染
         let c: string | null = null;
-        try {
-          const palette = await api.extractCoverPalette(cover);
-          c = palette[0] ?? null;
-        } catch {
-          c = null;
-        }
+        const palette = await extractCoverPaletteCached(cover, api.extractCoverPalette);
+        c = palette[0] ?? null;
         if (!c && url) {
           c = await extractColor(url);
         }
@@ -97,8 +95,8 @@ function DynamicBackdrop() {
               opacity: "var(--skin-img-opacity, 1)",
             }}
           />
-          {/* 音频律动层：与背景 SVG 同 slice 几何的实时频谱/涟漪/光晕 */}
-          {reactive && <AudioFxLayer />}
+          {/* 音频律动层：与背景 SVG 同 slice 几何的实时频谱/涟漪/光晕；播放页遮挡时卸载停帧 */}
+          {reactiveVisible && <AudioFxLayer />}
           {/* 主题纱：暗色压暗 / 浅色洗成粉彩，保证前景文字可读 */}
           <div className="absolute inset-0" style={{ background: "var(--skin-scrim)" }} />
         </>

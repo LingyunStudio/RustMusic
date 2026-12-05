@@ -522,8 +522,6 @@ html[data-ui="skeuo"] .lyric-line {
   transform-origin: center;
   transition:
     color 0.45s ease,
-    font-size 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
-    font-weight 0.45s ease,
     opacity 0.45s ease,
     transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
   color: var(--lyric-dim, var(--ink-3));

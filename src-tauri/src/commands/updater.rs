@@ -88,5 +88,5 @@ pub async fn cancel_update_download() -> Result<(), String> {
 /// 安装已下载的安装包并重启应用（分离助手接管后本进程自动退出）
 #[tauri::command]
 pub async fn install_update(app: AppHandle, path: String) -> Result<(), String> {
-    updater::install_and_restart(&app, std::path::Path::new(&path))
+    super::blocking(move || updater::install_and_restart(&app, std::path::Path::new(&path))).await
 }

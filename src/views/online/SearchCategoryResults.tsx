@@ -360,7 +360,7 @@ export function AlbumSearchGrid({
               </div>
             )}
             {a.songCount > 0 && (
-              <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/60 text-white backdrop-blur-sm tabular-nums">
+              <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/72 text-white tabular-nums">
                 {tr(`${a.songCount} 首`, `${a.songCount}`)}
               </span>
             )}
@@ -429,13 +429,13 @@ export function PlaylistSearchGrid({
                 </div>
               )}
               {playLabel && (
-                <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/60 text-white backdrop-blur-sm tabular-nums">
+                <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/72 text-white tabular-nums">
                   <Headphones size={10} />
                   {playLabel}
                 </span>
               )}
               {p.trackCount > 0 && (
-                <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/60 text-white backdrop-blur-sm tabular-nums">
+                <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-black/72 text-white tabular-nums">
                   {tr(`${p.trackCount} 首`, `${p.trackCount}`)}
                 </span>
               )}

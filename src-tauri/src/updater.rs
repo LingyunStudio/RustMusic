@@ -249,26 +249,24 @@ fn can_install_in_app() -> bool {
     false
 }
 
-/// GitHub 访问走系统代理（环境变量）：无代理网络下直连 GitHub 会被重置/极慢，
-/// 而浏览器等遵循系统代理的应用速度正常。ureq 不读系统/环境代理，需显式传入；
-/// 未设置代理或代理无效时回退直连。
-fn github_agent() -> ureq::Agent {
-    let mut builder = ureq::AgentBuilder::new();
-    if let Some(p) = crate::qq::system_proxy() {
-        builder = builder.proxy(p);
-    }
-    builder.build()
+/// GitHub 访问：优先走操作系统代理（Windows 注册表 / macOS scutil / Linux GNOME·KDE·环境变量），
+/// 代理不可用或未开代理时自动直连（见 `crate::net::call_proxy_then_direct`）。
+fn github_call(
+    f: impl Fn(&ureq::Agent) -> Result<ureq::Response, ureq::Error>,
+) -> Result<ureq::Response, ureq::Error> {
+    crate::net::call_proxy_then_direct(Duration::from_secs(30), f)
 }
 
 /// 查询 GitHub 最新 release；有更新返回安装包信息，已是最新返回 None
 pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String> {
     let url = format!("https://api.github.com/repos/{}/releases/latest", update_repo());
-    let resp = github_agent()
-        .get(&url)
-        .set("User-Agent", UA)
-        .set("Accept", "application/vnd.github+json")
-        .timeout(Duration::from_secs(12))
-        .call()
+    let resp = github_call(|a| {
+        a.get(&url)
+            .set("User-Agent", UA)
+            .set("Accept", "application/vnd.github+json")
+            .timeout(Duration::from_secs(12))
+            .call()
+    })
         .map_err(|e| match e {
             ureq::Error::Status(404, _) => crate::i18n::pick(
                 "仓库还没有发布版本",
@@ -431,11 +429,12 @@ pub fn download(
     //（SHA-256 校验是第二道防线，不能当第一道）
     let path = download_dir().join(format!("{}-{safe_name}", std::process::id()));
 
-    let resp = github_agent()
-        .get(url)
-        .set("User-Agent", UA)
-        .timeout(DOWNLOAD_TIMEOUT)
-        .call()
+    let resp = github_call(|a| {
+        a.get(url)
+            .set("User-Agent", UA)
+            .timeout(DOWNLOAD_TIMEOUT)
+            .call()
+    })
         .map_err(|e| match e {
             ureq::Error::Status(code, _) => crate::i18n::pick(
                 format!("下载失败（HTTP {code}）"),
@@ -531,11 +530,12 @@ pub fn download(
     // 缺失视为发布异常，拒绝安装（fail-closed）
     match sig_url {
         Some(u) => {
-            let sig_res = github_agent()
-                .get(u)
-                .set("User-Agent", UA)
-                .timeout(Duration::from_secs(20))
-                .call()
+            let sig_res = github_call(|a| {
+                a.get(u)
+                    .set("User-Agent", UA)
+                    .timeout(Duration::from_secs(20))
+                    .call()
+            })
                 .map_err(|e| {
                     crate::i18n::pick(
                         format!("下载更新包签名失败：{e}"),

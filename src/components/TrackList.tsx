@@ -275,14 +275,14 @@ export default function TrackList({
     const active = current?.kind === "track" && current.id === t.id;
     const selKey = `track:${t.id}`;
     const checked = !!selection?.active && selection.keys.has(selKey);
-    // 窗口化下滚动新挂载的行不重播入场动画（只有首屏行交错浮现）
-    const animCls = dragMode || idxNum < ANIM_ROWS ? "anim-row" : "";
+    // 仅首屏行播入场动画，避免大列表/手动排序时给数百条屏外行同时派发动画
+    const animCls = idxNum < ANIM_ROWS ? "anim-row" : "";
     const rowClass = isSkeuo
       ? `${animCls} skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[12px] cursor-default ${
           checked ? "checked" : active ? "active" : ""
         }`
       : isLiquid
-      ? `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-5 rounded-xl transition-all duration-200 cursor-default ${
+      ? `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-5 rounded-xl transition-colors duration-150 cursor-default ${
           checked
             ? "bg-[var(--accent-weak)] border border-[var(--accent-soft)]"
             : active
@@ -549,13 +549,13 @@ export default function TrackList({
     const failKey = `${e.kind}:${e.onlineId}`;
     const dead = unavailable[failKey] != null;
     const checked = !!selection?.active && selection.keys.has(failKey);
-    const animCls = dragMode || idxNum < ANIM_ROWS ? "anim-row" : "";
+    const animCls = idxNum < ANIM_ROWS ? "anim-row" : "";
     const rowClass = isSkeuo
       ? `${animCls} skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[12px] cursor-default ${
           checked ? "checked" : active ? "active" : ""
         } ${dead ? "opacity-45" : ""}`
       : isLiquid
-      ? `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-5 rounded-xl transition-all duration-200 cursor-default ${
+      ? `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-5 rounded-xl transition-colors duration-150 cursor-default ${
           checked
             ? "bg-[var(--accent-weak)] border border-[var(--accent-soft)]"
             : active

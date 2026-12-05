@@ -119,16 +119,21 @@ export default function LiquidGlassFilters() {
       const rw = Math.round(w);
       const rh = Math.round(h);
       if (rw < 40 || rh < 24) return;
-      if (Math.abs(rw - lastW) <= 2 && Math.abs(rh - lastH) <= 2) return;
+      if (Math.abs(rw - lastW) <= 4 && Math.abs(rh - lastH) <= 4) return;
       lastW = rw;
       lastH = rh;
-      const mapUrl = buildLensDisplacementDataUrl(rw, rh, 26, 20);
+      // 0.5x 分辨率生成置换图（SVG preserveAspectRatio="none" 平滑拉伸）：
+      // CPU 逐像素计算与 PNG 同步编码开销降至 1/4，视觉效果无明显差异
+      const mw = Math.max(24, Math.round(rw * 0.5));
+      const mh = Math.max(16, Math.round(rh * 0.5));
+      const mapUrl = buildLensDisplacementDataUrl(mw, mh, 13, 10);
       if (mapUrl) {
         setDockLens({ width: rw, height: rh, mapUrl });
         document.documentElement.dataset.lgRefract = "on";
       }
     };
 
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const bind = () => {
       const el = document.querySelector(".liquid-dock");
       if (!el) return;
@@ -136,8 +141,12 @@ export default function LiquidGlassFilters() {
       ro = new ResizeObserver((entries) => {
         const rect = entries[0]?.contentRect;
         if (!rect) return;
-        cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(() => rebuild(rect.width, rect.height));
+        // 拖拉窗口边缘时防抖 150ms 重建，避免每帧同步 canvas.toDataURL 卡顿
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          resizeTimer = null;
+          rebuild(rect.width, rect.height);
+        }, 150);
       });
       ro.observe(el);
       const rect = el.getBoundingClientRect();
@@ -149,6 +158,7 @@ export default function LiquidGlassFilters() {
 
     return () => {
       cancelAnimationFrame(raf);
+      if (resizeTimer) clearTimeout(resizeTimer);
       ro?.disconnect();
       delete document.documentElement.dataset.lgRefract;
     };

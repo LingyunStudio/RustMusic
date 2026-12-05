@@ -264,7 +264,6 @@ export default function VUMeter({ playing }: VUMeterProps) {
       raf = 0;
       if (document.hidden) {
         prev = now;
-        if (playingRef.current) raf = requestAnimationFrame(loop);
         return;
       }
       const dt = Math.min(0.1, (now - prev) / 1000);

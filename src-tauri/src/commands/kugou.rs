@@ -299,16 +299,19 @@ pub async fn kugou_qr_check(
 ) -> Result<serde_json::Value, String> {
     let r = super::blocking(move || crate::kugou::qr_check(&key)).await?;
     if r.status == "success" {
-        if let (Some(token), Some(userid)) = (&r.token, &r.userid) {
-            crate::kugou::set_account(token, userid);
+        if let (Some(token), Some(userid)) = (r.token.clone(), r.userid.clone()) {
+            crate::kugou::set_account(&token, &userid);
+            super::blocking(move || {
+                crate::credentials::set("kg_token", &token).map_err(|e| {
+                    crate::i18n::pick(
+                        format!("登录成功但凭据保存失败: {e}"),
+                        format!("Signed in, but failed to save credentials: {e}"),
+                    )
+                })
+            })
+            .await?;
             let conn = state.db.lock();
-            crate::credentials::set("kg_token", &token).map_err(|e| {
-                crate::i18n::pick(
-                    format!("登录成功但凭据保存失败: {e}"),
-                    format!("Signed in, but failed to save credentials: {e}"),
-                )
-            })?;
-            db::set_setting(&conn, "kg_userid", userid);
+            db::set_setting(&conn, "kg_userid", &userid);
             if let Some(nick) = &r.nickname {
                 db::set_setting(&conn, "kg_nickname", nick);
             }
@@ -322,9 +325,11 @@ pub async fn kugou_qr_check(
 
 #[tauri::command]
 pub async fn kugou_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let conn = state.db.lock();
     let token = crate::credentials::get("kg_token").unwrap_or_default();
-    let nickname = db::get_setting(&conn, "kg_nickname").unwrap_or_default();
+    let nickname = {
+        let conn = state.db.lock();
+        db::get_setting(&conn, "kg_nickname").unwrap_or_default()
+    };
     Ok(json!({ "loggedIn": !token.is_empty(), "nickname": nickname }))
 }
 

@@ -46,36 +46,14 @@ pub fn init_guid(conn: &rusqlite::Connection) {
     });
 }
 
-/// 读取环境变量中的代理配置（与 ureq 内建逻辑一致）
-pub fn system_proxy() -> Option<ureq::Proxy> {
-    for k in [
-        "ALL_PROXY",
-        "all_proxy",
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-    ] {
-        if let Ok(v) = std::env::var(k) {
-            if let Ok(p) = ureq::Proxy::new(v) {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
-/// QQ 系接口统一走系统代理（ptlogin2 登录网关直连会被拒绝）。
-/// agent 缓存可重建（issue#8-2）：网络/代理切换后连接池里的死连接不会
-/// 自愈，传输错误时 rebuild_agents() 清空缓存，下次请求按当前环境重建。
+/// QQ 系接口一律直连，不使用代理（代理仅用于软件更新，见 updater.rs）。
+/// agent 缓存可重建（issue#8-2）：网络切换后连接池里的死连接不会
+/// 自愈，传输错误时 rebuild_agents() 清空缓存，下次请求重建。
 pub fn http_agent() -> ureq::Agent {
     if let Some(a) = HTTP_AGENT.read().unwrap().clone() {
         return a;
     }
-    let a = match system_proxy() {
-        Some(p) => ureq::AgentBuilder::new().proxy(p).build(),
-        None => ureq::AgentBuilder::new().build(),
-    };
+    let a = ureq::AgentBuilder::new().build();
     *HTTP_AGENT.write().unwrap() = Some(a.clone());
     a
 }
@@ -84,11 +62,7 @@ fn no_redirect_agent() -> ureq::Agent {
     if let Some(a) = NO_REDIRECT_AGENT.read().unwrap().clone() {
         return a;
     }
-    let mut b = ureq::AgentBuilder::new().redirects(0);
-    if let Some(p) = system_proxy() {
-        b = b.proxy(p);
-    }
-    let a = b.build();
+    let a = ureq::AgentBuilder::new().redirects(0).build();
     *NO_REDIRECT_AGENT.write().unwrap() = Some(a.clone());
     a
 }

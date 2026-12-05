@@ -153,11 +153,10 @@ fn get_json(
         "{base}/rest/{endpoint}?{}&{extra}",
         auth_query(server, username)?
     );
-    let resp = crate::net::shared_agent()
-        .get(&url)
-        .timeout(TIMEOUT)
-        .call()
-        .map_err(|e| {
+    let resp = crate::net::call_direct_then_proxy(&url, TIMEOUT, |agent| {
+        agent.get(&url).timeout(TIMEOUT).call()
+    })
+    .map_err(|e| {
             let msg = crate::net::sanitize_err(&e);
             crate::i18n::pick(
                 format!("连接 Navidrome 服务器失败: {msg}"),
@@ -293,11 +292,10 @@ pub fn ping(server: &str, username: &str, password: &str) -> Result<(), String> 
         "{base}/rest/ping?u={}&t={token}&s={salt}&v={API_VER}&c={CLIENT}&f=json",
         enc(username)
     );
-    let resp = crate::net::shared_agent()
-        .get(&url)
-        .timeout(TIMEOUT)
-        .call()
-        .map_err(|e| {
+    let resp = crate::net::call_direct_then_proxy(&url, TIMEOUT, |agent| {
+        agent.get(&url).timeout(TIMEOUT).call()
+    })
+    .map_err(|e| {
             let msg = crate::net::sanitize_err(&e);
             crate::i18n::pick(
                 format!("无法连接服务器: {msg}"),
@@ -444,7 +442,9 @@ pub fn lyrics(
         enc(username),
         enc(id)
     );
-    if let Ok(resp) = ureq::get(&url).timeout(TIMEOUT).call() {
+    if let Ok(resp) = crate::net::call_direct_then_proxy(&url, TIMEOUT, |agent| {
+        agent.get(&url).timeout(TIMEOUT).call()
+    }) {
         if let Ok(text) = resp.into_string() {
             eprintln!(
                 "[nd-lyric] bySongId 响应: {}",
@@ -504,7 +504,9 @@ pub fn lyrics(
         enc(username),
         enc(id)
     );
-    if let Ok(resp) = ureq::get(&url).timeout(TIMEOUT).call() {
+    if let Ok(resp) = crate::net::call_direct_then_proxy(&url, TIMEOUT, |agent| {
+        agent.get(&url).timeout(TIMEOUT).call()
+    }) {
         if let Ok(text) = resp.into_string() {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
                 let song = v.pointer("/subsonic-response/song");
@@ -520,7 +522,11 @@ pub fn lyrics(
                             enc(&artist),
                             enc(&title)
                         );
-                        if let Ok(lresp) = ureq::get(&lurl).timeout(TIMEOUT).call() {
+                        if let Ok(lresp) =
+                            crate::net::call_direct_then_proxy(&lurl, TIMEOUT, |agent| {
+                                agent.get(&lurl).timeout(TIMEOUT).call()
+                            })
+                        {
                             if let Ok(ltext) = lresp.into_string() {
                                 eprintln!(
                                     "[nd-lyric] getLyrics 响应: {}",

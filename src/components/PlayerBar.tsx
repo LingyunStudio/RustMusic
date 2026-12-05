@@ -30,7 +30,8 @@ const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
  *  pos 是 250ms 一帧的高频更新——隔离在这个小组件里，播放条主体不再每帧重渲染 */
 function TrackTitleLyric() {
   const { tr } = useI18n();
-  const pos = useStore((s) => s.pos);
+  // 全屏播放页打开时播放栏不展示滚动歌词，停止订阅 4Hz pos 更新
+  const pos = useStore((s) => (s.nowPlayingOpen ? 0 : s.pos));
   const lyricOffsetMs = useStore((s) => s.lyricOffsetMs);
   const lyrics = useStore((s) => s.lyrics);
   const current = useStore((s) => s.current);
@@ -464,6 +465,74 @@ function SleepPopover({
   );
 }
 
+/** 独立订阅下载进度条：避免 1% 下载事件频繁触发整条 1300 行 PlayerBar 重渲染 */
+function DownloadStrip() {
+  const { tr } = useI18n();
+  const download = useStore((s) => s.download);
+  const batchDownload = useStore((s) => s.batchDownload);
+  if (batchDownload) {
+    return (
+      <div className="absolute left-8 right-8 -top-6 z-20 flex items-center gap-2 px-2.5 h-6 rounded-full glass-strong border border-[var(--line)] shadow-md text-[11px] text-[var(--ink-2)]">
+        <span className="truncate font-medium text-[var(--ink)] max-w-[160px]">
+          {tr(`下载「${batchDownload.playlistName}」`, `Downloading "${batchDownload.playlistName}"`)}
+        </span>
+        <span className="tabular-nums text-[var(--accent-strong)] shrink-0">
+          {batchDownload.done}/{batchDownload.total}
+        </span>
+        <span className="truncate text-[var(--ink-3)] flex-1 min-w-0">
+          {batchDownload.statusText
+            ? batchDownload.statusText
+            : `${batchDownload.currentTitle}${download ? ` · ${download.pct}%` : ""}`}
+        </span>
+        <div className="w-20 h-1.5 bg-[var(--shade)] rounded-full overflow-hidden shrink-0">
+          <div
+            className="h-full transition-[width] duration-300 rounded-full"
+            style={{
+              width: `${Math.min(
+                100,
+                Math.round(
+                  ((batchDownload.done + (download ? download.pct / 100 : 0)) /
+                    Math.max(1, batchDownload.total)) *
+                    100
+                )
+              )}%`,
+              background: "var(--accent)",
+            }}
+          />
+        </div>
+        <button
+          className="btn-ghost !w-auto !px-1.5 !h-5 text-[10.5px] whitespace-nowrap text-[#e0533f] hover:bg-[#e0533f]/10 shrink-0"
+          onClick={() => useStore.getState().cancelBatchDownload()}
+          title={tr("立即取消歌单批量下载", "Cancel playlist batch download")}
+        >
+          {tr("取消下载", "Cancel")}
+        </button>
+      </div>
+    );
+  }
+  if (!download) return null;
+  return (
+    <>
+      <button
+        className="absolute right-8 top-1 z-10 btn-ghost !w-auto !px-2 !h-6 text-[10px] whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink)]"
+        onClick={() => useStore.getState().cancelDownloadQueue()}
+        title={tr("取消排队中的批量下载（正在执行的当前这一个不受影响）", "Cancel queued batch downloads (active download continues)")}
+      >
+        {tr("取消排队", "Cancel queue")}
+      </button>
+      <div className="absolute left-8 right-24 top-0 h-[3px] bg-[var(--shade)] rounded-full overflow-hidden">
+        <div
+          className="h-full transition-[width] duration-300 rounded-full"
+          style={{
+            width: `${download.pct}%`,
+            background: "var(--accent)",
+          }}
+        />
+      </div>
+    </>
+  );
+}
+
 export default function PlayerBar({ centered = false }: { centered?: boolean }) {
   const { tr } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
@@ -481,9 +550,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
   const speed = useStore((s) => s.speed);
   const repeat = useStore((s) => s.repeat);
   const shuffle = useStore((s) => s.shuffle);
-  const download = useStore((s) => s.download);
-  const batchDownload = useStore((s) => s.batchDownload);
-  const queue = useStore((s) => s.queue);
+  const queueLen = useStore((s) => s.queue.length);
   const queueOpen = useStore((s) => s.queueOpen);
   const nowPlayingOpen = useStore((s) => s.nowPlayingOpen);
   const desktopLyricsOn = useStore((s) => s.desktopLyricsOn);
@@ -491,8 +558,6 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
   const neteaseLiked = useStore((s) => s.neteaseLiked);
   const neteaseToggleLike = useStore((s) => s.neteaseToggleLike);
   const savedOnline = useStore((s) => s.savedOnline);
-  const likedOnline = useStore((s) => s.likedOnline);
-  const recentOnline = useStore((s) => s.recentOnline);
   const toggleLikeOnline = useStore((s) => s.toggleLikeOnline);
   const togglePlay = useStore((s) => s.togglePlay);
   const next = useStore((s) => s.next);
@@ -524,67 +589,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
           : `px-6 pb-4 pt-1 ${centered ? "left-0" : "left-[236px]"}`
       }`}
     >
-      {batchDownload ? (
-        <div className="absolute left-8 right-8 -top-6 z-20 flex items-center gap-2 px-2.5 h-6 rounded-full glass-strong border border-[var(--line)] shadow-md text-[11px] text-[var(--ink-2)]">
-          <span className="truncate font-medium text-[var(--ink)] max-w-[160px]">
-            {tr(`下载「${batchDownload.playlistName}」`, `Downloading "${batchDownload.playlistName}"`)}
-          </span>
-          <span className="tabular-nums text-[var(--accent-strong)] shrink-0">
-            {batchDownload.done}/{batchDownload.total}
-          </span>
-          <span className="truncate text-[var(--ink-3)] flex-1 min-w-0">
-            {batchDownload.statusText
-              ? batchDownload.statusText
-              : `${batchDownload.currentTitle}${download ? ` · ${download.pct}%` : ""}`}
-          </span>
-          <div className="w-20 h-1.5 bg-[var(--shade)] rounded-full overflow-hidden shrink-0">
-            <div
-              className="h-full transition-all duration-300 rounded-full"
-              style={{
-                width: `${Math.min(
-                  100,
-                  Math.round(
-                    ((batchDownload.done + (download ? download.pct / 100 : 0)) /
-                      Math.max(1, batchDownload.total)) *
-                      100
-                  )
-                )}%`,
-                background: "var(--accent)",
-              }}
-            />
-          </div>
-          <button
-            className="btn-ghost !w-auto !px-1.5 !h-5 text-[10.5px] whitespace-nowrap text-[#e0533f] hover:bg-[#e0533f]/10 shrink-0"
-            onClick={() => useStore.getState().cancelBatchDownload()}
-            title={tr("立即取消歌单批量下载", "Cancel playlist batch download")}
-          >
-            {tr("取消下载", "Cancel")}
-          </button>
-        </div>
-      ) : (
-        <>
-          {download && (
-            <button
-              className="absolute right-8 top-1 z-10 btn-ghost !w-auto !px-2 !h-6 text-[10px] whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink)]"
-              onClick={() => useStore.getState().cancelDownloadQueue()}
-              title={tr("取消排队中的批量下载（正在执行的当前这一个不受影响）", "Cancel queued batch downloads (active download continues)")}
-            >
-              {tr("取消排队", "Cancel queue")}
-            </button>
-          )}
-          {download && (
-            <div className="absolute left-8 right-24 top-0 h-[3px] bg-[var(--shade)] rounded-full overflow-hidden">
-              <div
-                className="h-full transition-all duration-300 rounded-full"
-                style={{
-                  width: `${download.pct}%`,
-                  background: "var(--accent)",
-                }}
-              />
-            </div>
-          )}
-        </>
-      )}
+      <DownloadStrip />
 
       <div
         className={
@@ -706,7 +711,8 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                   <button
                     className="btn-ghost !w-7 !h-7 shrink-0"
                     onClick={() => {
-                      const entry = [ ...likedOnline, ...recentOnline ].find(
+                      const { likedOnline, recentOnline } = useStore.getState();
+                      const entry = [...likedOnline, ...recentOnline].find(
                         (e) => e.kind === "qq" && e.onlineId === current.qid
                       );
                       toggleLikeOnline({
@@ -789,6 +795,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                   <button
                     className="btn-ghost !w-7 !h-7 shrink-0"
                     onClick={() => {
+                      const { likedOnline, recentOnline } = useStore.getState();
                       const entry = [...likedOnline, ...recentOnline].find(
                         (e) => e.kind === "kugou" && e.onlineId === current.kgid
                       );
@@ -928,7 +935,8 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                   <button
                     className="btn-ghost w-8 h-8 shrink-0"
                     onClick={() => {
-                      const entry = [ ...likedOnline, ...recentOnline ].find(
+                      const { likedOnline, recentOnline } = useStore.getState();
+                      const entry = [...likedOnline, ...recentOnline].find(
                         (e) => e.kind === "qq" && e.onlineId === current.qid
                       );
                       toggleLikeOnline({
@@ -1011,6 +1019,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                   <button
                     className="btn-ghost w-8 h-8 shrink-0"
                     onClick={() => {
+                      const { likedOnline, recentOnline } = useStore.getState();
                       const entry = [...likedOnline, ...recentOnline].find(
                         (e) => e.kind === "kugou" && e.onlineId === current.kgid
                       );
@@ -1310,14 +1319,14 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
             title={tr("播放队列", "Play Queue")}
           >
             <ListMusic size={16} />
-            {queue.length > 1 && (
+            {queueLen > 1 && (
               <span
                 className={`absolute -top-1 -right-1 text-[9.5px] text-[var(--accent-on)] rounded-full min-w-[15px] leading-[15px] font-bold text-center px-0.5 ${
                   isSkeuo ? "border border-black/40 shadow" : ""
                 }`}
                 style={{ background: "var(--accent)" }}
               >
-                {queue.length}
+                {queueLen}
               </span>
             )}
           </button>

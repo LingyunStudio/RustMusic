@@ -184,9 +184,11 @@ fn netease_play_task(app: &AppHandle, track: NeteasePlayReq) -> Result<(), Strin
 
 #[tauri::command]
 pub async fn netease_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let conn = state.db.lock();
     let music_u = crate::credentials::get("netease_music_u").unwrap_or_default();
-    let nickname = db::get_setting(&conn, "netease_nickname").unwrap_or_default();
+    let nickname = {
+        let conn = state.db.lock();
+        db::get_setting(&conn, "netease_nickname").unwrap_or_default()
+    };
     Ok(json!({
         "loggedIn": !music_u.is_empty(),
         "nickname": nickname,
@@ -206,14 +208,17 @@ pub async fn netease_qr_check(
 ) -> Result<serde_json::Value, String> {
     let r = super::blocking(move || crate::netease::qr_check(&key)).await?;
     if r.status == "success" {
-        if let Some(music_u) = &r.music_u {
+        if let Some(music_u) = r.music_u.clone() {
+            super::blocking(move || {
+                crate::credentials::set("netease_music_u", &music_u).map_err(|e| {
+                    crate::i18n::pick(
+                        format!("登录成功但凭据保存失败: {e}"),
+                        format!("Signed in, but failed to save credentials: {e}"),
+                    )
+                })
+            })
+            .await?;
             let conn = state.db.lock();
-            crate::credentials::set("netease_music_u", &music_u).map_err(|e| {
-                crate::i18n::pick(
-                    format!("登录成功但凭据保存失败: {e}"),
-                    format!("Signed in, but failed to save credentials: {e}"),
-                )
-            })?;
             if let Some(nick) = &r.nickname {
                 db::set_setting(&conn, "netease_nickname", nick);
             }
@@ -230,12 +235,10 @@ pub async fn netease_qr_check(
 
 #[tauri::command]
 pub async fn netease_like_list(state: State<'_, AppState>) -> Result<Vec<i64>, String> {
-    let (uid, music_u) = {
+    let music_u = crate::credentials::get("netease_music_u").unwrap_or_default();
+    let uid = {
         let conn = state.db.lock();
-        (
-            db::get_setting(&conn, "netease_uid").unwrap_or_default(),
-            crate::credentials::get("netease_music_u").unwrap_or_default(),
-        )
+        db::get_setting(&conn, "netease_uid").unwrap_or_default()
     };
     if uid.is_empty() || music_u.is_empty() {
         return Ok(vec![]);

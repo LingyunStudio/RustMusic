@@ -352,42 +352,57 @@ pub async fn get_lyrics(
         }
     }
 
-    // 2. 已登记的同目录 .lrc
-    if let Some(lrc_path) = lrc {
-        if let Some(text) = read_lrc_text(std::path::Path::new(&lrc_path)) {
-            let p = lyrics::parse(&text);
-            if !p.lines.is_empty() {
-                return Ok(LyricsPayload::new(p.synced, p.lines));
-            }
-        }
-    }
-
-    // 3. 实时检查同目录同名 .lrc（用户后补 .lrc 时兜底读取并回填 tracks.lrc_path）
-    let sidecar = std::path::Path::new(&path).with_extension("lrc");
-    if sidecar.exists() {
-        if let Some(text) = read_lrc_text(&sidecar) {
-            let p = lyrics::parse(&text);
-            if !p.lines.is_empty() {
-                let conn = state.db.lock();
-                let _ = conn.execute(
-                    "UPDATE tracks SET lrc_path = ?1 WHERE id = ?2",
-                    rusqlite::params![sidecar.to_string_lossy().as_ref(), track_id],
-                );
-                return Ok(LyricsPayload::new(p.synced, p.lines));
-            }
-        }
-    }
-
-    // 4. 音频内嵌标签歌词
-    if let Ok(tagged) = lofty::read_from_path(&path) {
-        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
-            if let Some(text) = tag.get_string(&lofty::tag::ItemKey::Lyrics) {
-                let p = lyrics::parse(text);
-                if !p.lines.is_empty() {
-                    return Ok(LyricsPayload::new(p.synced, p.lines));
+    // 2~4. 本地 .lrc 与内嵌音频标签读取均涉及磁盘 IO / lofty 解析，放到阻塞线程池
+    let path_for_io = path.clone();
+    let lrc_for_io = lrc.clone();
+    let (local_hit, discovered_sidecar) =
+        super::blocking(move || -> Result<(Option<LyricsPayload>, Option<String>), String> {
+            // 2. 已登记的同目录 .lrc
+            if let Some(lrc_path) = lrc_for_io {
+                if let Some(text) = read_lrc_text(std::path::Path::new(&lrc_path)) {
+                    let p = lyrics::parse(&text);
+                    if !p.lines.is_empty() {
+                        return Ok((Some(LyricsPayload::new(p.synced, p.lines)), None));
+                    }
                 }
             }
-        }
+            // 3. 实时检查同目录同名 .lrc
+            let sidecar = std::path::Path::new(&path_for_io).with_extension("lrc");
+            if sidecar.exists() {
+                if let Some(text) = read_lrc_text(&sidecar) {
+                    let p = lyrics::parse(&text);
+                    if !p.lines.is_empty() {
+                        return Ok((
+                            Some(LyricsPayload::new(p.synced, p.lines)),
+                            Some(sidecar.to_string_lossy().into_owned()),
+                        ));
+                    }
+                }
+            }
+            // 4. 音频内嵌标签歌词
+            if let Ok(tagged) = lofty::read_from_path(&path_for_io) {
+                if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+                    if let Some(text) = tag.get_string(&lofty::tag::ItemKey::Lyrics) {
+                        let p = lyrics::parse(text);
+                        if !p.lines.is_empty() {
+                            return Ok((Some(LyricsPayload::new(p.synced, p.lines)), None));
+                        }
+                    }
+                }
+            }
+            Ok((None, None))
+        })
+        .await?;
+
+    if let Some(sidecar_str) = discovered_sidecar {
+        let conn = state.db.lock();
+        let _ = conn.execute(
+            "UPDATE tracks SET lrc_path = ?1 WHERE id = ?2",
+            rusqlite::params![sidecar_str, track_id],
+        );
+    }
+    if let Some(p) = local_hit {
+        return Ok(p);
     }
 
     // 5. 软件内部自动匹配缓存（离线秒开、零污染用户音乐目录和原始音频）
@@ -523,13 +538,16 @@ pub async fn export_local_lyric(
     match mode.as_str() {
         "sidecar" => {
             let dest = std::path::Path::new(&path).with_extension("lrc");
-            std::fs::write(&dest, lrc_text.as_bytes()).map_err(|e| {
-                crate::i18n::pick(
-                    format!("写入 .lrc 失败: {e}"),
-                    format!("Failed to write .lrc: {e}"),
-                )
-            })?;
             let dest_str = dest.to_string_lossy().into_owned();
+            super::blocking(move || {
+                std::fs::write(&dest, lrc_text.as_bytes()).map_err(|e| {
+                    crate::i18n::pick(
+                        format!("写入 .lrc 失败: {e}"),
+                        format!("Failed to write .lrc: {e}"),
+                    )
+                })
+            })
+            .await?;
             let conn = state.db.lock();
             let _ = conn.execute(
                 "UPDATE tracks SET lrc_path = ?1 WHERE id = ?2",

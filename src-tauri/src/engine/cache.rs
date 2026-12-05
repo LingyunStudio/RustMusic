@@ -398,13 +398,25 @@ impl Engine {
         out
     }
 
-    /// 当前缓存占用（字节）与文件数
+    /// 当前缓存占用（字节）与文件数（直接遍历累加，不分配/排序条目列表）
     pub fn cache_usage(&self) -> (u64, u32) {
+        let dir = self.downloads_dir.read().clone();
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            return (0, 0);
+        };
         let mut total = 0u64;
         let mut count = 0u32;
-        for (_, len, _) in self.cache_entries() {
-            total += len;
-            count += 1;
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) == Some("part") {
+                continue;
+            }
+            if let Ok(meta) = e.metadata() {
+                if meta.is_file() {
+                    total += meta.len();
+                    count += 1;
+                }
+            }
         }
         (total, count)
     }
@@ -529,18 +541,32 @@ fn download_inner(
     stream: Option<&Arc<crate::streaming::StreamingDownload>>,
 ) -> Result<(), String> {
     let part = dest.with_extension("part");
-    // 复用共享连接池并支持传输错误时自动重建连接池重连
-    let resp = crate::net::with_retry(|| {
-        let mut req = crate::net::shared_agent()
-            .get(url)
-            .timeout(Duration::from_secs(600));
-        if with_bili_headers {
-            req = req
-                .set("Referer", "https://www.bilibili.com/")
-                .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
-        }
-        req.call()
-    })
+    // 复用共享直连连接池（国内音源一律直连）；Navidrome 自建服可能部署在海外，
+    // 按「直连优先 → 传输失败自动切系统代理」处理。
+    let resp = if key.starts_with("nd-") {
+        crate::net::call_direct_then_proxy(url, Duration::from_secs(30), |agent| {
+            agent.get(url).timeout(Duration::from_secs(600)).call()
+        })
+        .map_err(|e| {
+            if crate::net::is_transport_err(&e) {
+                crate::net::transport_text().to_string()
+            } else {
+                crate::net::sanitize_err(&e)
+            }
+        })
+    } else {
+        crate::net::with_retry(|| {
+            let mut req = crate::net::shared_agent()
+                .get(url)
+                .timeout(Duration::from_secs(600));
+            if with_bili_headers {
+                req = req
+                    .set("Referer", "https://www.bilibili.com/")
+                    .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+            }
+            req.call()
+        })
+    }
     .map_err(|e| {
         crate::i18n::pick(
             format!("下载音源失败: {e}"),

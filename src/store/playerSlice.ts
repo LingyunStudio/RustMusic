@@ -260,16 +260,19 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   },
   playEntries(entries: PlaylistEntryMeta[], idx: number) {
     const queue: QueueItem[] = [];
-    const neteaseCache = { ...get().neteaseCache };
-    const qqCache = { ...get().qqCache };
-    const kugouCache = { ...get().kugouCache };
-    const biliCache = { ...get().biliCache };
-    const ndCache = { ...get().ndCache };
+    // 按需懒克隆：纯本地列表不克隆/淘汰 5 份在线元数据缓存，避免无谓的 GC 与对象拷贝
+    let neteaseCache: Store["neteaseCache"] | null = null;
+    let qqCache: Store["qqCache"] | null = null;
+    let kugouCache: Store["kugouCache"] | null = null;
+    let biliCache: Store["biliCache"] | null = null;
+    let ndCache: Store["ndCache"] | null = null;
+    const st0 = get();
     for (const e of entries) {
       if (e.kind === "local" && e.trackId != null) {
         queue.push({ kind: "track", id: e.trackId });
       } else if (e.kind === "netease" && e.onlineId) {
         const idNum = Number(e.onlineId);
+        if (!neteaseCache) neteaseCache = { ...st0.neteaseCache };
         neteaseCache[idNum] = {
           id: idNum,
           name: e.title,
@@ -282,6 +285,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       } else if (e.kind === "qq" && e.onlineId) {
         // e.cover 为完整封面 URL，最后一段即 albumMid
         const albumMid = e.cover.match(/M000([0-9A-Za-z]+)\.jpg?/)?.[1] ?? "";
+        if (!qqCache) qqCache = { ...st0.qqCache };
         qqCache[e.onlineId] = {
           id: e.onlineId,
           name: e.title,
@@ -294,6 +298,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         };
         queue.push({ kind: "qq", id: e.onlineId });
       } else if (e.kind === "kugou" && e.onlineId) {
+        if (!kugouCache) kugouCache = { ...st0.kugouCache };
         kugouCache[e.onlineId] = {
           id: e.onlineId,
           name: e.title,
@@ -307,6 +312,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         };
         queue.push({ kind: "kugou", id: e.onlineId });
       } else if (e.kind === "bilibili" && e.onlineId) {
+        if (!biliCache) biliCache = { ...st0.biliCache };
         biliCache[e.onlineId] = {
           rid: e.onlineId,
           title: e.title,
@@ -317,6 +323,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         };
         queue.push({ kind: "bilibili", id: e.onlineId });
       } else if (e.kind === "navidrome" && e.onlineId) {
+        if (!ndCache) ndCache = { ...st0.ndCache };
         ndCache[e.onlineId] = {
           title: e.title,
           artist: e.artist,
@@ -330,19 +337,23 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     let target = Math.max(0, Math.min(idx, queue.length - 1));
     // 双击已知失败的曲目：从点击处向后找第一个可播项（全是坏项则停在原地提示）
     const avail = queue.findIndex(
-      (q, i) => i >= target && get().unavailable[`${q.kind}:${q.id}`] == null
+      (q, i) => i >= target && st0.unavailable[`${q.kind}:${q.id}`] == null
     );
     if (avail >= 0) target = avail;
-    // 缓存淘汰保护：新队列全部条目 + 我喜欢列表的元数据不能被容量上限逐出
-    //（大队列被 FIFO 逐出元数据 → 播放时“曲目信息缺失”连环跳过）
     const pinOf = (kind: string) =>
-      pinnedIdsOf(kind, { queue, likedOnline: get().likedOnline });
+      pinnedIdsOf(kind, { queue, likedOnline: st0.likedOnline });
     set((s) => ({
-      neteaseCache: capOnlineCache("netease", neteaseCache, get().neteaseCache, pinOf("netease")),
-      qqCache: capOnlineCache("qq", qqCache, get().qqCache, pinOf("qq")),
-      kugouCache: capOnlineCache("kugou", kugouCache, get().kugouCache, pinOf("kugou")),
-      ndCache: capOnlineCache("nd", ndCache, get().ndCache, pinOf("navidrome")),
-      biliCache: capOnlineCache("bili", biliCache, get().biliCache, pinOf("bilibili")),
+      ...(neteaseCache
+        ? { neteaseCache: capOnlineCache("netease", neteaseCache, s.neteaseCache, pinOf("netease")) }
+        : {}),
+      ...(qqCache ? { qqCache: capOnlineCache("qq", qqCache, s.qqCache, pinOf("qq")) } : {}),
+      ...(kugouCache
+        ? { kugouCache: capOnlineCache("kugou", kugouCache, s.kugouCache, pinOf("kugou")) }
+        : {}),
+      ...(ndCache ? { ndCache: capOnlineCache("nd", ndCache, s.ndCache, pinOf("navidrome")) } : {}),
+      ...(biliCache
+        ? { biliCache: capOnlineCache("bili", biliCache, s.biliCache, pinOf("bilibili")) }
+        : {}),
       queue,
       qIndex: target,
       history: [],

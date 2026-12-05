@@ -79,6 +79,9 @@ pub async fn set_close_action(state: State<'_, AppState>, action: String) -> Res
     if !matches!(action.as_str(), "tray" | "exit") {
         return Err(crate::i18n::pick("无效的关闭行为", "Invalid close window action").into());
     }
+    state
+        .close_to_tray
+        .store(action != "exit", std::sync::atomic::Ordering::Relaxed);
     let conn = state.db.lock();
     db::set_setting(&conn, "close_action", &action);
     Ok(())
@@ -424,35 +427,43 @@ pub async fn set_cache_dir(
 
 #[tauri::command]
 pub async fn clear_cache(state: State<'_, AppState>) -> Result<u32, String> {
-    let mut n = engine_clone(&state).clear_cache();
-    // 同步清理远程封面磁盘缓存（cover-cache）
+    let eng = engine_clone(&state);
     let cover_dir = resolve_cache_root(&state).join("cover-cache");
-    if let Ok(rd) = std::fs::read_dir(&cover_dir) {
-        for e in rd.flatten() {
-            if e.path().is_file() && std::fs::remove_file(e.path()).is_ok() {
-                n += 1;
+    super::blocking(move || {
+        let mut n = eng.clear_cache();
+        // 同步清理远程封面磁盘缓存（cover-cache）
+        if let Ok(rd) = std::fs::read_dir(&cover_dir) {
+            for e in rd.flatten() {
+                if e.path().is_file() && std::fs::remove_file(e.path()).is_ok() {
+                    n += 1;
+                }
             }
         }
-    }
-    Ok(n)
+        Ok(n)
+    })
+    .await
 }
 
 /// 当前缓存占用（bytes）与文件数（含音频缓存与 cover-cache 远程封面缓存）
 #[tauri::command]
 pub async fn cache_stats(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let (mut bytes, mut files) = engine_clone(&state).cache_usage();
+    let eng = engine_clone(&state);
     let cover_dir = resolve_cache_root(&state).join("cover-cache");
-    if let Ok(rd) = std::fs::read_dir(&cover_dir) {
-        for e in rd.flatten() {
-            if let Ok(meta) = e.metadata() {
-                if meta.is_file() {
-                    bytes += meta.len();
-                    files += 1;
+    super::blocking(move || {
+        let (mut bytes, mut files) = eng.cache_usage();
+        if let Ok(rd) = std::fs::read_dir(&cover_dir) {
+            for e in rd.flatten() {
+                if let Ok(meta) = e.metadata() {
+                    if meta.is_file() {
+                        bytes += meta.len();
+                        files += 1;
+                    }
                 }
             }
         }
-    }
-    Ok(json!({ "bytes": bytes, "files": files }))
+        Ok(json!({ "bytes": bytes, "files": files }))
+    })
+    .await
 }
 
 /// 设置缓存上限（bytes，0 = 不限制）；超限立即 LRU 清理
@@ -462,6 +473,10 @@ pub async fn set_cache_limit(state: State<'_, AppState>, bytes: u64) -> Result<(
         let conn = state.db.lock();
         db::set_setting(&conn, "cache_limit", &bytes.to_string());
     }
-    engine_clone(&state).set_cache_limit(bytes);
-    Ok(())
+    let eng = engine_clone(&state);
+    super::blocking(move || {
+        eng.set_cache_limit(bytes);
+        Ok(())
+    })
+    .await
 }

@@ -79,10 +79,16 @@ pub fn run_scan(app: AppHandle) {
     let emit = |done: usize, total: usize, active: bool| {
         let payload = serde_json::json!({ "done": done, "total": total, "active": active });
         // 快照留给挂起恢复后的补发（webview://resumed → get_scan_state）
-        if let Some(st) = app.try_state::<AppState>() {
+        let suspended = if let Some(st) = app.try_state::<AppState>() {
             *st.scan_last.lock() = payload.clone();
+            st.webview_suspended
+                .load(std::sync::atomic::Ordering::Relaxed)
+        } else {
+            false
+        };
+        if !suspended {
+            let _ = app.emit_to("main", "scan://progress", payload);
         }
-        let _ = app.emit("scan://progress", payload);
     };
 
     if folders.is_empty() {

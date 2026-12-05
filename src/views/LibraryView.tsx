@@ -297,6 +297,11 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
     }
   };
 
+  const collator = useMemo(
+    () => new Intl.Collator(lang === "en" ? "en" : "zh-CN", { numeric: true, sensitivity: "base" }),
+    [lang]
+  );
+
   const rowCmp = (
     a: { type: "local"; t: TrackMeta } | { type: "online"; e: PlaylistEntryMeta },
     b: { type: "local"; t: TrackMeta } | { type: "online"; e: PlaylistEntryMeta }
@@ -307,7 +312,7 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
     // 数字键永远升序、方向切换失效）；手动排序统一升序
     const d =
       typeof ka === "string" || typeof kb === "string"
-        ? String(ka).localeCompare(String(kb), lang === "en" ? "en" : "zh-CN")
+        ? collator.compare(String(ka), String(kb))
         : (ka as number) - (kb as number);
     if (d !== 0) return d;
     // 并列项：本地在前，保持稳定
@@ -329,15 +334,40 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
     rows.sort((a, b) => (sortKey === "manual" ? 1 : dir) * rowCmp(a, b));
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, sortKey, dir, filtered, onlineRecentEntries, onlineLikedEntries, manualMap, lang]);
+  }, [mode, sortKey, dir, filtered, onlineRecentEntries, onlineLikedEntries, manualMap, collator]);
 
-  // 资料库 / 固定本地目录视图的本地排序结果（mergedRows 不覆盖时 TrackList 需要 tracks 已排序）
+  // 资料库 / 固定本地目录视图的本地排序结果（直接比较 TrackMeta，避免 O(N log N) 临时包装对象分配）
   const sortedTracks = useMemo(() => {
     if (mode !== "library" && mode !== "folder") return filtered;
     const m = sortKey === "manual" ? 1 : dir;
-    return [...filtered].sort((a, b) => m * rowCmp({ type: "local", t: a }, { type: "local", t: b }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtered, mode, sortKey, dir, manualMap, lang]);
+    const keyOf = (t: TrackMeta): string | number => {
+      switch (sortKey) {
+        case "manual": {
+          const p = manualMap[rowKeyOf({ kind: "local", trackId: t.id })] ?? 0;
+          return p > 0 ? p : -t.id;
+        }
+        case "added":
+          return t.id;
+        case "title":
+          return t.title;
+        case "artist":
+          return t.artist;
+        case "album":
+          return t.album;
+        case "duration":
+          return t.duration;
+      }
+    };
+    return [...filtered].sort((a, b) => {
+      const ka = keyOf(a);
+      const kb = keyOf(b);
+      const d =
+        typeof ka === "string" || typeof kb === "string"
+          ? collator.compare(String(ka), String(kb))
+          : (ka as number) - (kb as number);
+      return m * d;
+    });
+  }, [filtered, mode, sortKey, dir, manualMap, collator]);
 
   const meta = META[mode];
   const title =
@@ -372,9 +402,13 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
     }
     return [];
   }, [mergedRows]);
-  const totalSecs = Math.floor(
-    filtered.reduce((a, t) => a + t.duration, 0) +
-      onlineEntries.reduce((a, e) => a + e.duration, 0)
+  const totalSecs = useMemo(
+    () =>
+      Math.floor(
+        filtered.reduce((a, t) => a + t.duration, 0) +
+          onlineEntries.reduce((a, e) => a + e.duration, 0)
+      ),
+    [filtered, onlineEntries]
   );
   const hrs = Math.floor(totalSecs / 3600);
   const mins = Math.floor((totalSecs % 3600) / 60);

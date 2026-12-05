@@ -192,8 +192,20 @@ function DesktopLyrics() {
   const lastMouseAt = useRef(0);
   const insideRef = useRef(false);
   useEffect(() => {
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleHide = () => {
+      if (hideTimer) clearTimeout(hideTimer);
+      // 光标明确在窗口内时给予 3s 空闲兜底（避免停在按钮上 0.8s 就闪消失）；
+      // 离开窗口后 800ms 快速收起——按需一次性 setTimeout 替代常驻 300ms setInterval
+      hideTimer = setTimeout(() => {
+        hideTimer = null;
+        setHover(false);
+      }, insideRef.current ? 3000 : 800);
+    };
     const mark = () => {
       lastMouseAt.current = Date.now();
+      setHover((prev) => (prev ? prev : true));
+      scheduleHide();
     };
     const onEnter = () => {
       insideRef.current = true;
@@ -201,23 +213,17 @@ function DesktopLyrics() {
     };
     const onLeave = () => {
       insideRef.current = false;
-      mark();
+      scheduleHide();
     };
     mark();
     window.addEventListener("mousemove", mark);
     document.documentElement.addEventListener("mouseenter", onEnter);
     document.documentElement.addEventListener("mouseleave", onLeave);
-    const timer = setInterval(() => {
-      // 光标明确在窗口内时给予 3s 空闲兜底（避免停在按钮上 0.8s 就闪消失）；
-      // 离开窗口后 800ms 快速收起
-      const timeout = insideRef.current ? 3000 : 800;
-      if (Date.now() - lastMouseAt.current > timeout) setHover(false);
-    }, 300);
     return () => {
       window.removeEventListener("mousemove", mark);
       document.documentElement.removeEventListener("mouseenter", onEnter);
       document.documentElement.removeEventListener("mouseleave", onLeave);
-      clearInterval(timer);
+      if (hideTimer) clearTimeout(hideTimer);
     };
   }, []);
 

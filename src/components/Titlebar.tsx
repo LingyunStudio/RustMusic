@@ -19,7 +19,18 @@ export default function Titlebar() {
       if (!disposed) setMaximized(m);
     });
     let un: (() => void) | undefined;
-    const p = win.onResized(async () => setMaximized(await win.isMaximized()));
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // 防抖 120ms：拖拉窗口边框时每像素都会触发 onResized，避免连续发 isMaximized IPC
+    const p = win.onResized(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (disposed) return;
+        win.isMaximized().then((m) => {
+          if (!disposed) setMaximized((prev) => (prev === m ? prev : m));
+        });
+      }, 120);
+    });
     p.then((u) => {
       // 组件可能已在 promise resolve 前卸载（StrictMode 双挂载），避免泄漏监听器
       if (disposed) u();
@@ -27,6 +38,7 @@ export default function Titlebar() {
     });
     return () => {
       disposed = true;
+      if (timer) clearTimeout(timer);
       if (un) un();
     };
   }, []);

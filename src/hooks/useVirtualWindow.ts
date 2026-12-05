@@ -15,12 +15,15 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [range, setRange] = useState({ start: 0, end: 0 });
   const rangeRef = useRef(range);
+  const countRef = useRef(count);
+  countRef.current = count;
   const rafRef = useRef(0);
 
   const measure = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
-    if (count === 0) {
+    const total = countRef.current;
+    if (total === 0) {
       // 清空列表必须归零：保留旧 range 会留下 start×rowHeight 的空白
       // spacer，把空态提示顶出可视区（count=0 后不再有滚动事件可自愈）
       if (rangeRef.current.start !== 0 || rangeRef.current.end !== 0) {
@@ -31,7 +34,7 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
     }
     const start = Math.max(0, Math.floor(el.scrollTop / rowHeight) - overscan);
     const end = Math.min(
-      count,
+      total,
       Math.ceil((el.scrollTop + el.clientHeight) / rowHeight) + overscan
     );
     const cur = rangeRef.current;
@@ -40,7 +43,7 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
       rangeRef.current = next;
       setRange(next);
     }
-  }, [count, rowHeight, overscan]);
+  }, [rowHeight, overscan]);
 
   // 滚动重算 rAF 节流：一帧至多一次 setState
   const onScroll = useCallback(() => {
@@ -63,6 +66,11 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
     },
     [rowHeight, measure]
   );
+
+  // count 变化时只重测范围，不拆装 ResizeObserver
+  useLayoutEffect(() => {
+    measure();
+  }, [count, measure]);
 
   useLayoutEffect(() => {
     measure();

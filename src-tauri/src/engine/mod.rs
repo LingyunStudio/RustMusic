@@ -136,31 +136,46 @@ impl Engine {
         eq: Arc<EqShared>,
         cache_limit: u64,
         smtc: Sender<SmtcMsg>,
+        preferred_device: Option<String>,
     ) -> Result<Self, String> {
-        let (handle, sink) = Self::build_output(None, false)?;
+        // 直接按已保存的设备偏好初始化输出流，避免启动时先开默认设备再二次切换并泄漏首个 Sink
+        let (handle, sink, active_pref) = match preferred_device.as_deref() {
+            Some(name) => match Self::build_output(Some(name), false) {
+                Ok((h, s)) => (h, s, Some(name.to_string())),
+                Err(e) => {
+                    eprintln!("[engine] 启动恢复输出设备「{name}」失败，回落默认: {e}");
+                    let (h, s) = Self::build_output(None, false)?;
+                    (h, s, None)
+                }
+            },
+            None => {
+                let (h, s) = Self::build_output(None, false)?;
+                (h, s, None)
+            }
+        };
         let latency_ms = Self::shared_output_latency_ms(handle);
         // 皮肤律动：分接器常驻，分析线程在开关打开前空转（每 tick 一次原子读）
         let fx_shared = Arc::new(FxShared::new());
         fx::spawn(app.clone(), fx_shared.clone());
         let downloads_dir = app_data.join("downloads");
         let _ = std::fs::create_dir_all(&downloads_dir);
-        // 旧版缓存按 URL 哈希命名（无稳定前缀），以及异常退出残留的 .part 临时文件，
-        // 启动时一并清掉以免长期占用磁盘。
-        // 白名单必须覆盖全部缓存键前缀（net/qq/kug/bili/nd/url，见 cache_key_for），
-        // 漏掉的前缀会被误当旧文件删光——该音源缓存将永远活不过一次重启
-        if let Ok(rd) = std::fs::read_dir(&downloads_dir) {
-            for e in rd.flatten() {
-                let p = e.path();
-                let name = e.file_name().to_string_lossy().into_owned();
-                let is_part = p.extension().and_then(|x| x.to_str()) == Some("part");
-                let recognized = ["net-", "qq-", "kug-", "bili-", "nd-", "url-"]
-                    .iter()
-                    .any(|p| name.starts_with(p));
-                if !recognized || is_part {
-                    let _ = std::fs::remove_file(p);
+        // 旧版缓存与残留 .part 清理放到后台线程，避免启动阶段在主线程遍历大缓存目录
+        let cleanup_dir = downloads_dir.clone();
+        std::thread::spawn(move || {
+            if let Ok(rd) = std::fs::read_dir(&cleanup_dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let is_part = p.extension().and_then(|x| x.to_str()) == Some("part");
+                    let recognized = ["net-", "qq-", "kug-", "bili-", "nd-", "url-"]
+                        .iter()
+                        .any(|p| name.starts_with(p));
+                    if !recognized || is_part {
+                        let _ = std::fs::remove_file(p);
+                    }
                 }
             }
-        }
+        });
         Ok(Self {
             out: RwLock::new(handle),
             sink: RwLock::new(sink),
@@ -184,7 +199,7 @@ impl Engine {
             downloads_dir: RwLock::new(downloads_dir),
             cache_limit: AtomicU64::new(cache_limit),
             smtc,
-            device_pref: RwLock::new(None),
+            device_pref: RwLock::new(active_pref),
             exclusive_enabled: AtomicBool::new(false),
             fx: fx_shared,
             shared_broken: AtomicBool::new(false),
@@ -546,7 +561,8 @@ impl Engine {
         self.speed.store(v.to_bits(), Ordering::Relaxed);
         // 独占模式：倍速通过重建会话（重采样比）应用，从当前进度续播
         if self.excl_active() {
-            if let Some(info) = self.current.read().clone() {
+            let cur_info = self.current.read().clone();
+            if let Some(info) = cur_info {
                 let pos = self.pos_ms.load(Ordering::Relaxed);
                 let was_paused = self.user_paused.load(Ordering::Relaxed);
                 if let Err(e) = self.rebuild_exclusive_at(&info, pos, was_paused) {
@@ -585,7 +601,8 @@ impl Engine {
             && (self.excl_active() || !self.sink.read().empty())
     }
     fn emit_state(&self, playing: bool) {
-        if let Some(info) = self.current.read().clone() {
+        let cur_info = self.current.read().clone();
+        if let Some(info) = cur_info {
             let seq = self.play_seq.load(Ordering::Relaxed);
             let _ = self
                 .app

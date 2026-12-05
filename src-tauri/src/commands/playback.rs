@@ -13,12 +13,15 @@ use super::engine_clone;
 #[tauri::command]
 pub async fn list_output_devices(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let engine = engine_clone(&state);
-    let devices = engine.list_output_devices();
-    Ok(json!({
-        "devices": devices,
-        "current": engine.current_device_name(),
-        "preference": engine.device_preference(),
-    }))
+    super::blocking(move || {
+        let devices = engine.list_output_devices();
+        Ok(json!({
+            "devices": devices,
+            "current": engine.current_device_name(),
+            "preference": engine.device_preference(),
+        }))
+    })
+    .await
 }
 
 /// 切换输出设备；name 为空 = 跟随系统默认（并持久化偏好）
@@ -28,10 +31,11 @@ pub async fn set_output_device(
     name: Option<String>,
 ) -> Result<(), String> {
     let engine = engine_clone(&state);
-    let pref = name.as_deref().filter(|s| !s.is_empty());
-    engine.switch_output_device(pref)?;
+    let pref = name.filter(|s| !s.is_empty());
+    let pref_clone = pref.clone();
+    super::blocking(move || engine.switch_output_device(pref_clone.as_deref())).await?;
     let conn = state.db.lock();
-    db::set_setting(&conn, "output_device", pref.unwrap_or(""));
+    db::set_setting(&conn, "output_device", pref.as_deref().unwrap_or(""));
     Ok(())
 }
 // ---------- 播放控制 ----------
@@ -111,7 +115,9 @@ pub async fn play_track(state: State<'_, AppState>, id: i64) -> Result<(), Strin
     } else {
         String::new()
     };
-    let r = engine_clone(&state).play_file(track_info_from_meta(meta, &local_quality));
+    let info = track_info_from_meta(meta, &local_quality);
+    let eng = engine_clone(&state);
+    let r = super::blocking(move || eng.play_file(info)).await;
     // 开播成功才计入播放次数/最近播放：文件损坏等播放失败不计
     if r.is_ok() {
         let conn = state.db.lock();
@@ -126,9 +132,13 @@ pub async fn set_wasapi_exclusive(state: State<'_, AppState>, enabled: bool) -> 
     eng.set_exclusive_enabled(enabled);
     // 关闭独占时立即停止会话、把设备还给系统混音器，并从当前进度切回共享续播
     if !enabled {
-        if let Err(e) = eng.stop_exclusive_resume_shared() {
-            eprintln!("[engine] 关闭独占切回共享失败: {e}");
-        }
+        let _ = super::blocking(move || {
+            if let Err(e) = eng.stop_exclusive_resume_shared() {
+                eprintln!("[engine] 关闭独占切回共享失败: {e}");
+            }
+            Ok(())
+        })
+        .await;
     }
     let conn = state.db.lock();
     db::set_setting(
@@ -140,8 +150,12 @@ pub async fn set_wasapi_exclusive(state: State<'_, AppState>, enabled: bool) -> 
 }
 #[tauri::command]
 pub async fn play_pause(state: State<'_, AppState>) -> Result<(), String> {
-    engine_clone(&state).toggle();
-    Ok(())
+    let eng = engine_clone(&state);
+    super::blocking(move || {
+        eng.toggle();
+        Ok(())
+    })
+    .await
 }
 
 /// 当前播放状态快照（含进度）。WebView 挂起恢复窗口期的事件推送可能丢失，
@@ -161,8 +175,12 @@ pub async fn pause(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn resume(state: State<'_, AppState>) -> Result<(), String> {
-    engine_clone(&state).resume();
-    Ok(())
+    let eng = engine_clone(&state);
+    super::blocking(move || {
+        eng.resume();
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -171,9 +189,20 @@ pub async fn stop(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// 连续拖动进度条时仅执行最后一次 seek，丢弃已过期的解码跳过请求，防止堆积卡顿
+static SEEK_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[tauri::command]
 pub async fn seek(state: State<'_, AppState>, ms: u64) -> Result<(), String> {
-    engine_clone(&state).seek(ms)
+    let gen = SEEK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let eng = engine_clone(&state);
+    super::blocking(move || {
+        if SEEK_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+            return Ok(());
+        }
+        eng.seek(ms)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -186,7 +215,12 @@ pub async fn set_volume(state: State<'_, AppState>, v: f32) -> Result<(), String
 
 #[tauri::command]
 pub async fn set_speed(state: State<'_, AppState>, v: f32) -> Result<(), String> {
-    engine_clone(&state).set_speed(v);
+    let eng = engine_clone(&state);
+    super::blocking(move || {
+        eng.set_speed(v);
+        Ok(())
+    })
+    .await?;
     let conn = state.db.lock();
     db::set_setting(&conn, "speed", &format!("{}", v));
     Ok(())

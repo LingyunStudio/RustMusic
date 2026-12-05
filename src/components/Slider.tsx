@@ -89,10 +89,10 @@ export default function Slider({
         onCancel?.();
       }}
     >
-      {/* 轨道 */}
+      {/* 轨道（进度填充用 GPU 合成 transform: scaleX 替代 width 过渡，避免 4Hz/120Hz 持续布局重排） */}
       {isSkeuo ? (
         <div
-          className="relative w-full rounded-full overflow-hidden transition-all"
+          className="relative w-full rounded-full overflow-hidden transition-[height] duration-100"
           style={{
             height: thick + (dragging ? 2 : 0),
             background: "var(--sk-groove-bg)",
@@ -101,9 +101,9 @@ export default function Slider({
           }}
         >
           <div
-            className="absolute left-0 top-0 h-full rounded-full transition-[width] duration-75"
+            className="absolute inset-0 rounded-full origin-left"
             style={{
-              width: `${pct * 100}%`,
+              transform: `scaleX(${pct})`,
               background: "linear-gradient(180deg, var(--accent-strong) 0%, var(--accent) 100%)",
               boxShadow: "0 0 8px var(--accent-soft), inset 0 1px 0 rgba(255,255,255,0.4)",
             }}
@@ -111,13 +111,13 @@ export default function Slider({
         </div>
       ) : isLiquid ? (
         <div
-          className="relative w-full rounded-full bg-[var(--shade-strong)] border border-[var(--line)] shadow-[inset_0_1px_2px_rgba(0,0,0,0.3)] overflow-hidden transition-all"
+          className="relative w-full rounded-full bg-[var(--shade-strong)] border border-[var(--line)] shadow-[inset_0_1px_2px_rgba(0,0,0,0.3)] overflow-hidden transition-[height] duration-100"
           style={{ height: thick + (dragging ? 2 : 0) }}
         >
           <div
-            className="absolute left-0 top-0 h-full rounded-full transition-[width] duration-75"
+            className="absolute inset-0 rounded-full origin-left"
             style={{
-              width: `${pct * 100}%`,
+              transform: `scaleX(${pct})`,
               background: "linear-gradient(90deg, var(--accent) 0%, var(--accent-strong) 100%)",
               boxShadow: "0 0 8px var(--accent-soft)",
             }}
@@ -125,13 +125,13 @@ export default function Slider({
         </div>
       ) : (
         <div
-          className="relative w-full rounded-full bg-[var(--shade-strong)] overflow-hidden transition-all"
+          className="relative w-full rounded-full bg-[var(--shade-strong)] overflow-hidden transition-[height] duration-100"
           style={{ height: thick + (dragging ? 2 : 0) }}
         >
           <div
-            className="absolute left-0 top-0 h-full rounded-full"
+            className="absolute inset-0 rounded-full origin-left"
             style={{
-              width: `${pct * 100}%`,
+              transform: `scaleX(${pct})`,
               background: "linear-gradient(90deg, #e8823f, var(--accent-strong))",
             }}
           />
@@ -142,7 +142,7 @@ export default function Slider({
       {showThumb !== "never" &&
         (isSkeuo ? (
           <div
-            className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex items-center justify-center rounded-full transition-all duration-100 ${
+            className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex items-center justify-center rounded-full transition-[opacity,transform] duration-100 ${
               showThumb === "hover" ? "opacity-0 group-hover:opacity-100" : ""
             } ${dragging ? "!opacity-100 scale-110" : ""}`}
             style={{
@@ -158,7 +158,7 @@ export default function Slider({
           </div>
         ) : isLiquid ? (
           <div
-            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full border border-white/90 shadow-[0_2px_8px_rgba(0,0,0,0.4),0_0_12px_var(--accent)] transition-all pointer-events-none group-hover:opacity-100"
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full border border-white/90 shadow-[0_2px_8px_rgba(0,0,0,0.4),0_0_12px_var(--accent)] transition-[opacity,transform] duration-100 pointer-events-none group-hover:opacity-100"
             style={{
               left: `${pct * 100}%`,
               width: dragging ? 15 : 12,
@@ -170,7 +170,7 @@ export default function Slider({
           />
         ) : (
           <div
-            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-[var(--accent-strong)] shadow-[0_0_8px_rgba(0,0,0,0.5)] transition-all"
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-[var(--accent-strong)] shadow-[0_0_8px_rgba(0,0,0,0.5)] transition-[opacity,transform] duration-100"
             style={{
               left: `${pct * 100}%`,
               width: dragging ? 13 : 11,

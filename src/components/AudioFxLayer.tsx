@@ -15,6 +15,7 @@
  */
 import { useEffect, useRef } from "react";
 import { getFxFrame } from "../fx";
+import { useStore } from "../store";
 
 /** 与皮肤静态频谱柱同形的设计包络（"山丘"形态），律动高度按频段值缩放 */
 const DESIGN_H = [
@@ -50,10 +51,17 @@ export default function AudioFxLayer() {
     const lastRipple = new Array<string>(RIPPLE_N).fill("");
     let prev = performance.now();
     let raf = 0;
+    let alive = true;
+
+    const wake = () => {
+      if (!alive || raf || document.hidden) return;
+      prev = performance.now();
+      raf = requestAnimationFrame(loop);
+    };
 
     const loop = (now: number) => {
-      raf = requestAnimationFrame(loop);
-      if (document.hidden) {
+      raf = 0;
+      if (!alive || document.hidden) {
         prev = now;
         return;
       }
@@ -62,11 +70,14 @@ export default function AudioFxLayer() {
       const { frame, age } = getFxFrame();
       const live = age < STALE_MS;
       const k = 1 - Math.exp(-dt * 14);
+      let anyActive = live;
 
       for (let i = 0; i < BAR_N; i++) {
         const band = live ? frame.bands[i] ?? 0 : 0;
-        const target = Math.max(BAR_MIN / BAR_MAX[i], band);
+        const base = BAR_MIN / BAR_MAX[i];
+        const target = Math.max(base, band);
         disp[i] += (target - disp[i]) * k;
+        if (disp[i] - base > 0.004) anyActive = true;
         const el = barsRef.current[i];
         if (!el) continue;
         // 量化到 1/256：亚像素级变化不值得触发一次样式写入
@@ -81,6 +92,7 @@ export default function AudioFxLayer() {
       }
 
       dispLevel += ((live ? frame.level : 0) - dispLevel) * k;
+      if (dispLevel > 0.005) anyActive = true;
       const glow = glowRef.current;
       if (glow) {
         const q = (Math.round(dispLevel * 50) / 50).toFixed(2);
@@ -109,6 +121,7 @@ export default function AudioFxLayer() {
           }
           continue;
         }
+        anyActive = true;
         const eased = 1 - Math.pow(1 - life, 2.2);
         const s = (Math.round(eased * 128) / 128).toFixed(3);
         const o = (0.085 * (1 - life)).toFixed(3);
@@ -119,9 +132,27 @@ export default function AudioFxLayer() {
           el.style.opacity = o;
         }
       }
+      // 暂停/静音回落到基线后停止 60fps 空转，等恢复播放或窗口回到前台再唤醒
+      if (anyActive) {
+        raf = requestAnimationFrame(loop);
+      }
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+
+    const onVis = () => {
+      if (!document.hidden) wake();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    // 监听播放状态变化：暂停→播放立即唤醒 rAF
+    const unsub = useStore.subscribe((s, p) => {
+      if (s.playing && !p.playing) wake();
+    });
+    wake();
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVis);
+      unsub();
+    };
   }, []);
 
   return (

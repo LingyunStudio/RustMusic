@@ -360,8 +360,10 @@ html[data-ui="liquid"] .liquid-panel {
     linear-gradient(180deg, var(--glass-glint) 0%, transparent 32%),
     var(--glass-form),
     var(--liquid-glass-bg);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  /* 降低超大滚动容器的模糊半径 + 开启绘制隔离，核显滚动帧率大幅提升且观感一致 */
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  contain: layout style paint;
   border: var(--liquid-glass-border-subtle);
   border-top-color: var(--liquid-glass-border-specular);
   border-radius: 16px;
@@ -814,11 +816,9 @@ html[data-ui="liquid"] .nav-item:hover > svg {
 html[data-ui="liquid"] .lyric-line {
   transform-origin: center;
   transition:
-    color 0.5s ease,
-    font-size 0.5s cubic-bezier(0.2, 0.8, 0.2, 1),
-    font-weight 0.5s ease,
-    opacity 0.5s ease,
-    transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+    color 0.45s ease,
+    opacity 0.45s ease,
+    transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
   color: var(--lyric-dim, var(--ink-3));
   font-size: 20px;
   font-weight: 600;

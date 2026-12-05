@@ -139,9 +139,13 @@ export default function UpdateDialog() {
       const u1 = await listenEvent<UpdateInfo>("update://available", (i) => {
         useUpdateStore.getState().show(i);
       });
+      let lastProgressAt = 0;
       const u2 = await listenEvent<{ received: number; total: number }>(
         "update://progress",
         (p) => {
+          const now = performance.now();
+          if (p.total > 0 && p.received < p.total && now - lastProgressAt < 100) return;
+          lastProgressAt = now;
           const s = useUpdateStore.getState();
           if (s.open && s.phase === "downloading") s.setProgress(p.received, p.total);
         }

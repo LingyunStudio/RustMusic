@@ -550,15 +550,51 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     );
 
     let lastScanKey = "";
+    let lastScanAt = 0;
+    let scanTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingScan: ScanState | null = null;
+    const commitScan = (p: ScanState) => {
+      const key = `${p.active ? 1 : 0}:${p.done}/${p.total}`;
+      if (key !== lastScanKey) {
+        lastScanKey = key;
+        lastScanAt = performance.now();
+        set({ scan: p });
+      }
+    };
     unbinds.push(
       await listenEvent<ScanState>("scan://progress", (p) => {
         const wasActive = get().scan.active;
-        // 大目录扫描时每个文件一条事件：内容未变不 set 新引用，
-        // 订阅 scan 的组件不会逐条重渲染
-        const key = `${p.active ? 1 : 0}:${p.done}/${p.total}`;
-        if (key !== lastScanKey || !wasActive) {
-          lastScanKey = key;
-          set({ scan: p });
+        const flipped = wasActive !== p.active;
+        // 扫描启停边界立即刷新；中间进度 150ms 节流，避免大目录扫描时高频重渲染 Sidebar / LibraryView
+        if (flipped) {
+          if (scanTimer) {
+            clearTimeout(scanTimer);
+            scanTimer = null;
+          }
+          pendingScan = null;
+          commitScan(p);
+        } else if (p.active) {
+          const elapsed = performance.now() - lastScanAt;
+          if (elapsed >= 150) {
+            if (scanTimer) {
+              clearTimeout(scanTimer);
+              scanTimer = null;
+            }
+            pendingScan = null;
+            commitScan(p);
+          } else {
+            pendingScan = p;
+            if (!scanTimer) {
+              scanTimer = setTimeout(() => {
+                scanTimer = null;
+                if (pendingScan) {
+                  const next = pendingScan;
+                  pendingScan = null;
+                  commitScan(next);
+                }
+              }, 150 - elapsed);
+            }
+          }
         }
         if (wasActive && !p.active) {
           get().refreshTracks();
@@ -566,6 +602,12 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         }
       })
     );
+    unbinds.push(() => {
+      if (scanTimer) {
+        clearTimeout(scanTimer);
+        scanTimer = null;
+      }
+    });
 
     unbinds.push(
       await listenEvent<{

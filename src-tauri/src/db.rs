@@ -9,6 +9,8 @@ const SCHEMA: &str = r#"
 PRAGMA journal_mode = WAL;
 -- WAL 模式的推荐档位：掉电最多丢最后一次事务、不损坏库；写提交不再逐条 fsync
 PRAGMA synchronous = NORMAL;
+PRAGMA temp_store = MEMORY;
+PRAGMA cache_size = -16000;
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -243,6 +245,8 @@ pub fn migrate(conn: &Connection) {
     // 索引放在表重建之后：避免 DROP TABLE playlist_tracks 把刚建好的 idx_pt_track 一并删掉
     let _ = conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_pt_track ON playlist_tracks(track_id, kind);
+         CREATE INDEX IF NOT EXISTS idx_pt_playlist_pos ON playlist_tracks(playlist_id, position);
+         CREATE INDEX IF NOT EXISTS idx_liked_online_at ON liked_online(liked_at DESC);
          CREATE INDEX IF NOT EXISTS idx_ot_last_played ON online_tracks(last_played);
          CREATE INDEX IF NOT EXISTS idx_ot_downloaded ON online_tracks(downloaded);",
     );
@@ -1217,14 +1221,11 @@ pub fn record_play_online(
     media_mid: &str,
     vip: bool,
 ) {
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO online_tracks(kind, rid, title, artist, album, cover, duration_ms, media_mid, vip)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        params![kind, rid, title, artist, album, cover, duration_ms, media_mid, vip as i64],
-    );
     if let Err(e) = conn.execute(
-        "UPDATE online_tracks SET last_played = ?3, play_count = play_count + 1 WHERE kind = ?1 AND rid = ?2",
-        params![kind, rid, now_secs()],
+        "INSERT INTO online_tracks(kind, rid, title, artist, album, cover, duration_ms, media_mid, vip, last_played, play_count)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1)
+         ON CONFLICT(kind, rid) DO UPDATE SET last_played = excluded.last_played, play_count = play_count + 1",
+        params![kind, rid, title, artist, album, cover, duration_ms, media_mid, vip as i64, now_secs()],
     ) {
         eprintln!("[db] 记录在线播放失败 (kind={kind}, rid={rid}): {e}");
     }

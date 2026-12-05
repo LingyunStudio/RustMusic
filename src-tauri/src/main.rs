@@ -61,6 +61,9 @@ pub struct AppState {
     pub scan_last: Mutex<serde_json::Value>,
     /// 桌面歌词是否处于鼠标穿透锁定状态
     pub dlyrics_locked: AtomicBool,
+    /// 关闭主窗口行为缓存（true = 最小化到托盘，false = 直接退出）：
+    /// 避免 `WindowEvent::CloseRequested` 在 UI 主线程上锁 SQLite
+    pub close_to_tray: AtomicBool,
 }
 
 /// 是否运行在虚拟机里（VMware/VirtualBox/QEMU/Hyper-V 等常见厂商）。
@@ -130,12 +133,11 @@ fn main() {
                 }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     let app = window.app_handle();
-                    let action = {
-                        let st = app.state::<AppState>();
-                        let conn = st.db.lock();
-                        db::get_setting(&conn, "close_action").unwrap_or_else(|| "tray".into())
-                    };
-                    if action == "tray" {
+                    let close_to_tray = app
+                        .state::<AppState>()
+                        .close_to_tray
+                        .load(Ordering::Relaxed);
+                    if close_to_tray {
                         api.prevent_close();
                         let _ = window.hide();
                         // 隐藏到托盘：挂起 WebView 回收渲染内存（音频不受影响）
@@ -160,7 +162,7 @@ fn main() {
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         let app = window.app_handle();
-                        commands::persist_dlyrics_geom(app);
+                        commands::persist_dlyrics_geom_async(app);
                         app.state::<AppState>()
                             .dlyrics_locked
                             .store(false, Ordering::SeqCst);
@@ -280,6 +282,10 @@ fn main() {
             let _ = handle
                 .asset_protocol_scope()
                 .allow_directory(cache_root.join("cover-cache"), true);
+            let output_device_pref =
+                db::get_setting(&conn, "output_device").filter(|s| !s.is_empty());
+            let close_to_tray =
+                db::get_setting(&conn, "close_action").as_deref() != Some("exit");
             let eng = engine::Engine::new(
                 handle.clone(),
                 &cache_root,
@@ -288,6 +294,7 @@ fn main() {
                 eq,
                 cache_limit,
                 smtc_tx,
+                output_device_pref,
             )?;
             let eng = Arc::new(eng);
 
@@ -300,17 +307,6 @@ fn main() {
             let excl_pref = false;
             eng.set_exclusive_enabled(excl_pref);
 
-            // 恢复保存的输出设备偏好（空 = 跟随系统默认）
-            {
-                let pref = db::get_setting(&conn, "output_device").filter(|s| !s.is_empty());
-                if let Some(name) = pref {
-                    if let Err(e) = eng.switch_output_device(Some(&name)) {
-                        // 设备已不存在：回落默认并在日志说明
-                        eprintln!("[engine] 恢复输出设备「{name}」失败: {e}");
-                    }
-                }
-            }
-
             app.manage(AppState {
                 db: Mutex::new(conn),
                 engine: eng,
@@ -320,6 +316,7 @@ fn main() {
                     serde_json::json!({ "active": false, "done": 0, "total": 0 }),
                 ),
                 dlyrics_locked: AtomicBool::new(false),
+                close_to_tray: AtomicBool::new(close_to_tray),
             });
 
             let mhandle = handle.clone();

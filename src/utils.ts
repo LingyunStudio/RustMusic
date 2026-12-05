@@ -232,6 +232,57 @@ export function estimateLyricWidth(text: string): number {
  *    比匀速好得多（汉字唱得慢、空格标点瞬时掠过）。
  * 行结束时间取下一行起始（与换行判定一致）。
  */
+type PreparedWordLine = {
+  kind: "words";
+  hasExplicitTailEnd: boolean;
+  words: { startMs: number; endMs: number; weight: number }[];
+  totalWeight: number;
+};
+
+type PreparedTextLine = {
+  kind: "text";
+  weights: number[];
+  totalWeight: number;
+};
+
+const lyricLinePrepCache = new WeakMap<LyricLine, PreparedWordLine | PreparedTextLine>();
+
+function prepareLyricLine(line: LyricLine): PreparedWordLine | PreparedTextLine {
+  const cached = lyricLinePrepCache.get(line);
+  if (cached) return cached;
+
+  const rawWords = line.words;
+  if (rawWords && rawWords.length) {
+    const hasExplicitTailEnd = rawWords[rawWords.length - 1].text.length === 0;
+    const words: { startMs: number; endMs: number; weight: number }[] = [];
+    let totalWeight = 0;
+    for (let i = 0; i < rawWords.length; i++) {
+      const rw = rawWords[i];
+      if (!rw.text.length) continue;
+      let weight = 0;
+      for (const c of rw.text) weight += charWeight(c);
+      totalWeight += weight;
+      words.push({ startMs: rw.startMs, endMs: rw.endMs, weight });
+    }
+    if (words.length) {
+      const prep: PreparedWordLine = { kind: "words", hasExplicitTailEnd, words, totalWeight };
+      lyricLinePrepCache.set(line, prep);
+      return prep;
+    }
+  }
+
+  const weights: number[] = [];
+  let totalWeight = 0;
+  for (const c of line.text) {
+    const w = charWeight(c);
+    weights.push(w);
+    totalWeight += w;
+  }
+  const prep: PreparedTextLine = { kind: "text", weights, totalWeight };
+  lyricLinePrepCache.set(line, prep);
+  return prep;
+}
+
 export function lyricLineProgress(
   line: LyricLine,
   posIn: number,
@@ -242,48 +293,44 @@ export function lyricLineProgress(
   if (end <= start) return 0;
   const pos = Math.min(end, Math.max(start, posIn));
 
-  const rawWords = line.words;
-  const words = rawWords?.filter((w) => w.text.length > 0);
-  if (words && words.length) {
-    // 增强 LRC 若未带尾闭合标签，后端会给末字填 +600ms 占位（yrc/QRC/KRC 转换均带空尾闭合标签）
-    const hasExplicitTailEnd = rawWords![rawWords!.length - 1].text.length === 0;
-    // 逐字时间戳路径：每个字在其 [start,end] 内线性点亮，
-    // 染色边界精确贴合实际演唱节奏（句内快慢不均）
+  const prep = prepareLyricLine(line);
+  if (prep.totalWeight <= 0) return 0;
+
+  if (prep.kind === "words") {
+    const { words, hasExplicitTailEnd, totalWeight } = prep;
     let sungWeight = 0;
-    let totalWeight = 0;
+    const lastIdx = words.length - 1;
     for (let i = 0; i < words.length; i++) {
       const w = words[i];
-      const weight = [...w.text].reduce((s, c) => s + charWeight(c), 0);
-      totalWeight += weight;
       const wEnd =
-        !hasExplicitTailEnd && i === words.length - 1 && w.endMs === w.startMs + 600
+        !hasExplicitTailEnd && i === lastIdx && w.endMs === w.startMs + 600
           ? Math.max(w.endMs, Math.min(end, w.startMs + 1500))
           : w.endMs;
-      if (pos >= wEnd) sungWeight += weight;
+      if (pos >= wEnd) sungWeight += w.weight;
       else if (pos > w.startMs)
-        sungWeight += weight * ((pos - w.startMs) / (wEnd - w.startMs || 1));
+        sungWeight += w.weight * ((pos - w.startMs) / (wEnd - w.startMs || 1));
     }
-    if (totalWeight <= 0) return 0;
     return Math.min(1, sungWeight / totalWeight);
   }
 
-  // 无逐字数据：把行时长按字宽权重分摊到每个字（汉字唱得久、空格标点瞬时掠过），
-  // 得到伪逐字时间轴后与真实逐字走同一条插值路径
-  const chars = [...line.text];
-  if (!chars.length) return 0;
-  const weights = chars.map(charWeight);
-  const total = weights.reduce((s, w) => s + w, 0);
-  if (total <= 0) return 0;
+  // 无逐字数据：按预计算的字宽权重分摊行时长（60fps 零字符串拆分与数组分配）
+  const { weights, totalWeight } = prep;
+  const span = end - start;
   let cursor = start;
   let sungWeight = 0;
-  for (let i = 0; i < chars.length; i++) {
-    const wEnd = cursor + (weights[i] / total) * (end - start);
-    if (pos >= wEnd) sungWeight += weights[i];
-    else if (pos > cursor)
-      sungWeight += weights[i] * ((pos - cursor) / (wEnd - cursor || 1));
+  for (let i = 0; i < weights.length; i++) {
+    const w = weights[i];
+    const wEnd = cursor + (w / totalWeight) * span;
+    if (pos >= wEnd) sungWeight += w;
+    else if (pos > cursor) {
+      sungWeight += w * ((pos - cursor) / (wEnd - cursor || 1));
+      break;
+    } else {
+      break;
+    }
     cursor = wEnd;
   }
-  return Math.min(1, sungWeight / total);
+  return Math.min(1, sungWeight / totalWeight);
 }
 
 /**
@@ -307,10 +354,28 @@ type LyricLayoutCache = {
 };
 
 const lyricLayoutCache = new WeakMap<HTMLElement, LyricLayoutCache>();
+const lyricOverlaySpanCache = new WeakMap<HTMLElement, HTMLElement | null>();
+const lyricLastFillCache = new WeakMap<HTMLElement, number>();
+
+function getLyricOverlaySpan(el: HTMLElement): HTMLElement | null {
+  const cached = lyricOverlaySpanCache.get(el);
+  if (cached !== undefined && (cached === null || cached.isConnected)) {
+    return cached;
+  }
+  const ov = el.querySelector<HTMLElement>(".lyric-fill-ov > span");
+  lyricOverlaySpanCache.set(el, ov);
+  return ov;
+}
 
 export function applyLyricFill(el: HTMLElement, fill: number): void {
   const clamped = Math.max(0, Math.min(1, fill));
-  const ov = el.querySelector<HTMLElement>(".lyric-fill-ov > span");
+  const prevFill = lyricLastFillCache.get(el);
+  // 进度变化极微（<0.15%）时跳过 DOM 读/写，减少 60fps 冗余样式重算
+  if (prevFill !== undefined && Math.abs(clamped - prevFill) < 0.0015 && clamped > 0 && clamped < 1) {
+    return;
+  }
+  lyricLastFillCache.set(el, clamped);
+  const ov = getLyricOverlaySpan(el);
   // 先读后写：避免先写 --fill 再读 clientWidth/getClientRects 触发 60fps 强制同步回流
   let layout: LyricLayoutCache | null = null;
   if (ov) {
@@ -419,7 +484,8 @@ export function applyLyricFill(el: HTMLElement, fill: number): void {
 
 export function clearLyricFill(el: HTMLElement): void {
   el.style.removeProperty("--fill");
-  const ov = el.querySelector<HTMLElement>(".lyric-fill-ov > span");
+  lyricLastFillCache.delete(el);
+  const ov = getLyricOverlaySpan(el);
   if (ov) {
     ov.style.clipPath = "";
     lyricLayoutCache.delete(ov);
@@ -589,10 +655,15 @@ export function lyricAdaptiveColors(
   return { vars, scrim, baseBg, mesh, blobs };
 }
 
-/** 远程封面 URL → 后端落盘路径的进程内 LRU 缓存（Promise 复用，防重复下载；
+/** 远程封面 URL → 后端落盘路径的进程内 LRU 缓存（Promise 复用 + 同步命中表，防重复下载与滚动闪烁；
  *  失败结果自动驱逐不永久缓存，容量上限 600 防内存泄漏）。 */
 const REMOTE_COVER_CACHE_MAX = 600;
 export const remoteCoverCache = new Map<string, Promise<string | null>>();
+const remoteCoverResolved = new Map<string, string>();
+
+export function getCachedRemoteCover(url: string): string | null {
+  return remoteCoverResolved.get(url) ?? null;
+}
 
 export function fetchRemoteCover(
   url: string,
@@ -609,7 +680,14 @@ export function fetchRemoteCover(
     .then((path) => path || null)
     .catch(() => null)
     .then((res) => {
-      if (!res && remoteCoverCache.get(url) === p) {
+      if (res) {
+        remoteCoverResolved.set(url, res);
+        while (remoteCoverResolved.size > REMOTE_COVER_CACHE_MAX) {
+          const oldest = remoteCoverResolved.keys().next().value;
+          if (oldest !== undefined) remoteCoverResolved.delete(oldest);
+          else break;
+        }
+      } else if (remoteCoverCache.get(url) === p) {
         remoteCoverCache.delete(url);
       }
       return res;
@@ -618,6 +696,38 @@ export function fetchRemoteCover(
   while (remoteCoverCache.size > REMOTE_COVER_CACHE_MAX) {
     const oldest = remoteCoverCache.keys().next().value;
     if (oldest !== undefined) remoteCoverCache.delete(oldest);
+    else break;
+  }
+  return p;
+}
+
+/** 封面色板提取进程内 LRU 缓存：DynamicBackdrop / NowPlaying / 拟物播放页共享一次 IPC 结果 */
+const COVER_PALETTE_CACHE_MAX = 128;
+const coverPaletteCache = new Map<string, Promise<string[]>>();
+
+export function extractCoverPaletteCached(
+  cover: string,
+  fetcher: (c: string) => Promise<string[]>
+): Promise<string[]> {
+  const hit = coverPaletteCache.get(cover);
+  if (hit) {
+    coverPaletteCache.delete(cover);
+    coverPaletteCache.set(cover, hit);
+    return hit;
+  }
+  const p = fetcher(cover)
+    .then((rows) => (Array.isArray(rows) ? rows : []))
+    .catch(() => [] as string[])
+    .then((res) => {
+      if (res.length === 0 && coverPaletteCache.get(cover) === p) {
+        coverPaletteCache.delete(cover);
+      }
+      return res;
+    });
+  coverPaletteCache.set(cover, p);
+  while (coverPaletteCache.size > COVER_PALETTE_CACHE_MAX) {
+    const oldest = coverPaletteCache.keys().next().value;
+    if (oldest !== undefined) coverPaletteCache.delete(oldest);
     else break;
   }
   return p;

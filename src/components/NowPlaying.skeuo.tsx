@@ -12,6 +12,7 @@ import {
   clearLyricFill,
   extractPalette,
   fetchRemoteCover,
+  getCachedRemoteCover,
   lyricLineProgress,
 } from "../utils";
 import { setFxWanted } from "../fx";
@@ -157,11 +158,17 @@ export default function NowPlaying() {
 
       const prevActive = lastActiveRef.current;
       if (activeIdx !== prevActive) {
+        const cur = lineRefs.current[activeIdx];
+        const container = scrollRef.current;
+        const targetTop =
+          cur && container
+            ? cur.offsetTop - container.clientHeight / 2 + cur.clientHeight / 2
+            : null;
+
         const prevEl = lineRefs.current[prevActive];
         if (prevEl) {
           prevEl.classList.remove("active");
           prevEl.style.color = "";
-          prevEl.style.fontSize = "";
           prevEl.style.fontWeight = "";
           prevEl.style.opacity = "";
           prevEl.style.filter = "";
@@ -172,27 +179,31 @@ export default function NowPlaying() {
         if (el) {
           el.classList.add("active");
           el.style.color = "var(--lyric-unsung, var(--ink))";
-          el.style.fontSize = "24px";
           el.style.fontWeight = "800";
           el.style.opacity = "1";
           el.style.filter = "none";
-          el.style.transform = "scale(1.02)";
+          el.style.transform = "scale(1.16)";
         }
-        for (let i = 0; i < syncedLines.length; i++) {
+        const total = syncedLines.length;
+        const winStart = Math.max(0, Math.min(activeIdx, prevActive >= 0 ? prevActive : activeIdx) - 9);
+        const winEnd = Math.min(total - 1, Math.max(activeIdx, prevActive >= 0 ? prevActive : activeIdx) + 9);
+        for (let i = winStart; i <= winEnd; i++) {
           const r = lineRefs.current[i];
           if (!r || i === activeIdx) continue;
           const dist = Math.abs(i - activeIdx);
-          r.style.opacity = String(Math.max(0.42, 0.78 - dist * 0.08));
-          r.style.transform = `scale(${Math.max(0.92, 1 - dist * 0.018)})`;
-          r.style.color =
-            i === activeIdx + 1 ? "var(--lyric-next, var(--ink-2))" : "";
+          if (dist > 8) {
+            r.style.opacity = "0.42";
+            r.style.transform = "scale(0.92)";
+            r.style.color = "";
+          } else {
+            r.style.opacity = String(Math.max(0.42, 0.78 - dist * 0.08));
+            r.style.transform = `scale(${Math.max(0.92, 1 - dist * 0.018)})`;
+            r.style.color =
+              i === activeIdx + 1 ? "var(--lyric-next, var(--ink-2))" : "";
+          }
         }
-        const cur = lineRefs.current[activeIdx];
-        const container = scrollRef.current;
-        if (cur && container) {
-          const top =
-            cur.offsetTop - container.clientHeight / 2 + cur.clientHeight / 2;
-          container.scrollTo({ top, behavior: "smooth" });
+        if (container && targetTop != null) {
+          container.scrollTo({ top: targetTop, behavior: "smooth" });
         }
         lastActiveRef.current = activeIdx;
       }
@@ -214,20 +225,42 @@ export default function NowPlaying() {
     if (!playing) return;
     let raf = 0;
     const loop = () => {
-      raf = requestAnimationFrame(loop);
+      raf = 0;
+      if (document.hidden) return;
       tick();
+      raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    const onVis = () => {
+      if (!document.hidden && !raf) {
+        tick();
+        raf = requestAnimationFrame(loop);
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    if (!document.hidden) raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [syncedLines, playing]);
 
   // 封面与调色板
   const rawCover = current?.cover ?? "";
   const isRemote = rawCover.startsWith("http://") || rawCover.startsWith("https://");
-  const [remoteLocal, setRemoteLocal] = useState<string | null>(null);
+  const [remoteLocal, setRemoteLocal] = useState<string | null>(() =>
+    isRemote && rawCover ? getCachedRemoteCover(rawCover) : null
+  );
   useEffect(() => {
+    if (!isRemote || !rawCover) {
+      setRemoteLocal(null);
+      return;
+    }
+    const cached = getCachedRemoteCover(rawCover);
+    if (cached) {
+      setRemoteLocal(cached);
+      return;
+    }
     setRemoteLocal(null);
-    if (!isRemote || !rawCover) return;
     let alive = true;
     fetchRemoteCover(rawCover, api.fetchCover).then((path) => {
       if (alive && path) setRemoteLocal(path);
@@ -658,7 +691,7 @@ export default function NowPlaying() {
                       seek(l.timeMs);
                       renderFrameRef.current();
                     }}
-                    className="lyric-line lyric-fill px-4 py-[9px] text-center cursor-pointer select-none transition-all duration-200"
+                    className="lyric-line lyric-fill px-4 py-[9px] text-center cursor-pointer select-none"
                   >
                     <span className="inline-block transition-transform duration-300">
                       {text}

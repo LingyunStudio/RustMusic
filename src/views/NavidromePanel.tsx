@@ -101,7 +101,7 @@ export default function NavidromePanel() {
   // 防止慢的旧响应后到覆盖新结果
   const reqGen = useRef(0);
 
-  // 每次渲染后把状态同步进模块级快照（纯赋值，开销可忽略）
+  // 仅在关联状态变化时同步进模块级快照（避免每次滚动/重渲染空跑 effect）
   useEffect(() => {
     ndSnapshot.connected = connected;
     ndSnapshot.view = view;
@@ -112,7 +112,7 @@ export default function NavidromePanel() {
     ndSnapshot.seg = seg;
     ndSnapshot.kw = kw;
     ndSnapshot.searched = searched;
-  });
+  }, [connected, view, albums, albumSongs, allSongs, total, seg, kw, searched]);
 
   useEffect(() => {
     // 快照恢复了完整状态（连接过且有数据）：直接沿用，不重新连接拉取
@@ -321,7 +321,10 @@ export default function NavidromePanel() {
     void useStore.getState().downloadOnline(likeRowOf(s));
   };
 
-  const rows: { s: NdSong; i: number }[] = albumSongs.map((s, i) => ({ s, i }));
+  const rows = useMemo(
+    () => albumSongs.map((s, i) => ({ s, i })),
+    [albumSongs]
+  );
 
   // 「回到当前歌曲」药丸 + 队列自动续页（Navidrome 全部歌曲列表）
   const scrollRef = useRef<HTMLDivElement | null>(null);

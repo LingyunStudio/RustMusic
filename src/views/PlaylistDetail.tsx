@@ -750,18 +750,18 @@ export default function PlaylistDetail({ id }: { id: number }) {
                       style={{ ["--row-idx" as string]: Math.min(i, 12) }}
                       className={
                         isSkeuo
-                          ? `${!windowed || i < 24 ? "anim-row" : ""} skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
+                          ? `${i < 20 ? "anim-row" : ""} skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
                               isSelected ? "checked" : active ? "active" : ""
                             } ${dead ? "opacity-45" : ""}`
                           : isLiquid
-                            ? `${!windowed || i < 24 ? "anim-row" : ""} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-all duration-200 cursor-default ${
+                            ? `${i < 20 ? "anim-row" : ""} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
                                 isSelected
                                   ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm"
                                   : active
                                     ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm font-medium"
                                     : "hover:bg-[var(--shade-hover)] border border-transparent"
                               } ${dead ? "opacity-45" : ""}`
-                            : `${!windowed || i < 24 ? "anim-row" : ""} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
+                            : `${i < 20 ? "anim-row" : ""} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
                                 isSelected
                                   ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                                   : active

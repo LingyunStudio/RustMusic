@@ -178,7 +178,8 @@ impl Engine {
 
     /// 重建共享模式输出流与 Sink（独占会话跑过之后共享流已失效时调用），返回是否重建成功
     pub(super) fn rebuild_shared_output(&self) -> bool {
-        match Self::build_output(self.device_pref.read().as_deref(), true) {
+        let pref = self.device_pref.read().clone();
+        match Self::build_output(pref.as_deref(), true) {
             Ok((handle, sink)) => {
                 let mut old = self.sink.write();
                 old.stop();
@@ -291,7 +292,8 @@ impl Engine {
     /// 必须先终止并等设备交还系统混音器——否则旧会话继续出声、
     /// 新共享流被独占压制无声（表现为"旧歌不停、新歌无声"）
     pub(super) fn ensure_shared_output(&self) {
-        if let Some(ctl) = self.excl.read().clone() {
+        let prev_excl = self.excl.read().clone();
+        if let Some(ctl) = prev_excl {
             let released = wasapi_out::wait_session_exit(&ctl, 2500);
             if !released {
                 eprintln!("[engine] 切共享前独占会话未退出，设备可能仍被占用");

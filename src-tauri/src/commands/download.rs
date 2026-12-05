@@ -549,10 +549,16 @@ fn download_to_dest(
                 } else {
                     0
                 };
-                let _ = app.emit(
-                    "download://progress",
-                    json!({ "url": &title, "received": received, "total": total, "pct": pct.min(99), "done": false }),
-                );
+                let suspended = app
+                    .try_state::<AppState>()
+                    .is_some_and(|s| s.webview_suspended.load(std::sync::atomic::Ordering::Relaxed));
+                if !suspended {
+                    let _ = app.emit_to(
+                        "main",
+                        "download://progress",
+                        json!({ "url": &title, "received": received, "total": total, "pct": pct.min(99), "done": false }),
+                    );
+                }
             }
         }
         Ok(())
@@ -792,29 +798,32 @@ pub async fn save_dir_set(state: State<'_, AppState>, dir: String) -> Result<(),
 }
 
 fn http_get_for(kind: &str, url: &str) -> Result<(u64, impl std::io::Read), String> {
-    // 连接与读取分段超时：整体超时会在大文件下载中途掐断连接
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(10))
-        .timeout_read(std::time::Duration::from_secs(30));
-    if kind == "qq" {
-        if let Some(p) = crate::qq::system_proxy() {
-            builder = builder.proxy(p);
+    // 连接与读取分段超时：整体超时会在大文件下载中途掐断连接；
+    // 国内音源一律直连，Navidrome 直连优先并在失败时自动回退系统代理。
+    let resp = if kind == "navidrome" {
+        crate::net::call_direct_then_proxy(url, std::time::Duration::from_secs(30), |agent| {
+            agent.get(url).set("User-Agent", "Mozilla/5.0").call()
+        })
+    } else {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(10))
+            .timeout_read(std::time::Duration::from_secs(30))
+            .build();
+        let mut req = agent.get(url).set("User-Agent", "Mozilla/5.0");
+        if kind == "qq" {
+            req = req
+                .set("Referer", "https://y.qq.com/")
+                .set("User-Agent", crate::qq::UA);
         }
+        if kind == "bilibili" {
+            // B 站 CDN 部分边缘节点裸请求 403
+            req = req
+                .set("Referer", "https://www.bilibili.com/")
+                .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+        }
+        req.call()
     }
-    let agent = builder.build();
-    let mut req = agent.get(url).set("User-Agent", "Mozilla/5.0");
-    if kind == "qq" {
-        req = req
-            .set("Referer", "https://y.qq.com/")
-            .set("User-Agent", crate::qq::UA);
-    }
-    if kind == "bilibili" {
-        // B 站 CDN 部分边缘节点裸请求 403
-        req = req
-            .set("Referer", "https://www.bilibili.com/")
-            .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
-    }
-    let resp = req.call().map_err(|e| {
+    .map_err(|e| {
         let msg = crate::net::sanitize_err(&e);
         crate::i18n::pick(format!("下载失败: {msg}"), format!("Download failed: {msg}"))
     })?;
@@ -859,11 +868,26 @@ fn write_tags(
                 tag.insert_text(lofty::tag::ItemKey::Lyrics, lrc.to_string());
             }
             if !cover_url.is_empty() {
-                if let Ok(resp) = ureq::get(cover_url)
-                    .set("User-Agent", "Mozilla/5.0")
-                    .timeout(std::time::Duration::from_secs(15))
-                    .call()
-                {
+                let cover_res = if cover_url.contains("/rest/getCoverArt") {
+                    crate::net::call_direct_then_proxy(
+                        cover_url,
+                        std::time::Duration::from_secs(15),
+                        |agent| {
+                            agent
+                                .get(cover_url)
+                                .set("User-Agent", "Mozilla/5.0")
+                                .timeout(std::time::Duration::from_secs(15))
+                                .call()
+                        },
+                    )
+                } else {
+                    crate::net::shared_agent()
+                        .get(cover_url)
+                        .set("User-Agent", "Mozilla/5.0")
+                        .timeout(std::time::Duration::from_secs(15))
+                        .call()
+                };
+                if let Ok(resp) = cover_res {
                     let mut data = Vec::new();
                     if resp
                         .into_reader()

@@ -1,7 +1,32 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Music2 } from "lucide-react";
 import { api, coverSrc } from "../api";
-import { fetchRemoteCover, gradientFor } from "../utils";
+import { fetchRemoteCover, getCachedRemoteCover, gradientFor } from "../utils";
+
+// 共享单个 IntersectionObserver：未虚拟化网格中的远程封面滚入视口附近（240px）才触发后端下载 IPC
+const coverListeners = new WeakMap<Element, () => void>();
+let sharedCoverObserver: IntersectionObserver | null = null;
+function getCoverObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === "undefined") return null;
+  if (!sharedCoverObserver) {
+    sharedCoverObserver = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) {
+            const cb = coverListeners.get(e.target);
+            if (cb) {
+              sharedCoverObserver?.unobserve(e.target);
+              coverListeners.delete(e.target);
+              cb();
+            }
+          }
+        }
+      },
+      { rootMargin: "240px" }
+    );
+  }
+  return sharedCoverObserver;
+}
 
 interface CoverImgProps {
   src?: string;
@@ -16,24 +41,47 @@ interface CoverImgProps {
   small?: boolean;
 }
 
-export default function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: CoverImgProps) {
+function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: CoverImgProps) {
+  const isRemote = !!src && (src.startsWith("http://") || src.startsWith("https://"));
+  const syncHit = isRemote && src ? getCachedRemoteCover(src) : null;
   const [err, setErr] = useState(false);
   const [smallMissing, setSmallMissing] = useState(false);
-  // 远程封面经后端拉取落盘：WebKit 的 <img> 遵循系统代理设置，用户代理
-  // （GNOME manual → 127.0.0.1:xxxx）没在运行时全部远程图加载失败（整列表
-  // 灰占位）。后端 ureq 直连不读代理，还有磁盘缓存。按 URL 缓存解析结果
-  const [remoteLocal, setRemoteLocal] = useState<string | null>(null);
-  const isRemote = !!src && (src.startsWith("http://") || src.startsWith("https://"));
+  // 命中进程内同步缓存时首帧直出 <img>，避免虚拟滚动闪烁与二次渲染
+  const [remoteLocal, setRemoteLocal] = useState<string | null>(syncHit);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     setErr(false);
     setSmallMissing(false);
+    if (!isRemote || !src) {
+      setRemoteLocal(null);
+      return;
+    }
+    const cached = getCachedRemoteCover(src);
+    if (cached) {
+      setRemoteLocal(cached);
+      return;
+    }
     setRemoteLocal(null);
-    if (!isRemote || !src) return;
     let alive = true;
-    // 在线缓存的封面 URL 频繁重复：模块级 LRU Map 进程内去重，失败自动驱逐
-    fetchRemoteCover(src, api.fetchCover).then((path) => {
-      if (alive && path) setRemoteLocal(path);
-    });
+    const startFetch = () => {
+      if (!alive) return;
+      fetchRemoteCover(src, api.fetchCover).then((path) => {
+        if (alive && path) setRemoteLocal(path);
+      });
+    };
+    const el = hostRef.current;
+    const obs = el ? getCoverObserver() : null;
+    if (el && obs) {
+      coverListeners.set(el, startFetch);
+      obs.observe(el);
+      return () => {
+        alive = false;
+        obs.unobserve(el);
+        coverListeners.delete(el);
+      };
+    }
+    startFetch();
     return () => {
       alive = false;
     };
@@ -41,11 +89,12 @@ export default function CoverImg({ src, seed, className = "", iconSize = 18, sma
 
   const isLocal = !!src && !isRemote;
   const useSmall = small && isLocal && !smallMissing && /\.(jpg|jpeg)$/i.test(src);
+  const resolvedRemote = syncHit ?? remoteLocal;
   const url = src
     ? isLocal
       ? coverSrc(useSmall ? src.replace(/\.(jpg|jpeg)$/i, "_s.jpg") : src)
-      : remoteLocal
-        ? coverSrc(remoteLocal)
+      : resolvedRemote
+        ? coverSrc(resolvedRemote)
         : ""
     : "";
   if (url && !err) {
@@ -72,6 +121,7 @@ export default function CoverImg({ src, seed, className = "", iconSize = 18, sma
   }
   return (
     <div
+      ref={hostRef}
       className={`flex items-center justify-center text-[var(--ink)]/40 ${className}`}
       style={{ background: gradientFor(seed) }}
     >
@@ -79,3 +129,5 @@ export default function CoverImg({ src, seed, className = "", iconSize = 18, sma
     </div>
   );
 }
+
+export default memo(CoverImg);

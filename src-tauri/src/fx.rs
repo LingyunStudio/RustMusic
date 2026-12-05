@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// 频段数（与黑胶皮肤频谱柱一一对应）
 pub const BANDS: usize = 36;
@@ -270,7 +270,14 @@ fn analyze_loop(app: AppHandle, fx: Arc<FxShared>) {
 }
 
 fn emit(app: &AppHandle, bands: &[f32; BANDS], level: f32, beat: bool) {
-    let _ = app.emit(
+    if app
+        .try_state::<crate::AppState>()
+        .is_some_and(|s| s.webview_suspended.load(Ordering::Relaxed))
+    {
+        return;
+    }
+    let _ = app.emit_to(
+        "main",
         "fx://spectrum",
         serde_json::json!({
             "bands": bands.as_slice(),

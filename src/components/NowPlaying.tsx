@@ -9,8 +9,10 @@ import { api, coverSrc } from "../api";
 import {
   applyLyricFill,
   clearLyricFill,
+  extractCoverPaletteCached,
   extractPalette,
   fetchRemoteCover,
+  getCachedRemoteCover,
   lyricAdaptiveColors,
   lyricLineProgress,
 } from "../utils";
@@ -149,11 +151,18 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
 
       const prevActive = lastActiveRef.current;
       if (activeIdx !== prevActive) {
+        // 先读后写：滚动位置在修改 DOM 样式前读取，避免写后即读触发同步回流
+        const cur = lineRefs.current[activeIdx];
+        const container = scrollRef.current;
+        const targetTop =
+          cur && container
+            ? cur.offsetTop - container.clientHeight / 2 + cur.clientHeight / 2
+            : null;
+
         const prevEl = lineRefs.current[prevActive];
         if (prevEl) {
           prevEl.classList.remove("active");
           prevEl.style.color = "";
-          prevEl.style.fontSize = "";
           prevEl.style.fontWeight = "";
           prevEl.style.opacity = "";
           prevEl.style.filter = "";
@@ -164,27 +173,33 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
         if (el) {
           el.classList.add("active");
           el.style.color = "var(--lyric-unsung, var(--ink))";
-          el.style.fontSize = "25px";
           el.style.fontWeight = "800";
           el.style.opacity = "1";
           el.style.filter = "none";
-          el.style.transform = "scale(1)";
+          // 用 GPU 合成 transform: scale 替代修改 fontSize，避免 0.5s 过渡期 30 帧连续回流与逐字布局缓存失效
+          el.style.transform = "scale(1.16)";
         }
-        for (let i = 0; i < syncedLines.length; i++) {
+        // 只更新当前行与旧当前行附近窗口（±9 行），避免百行歌词每次换行全量写 DOM
+        const total = syncedLines.length;
+        const winStart = Math.max(0, Math.min(activeIdx, prevActive >= 0 ? prevActive : activeIdx) - 9);
+        const winEnd = Math.min(total - 1, Math.max(activeIdx, prevActive >= 0 ? prevActive : activeIdx) + 9);
+        for (let i = winStart; i <= winEnd; i++) {
           const r = lineRefs.current[i];
           if (!r || i === activeIdx) continue;
           const dist = Math.abs(i - activeIdx);
-          r.style.opacity = String(Math.max(0.5, 0.78 - dist * 0.06));
-          r.style.transform = `scale(${Math.max(0.94, 1 - dist * 0.015)})`;
-          r.style.color =
-            i === activeIdx + 1 ? "var(--lyric-next, var(--ink-2))" : "";
+          if (dist > 8) {
+            r.style.opacity = "0.5";
+            r.style.transform = "scale(0.94)";
+            r.style.color = "";
+          } else {
+            r.style.opacity = String(Math.max(0.5, 0.78 - dist * 0.06));
+            r.style.transform = `scale(${Math.max(0.94, 1 - dist * 0.015)})`;
+            r.style.color =
+              i === activeIdx + 1 ? "var(--lyric-next, var(--ink-2))" : "";
+          }
         }
-        const cur = lineRefs.current[activeIdx];
-        const container = scrollRef.current;
-        if (cur && container) {
-          const top =
-            cur.offsetTop - container.clientHeight / 2 + cur.clientHeight / 2;
-          container.scrollTo({ top, behavior: "smooth" });
+        if (container && targetTop != null) {
+          container.scrollTo({ top: targetTop, behavior: "smooth" });
         }
         lastActiveRef.current = activeIdx;
       }
@@ -206,19 +221,41 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
     if (!playing) return;
     let raf = 0;
     const loop = () => {
-      raf = requestAnimationFrame(loop);
+      raf = 0;
+      if (document.hidden) return;
       tick();
+      raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    const onVis = () => {
+      if (!document.hidden && !raf) {
+        tick();
+        raf = requestAnimationFrame(loop);
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    if (!document.hidden) raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [syncedLines, playing]);
 
   const rawCover = current?.cover ?? "";
   const isRemote = rawCover.startsWith("http://") || rawCover.startsWith("https://");
-  const [remoteLocal, setRemoteLocal] = useState<string | null>(null);
+  const [remoteLocal, setRemoteLocal] = useState<string | null>(() =>
+    isRemote && rawCover ? getCachedRemoteCover(rawCover) : null
+  );
   useEffect(() => {
+    if (!isRemote || !rawCover) {
+      setRemoteLocal(null);
+      return;
+    }
+    const cached = getCachedRemoteCover(rawCover);
+    if (cached) {
+      setRemoteLocal(cached);
+      return;
+    }
     setRemoteLocal(null);
-    if (!isRemote || !rawCover) return;
     let alive = true;
     fetchRemoteCover(rawCover, api.fetchCover).then((path) => {
       if (alive && path) setRemoteLocal(path);
@@ -259,12 +296,7 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
     let alive = true;
     const getPalette = async () => {
       try {
-        let colors: string[] = [];
-        try {
-          colors = await api.extractCoverPalette(paletteSource);
-        } catch {
-          colors = [];
-        }
+        let colors = await extractCoverPaletteCached(paletteSource, api.extractCoverPalette);
         if (colors.length < 1 && coverUrl) {
           colors = await extractPalette(coverUrl, 4);
         }
@@ -302,39 +334,41 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
         )}
         {hasDynamicBg && (
           <>
+            {/* 用预柔化多层径向渐变 + 纯合成器 transform 替代 3 层全屏 blur(85~115px)，
+                消除核显上 60fps 歌词渲染与全屏高斯模糊叠加的填充率瓶颈 */}
             <div
-              className="absolute -inset-[25%] dynamic-gradient-layer transition-opacity duration-700"
+              className="absolute -inset-[20%] dynamic-gradient-layer transition-opacity duration-700"
               style={{
-                background: `conic-gradient(from 0deg at 32% 38%, ${meshColors[0]}, ${meshColors[1]}, ${meshColors[2] ?? meshColors[0]}, ${meshColors[3] ?? meshColors[1]}, ${meshColors[0]})`,
-                opacity: theme === "light" ? 0.62 : 0.72,
-                filter: theme === "light" ? "blur(115px) saturate(1.18)" : "blur(115px) saturate(1.32)",
-                animation: "slowSpin 42s linear infinite",
+                background: `radial-gradient(circle at 28% 34%, ${meshColors[0]} 0%, transparent 56%), radial-gradient(circle at 74% 30%, ${meshColors[1]} 0%, transparent 58%), radial-gradient(circle at 58% 76%, ${meshColors[2] ?? meshColors[0]} 0%, transparent 60%), radial-gradient(circle at 20% 78%, ${meshColors[3] ?? meshColors[1]} 0%, transparent 56%)`,
+                opacity: theme === "light" ? 0.68 : 0.78,
+                animation: "slowSpin 48s linear infinite",
+                willChange: "transform",
               }}
             />
             <div
               className="absolute rounded-full"
               style={{
-                background: `radial-gradient(circle at center, ${adaptive.blobs[0]} 0%, transparent 64%)`,
-                width: "60%",
-                height: "56%",
-                left: "2%",
-                top: "-10%",
-                filter: "blur(85px)",
+                background: `radial-gradient(circle at center, ${adaptive.blobs[0]} 0%, transparent 72%)`,
+                width: "76%",
+                height: "72%",
+                left: "-6%",
+                top: "-18%",
                 animation: "blobDrift 17s ease-in-out infinite",
+                willChange: "transform, opacity",
                 ["--blob-a" as string]: theme === "light" ? 0.48 : 0.44,
               }}
             />
             <div
               className="absolute rounded-full"
               style={{
-                background: `radial-gradient(circle at center, ${adaptive.blobs[1]} 0%, transparent 64%)`,
-                width: "56%",
-                height: "52%",
-                left: "44%",
-                top: "44%",
-                filter: "blur(95px)",
+                background: `radial-gradient(circle at center, ${adaptive.blobs[1]} 0%, transparent 72%)`,
+                width: "72%",
+                height: "68%",
+                left: "36%",
+                top: "36%",
                 animation: "blobDrift 21s ease-in-out infinite",
                 animationDelay: "-7s",
+                willChange: "transform, opacity",
                 ["--blob-a" as string]: theme === "light" ? 0.44 : 0.38,
               }}
             />

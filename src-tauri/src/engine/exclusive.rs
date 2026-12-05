@@ -29,7 +29,8 @@ impl Engine {
         let result = (|| -> Result<(), String> {
             // 终止旧会话并等线程真正退出（设备随音频客户端释放）：
             // 旧会话还占着设备时开新会话，Initialize 会全部撞上 DEVICE_IN_USE
-            if let Some(ctl) = self.excl.read().clone() {
+            let prev_excl = self.excl.read().clone();
+            if let Some(ctl) = prev_excl {
                 if !wasapi_out::wait_session_exit(&ctl, 2500) {
                     eprintln!("[engine] 旧独占会话未按时退出，继续尝试新会话");
                 }
@@ -144,7 +145,8 @@ impl Engine {
         let was_stopped = self.stopped.load(Ordering::Relaxed);
         // 必须先等会话线程退出、设备交还系统混音器，再重建共享输出流：
         // 设备被独占期间新共享流打不开，会落得"关了独占还是无声"
-        if let Some(ctl) = self.excl.read().clone() {
+        let prev_excl = self.excl.read().clone();
+        if let Some(ctl) = prev_excl {
             if !wasapi_out::wait_session_exit(&ctl, 2500) {
                 eprintln!("[engine] 独占会话未按时退出，设备可能仍被占用");
             }

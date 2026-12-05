@@ -271,12 +271,15 @@ pub async fn export_playlist_m3u(
         }
         n += 1;
     }
-    std::fs::write(&path, out).map_err(|e| {
-        crate::i18n::pick(
-            format!("写入文件失败：{e}"),
-            format!("Failed to write file: {e}"),
-        )
-    })?;
+    super::blocking(move || {
+        std::fs::write(&path, out).map_err(|e| {
+            crate::i18n::pick(
+                format!("写入文件失败：{e}"),
+                format!("Failed to write file: {e}"),
+            )
+        })
+    })
+    .await?;
     Ok(n)
 }
 
@@ -298,14 +301,17 @@ pub async fn import_playlist_m3u(
         )
         .into());
     }
-    let text = super::lyrics::read_text_file_decoded(std::path::Path::new(&path))
-        .ok_or_else(|| {
+    let path_for_read = path.clone();
+    let text = super::blocking(move || {
+        super::lyrics::read_text_file_decoded(std::path::Path::new(&path_for_read)).ok_or_else(|| {
             crate::i18n::pick(
                 "读取文件失败（既不是 UTF-8 也不是 GB18030 编码）",
                 "Failed to read file (neither UTF-8 nor GB18030 encoded)",
             )
             .to_string()
-        })?;
+        })
+    })
+    .await?;
     let mut local_paths: Vec<String> = Vec::new();
     let mut online_refs: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
