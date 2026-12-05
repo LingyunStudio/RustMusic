@@ -5,6 +5,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
   Folder,
   Heart,
@@ -13,6 +14,7 @@ import {
   Loader2,
   Play,
   Plus,
+  Search,
   Server,
   Square,
   Star,
@@ -31,7 +33,14 @@ import { BiliSpaceCard } from "./online/BiliSpaceCard";
 import Modal from "../components/Modal";
 import CoverImg from "../components/CoverImg";
 import { fmtDate, fmtTime, clampMenuPos } from "../utils";
-import type { BiliCollection, BiliFollow, BiliSpaceItem, QueueItem, SourcesResult } from "../types";
+import type {
+  BiliCollection,
+  BiliFollow,
+  BiliSearchOrder,
+  BiliSpaceItem,
+  QueueItem,
+  SourcesResult,
+} from "../types";
 import { useLocatePillEl } from "../hooks/useLocatePillEl";
 import LocateCurrentPill from "../components/LocateCurrentPill";
 
@@ -40,6 +49,44 @@ const ORDERS: { key: "pubdate" | "click" | "stow"; zh: string; en: string }[] = 
   { key: "click", zh: "最多播放", en: "Most Played" },
   { key: "stow", zh: "最多收藏", en: "Most Favorited" },
 ];
+
+const SEARCH_ORDERS: { key: BiliSearchOrder; zh: string; en: string }[] = [
+  { key: "totalrank", zh: "综合排序", en: "Relevance" },
+  { key: "click", zh: "最多播放", en: "Most Played" },
+  { key: "pubdate", zh: "最新发布", en: "Newest" },
+  { key: "stow", zh: "最多收藏", en: "Most Favorited" },
+];
+
+const BILI_HISTORY_KEY = "rustmusic_search_history_bilibili";
+
+function loadBiliHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(BILI_HISTORY_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBiliHistory(list: string[]) {
+  try {
+    localStorage.setItem(BILI_HISTORY_KEY, JSON.stringify(list.slice(0, 10)));
+  } catch {}
+}
+
+function looksLikeBiliSpace(input: string): boolean {
+  return /space\.bilibili\.com\/\d+/i.test(input) || /^\d+$/.test(input);
+}
+
+function looksLikeBiliVideo(input: string): boolean {
+  return (
+    /(?:bilibili\.com\/video\/|b23\.tv\/|acg\.tv\/)/i.test(input) ||
+    /^BV[0-9A-Za-z]{10,}$/i.test(input) ||
+    /^av\d+$/i.test(input)
+  );
+}
 
 type SourceTab = "bilibili" | "navidrome" | "other" | "downloads";
 
@@ -181,6 +228,7 @@ export default function SourcesView() {
   const [title, setTitle] = useState("");
   const [bili, setBili] = useState("");
   const [biliBusy, setBiliBusy] = useState(false);
+  const [biliHistory, setBiliHistory] = useState<string[]>(loadBiliHistory);
   /** 收藏夹列表加载中 */
   const [favLoading, setFavLoading] = useState(false);
   /** 多选模式与选中行（key = rid） */
@@ -208,6 +256,32 @@ export default function SourcesView() {
   const spaceGenRef = useRef(0);
 
   const canAdd = useMemo(() => /^https?:\/\//.test(url.trim()), [url]);
+  const biliInputMode = useMemo<"search" | "parse">(() => {
+    const s = bili.trim();
+    if (!s) return "search";
+    return looksLikeBiliSpace(s) || looksLikeBiliVideo(s) ? "parse" : "search";
+  }, [bili]);
+
+  const pushBiliHistory = (kw: string) => {
+    const t = kw.trim();
+    if (!t) return;
+    setBiliHistory((prev) => {
+      const next = [t, ...prev.filter((x) => x !== t)].slice(0, 10);
+      saveBiliHistory(next);
+      return next;
+    });
+  };
+  const removeBiliHistory = (kw: string) => {
+    setBiliHistory((prev) => {
+      const next = prev.filter((x) => x !== kw);
+      saveBiliHistory(next);
+      return next;
+    });
+  };
+  const clearBiliHistory = () => {
+    setBiliHistory([]);
+    saveBiliHistory([]);
+  };
 
   const rowKey = (r: BiliSpaceItem) => `bilibili-${r.rid}`;
   const rowActive = (r: BiliSpaceItem) =>
@@ -242,12 +316,15 @@ export default function SourcesView() {
         return null; // 队列尾部已变：上下文过期
       }
       const res = resultRef.current;
-      const hasMore =
-        res && res.type === "space"
+      const hasMore = !res
+        ? false
+        : res.type === "space"
           ? res.activeCollection
             ? res.activeCollection.hasMore
             : res.hasMore
-          : false;
+          : res.type === "search"
+            ? res.hasMore
+            : false;
       if (!hasMore) return null;
       const fresh = await loadMoreRef.current();
       if (!fresh?.length) return null;
@@ -288,13 +365,11 @@ export default function SourcesView() {
   /** 当前结果区的行（多选/全选操作对象） */
   const visibleRows: BiliSpaceItem[] = !result
     ? []
-    : result.type === "video"
+    : result.type === "video" || result.type === "direct" || result.type === "search"
       ? result.rows
-      : result.type === "direct"
-        ? result.rows
-        : result.activeCollection
-          ? result.activeCollection.rows
-          : result.rows;
+      : result.activeCollection
+        ? result.activeCollection.rows
+        : result.rows;
 
   const replaceResult = (r: SourcesResult | null) => {
     setResult(r);
@@ -323,25 +398,103 @@ export default function SourcesView() {
     });
   };
 
+  /** 关键词搜索 B 站视频 */
+  const searchBili = async (keyword: string, order: BiliSearchOrder = "totalrank") => {
+    const kw = keyword.trim();
+    if (!kw) return;
+    const gen = ++spaceGenRef.current;
+    pushBiliHistory(kw);
+    const r = await api.biliSearch(kw, order, 1);
+    if (gen !== spaceGenRef.current) return;
+    replaceResult({
+      type: "search",
+      keyword: kw,
+      order,
+      total: r.total,
+      rows: r.items,
+      pn: 1,
+      hasMore: r.hasMore,
+      loadingMore: false,
+    });
+  };
+
+  const openSpaceByMid = (mid: string) => {
+    if (!mid || biliBusy) return;
+    setBiliBusy(true);
+    openSpace(mid)
+      .catch((e) => useStore.getState().toast(String(e), "error"))
+      .finally(() => setBiliBusy(false));
+  };
+
   const submitBili = async () => {
     const input = bili.trim();
     if (!input || biliBusy) return;
     setBiliBusy(true);
+    let clearInput = false;
     try {
-      if (/space\.bilibili\.com\/\d+/.test(input) || /^\d+$/.test(input)) {
+      if (looksLikeBiliSpace(input)) {
         await openSpace(input);
-      } else {
+        clearInput = true;
+      } else if (looksLikeBiliVideo(input)) {
         const gen = ++spaceGenRef.current;
         const rows = await useStore.getState().biliVideoInfo(input);
         if (gen !== spaceGenRef.current) return;
         if (!rows.length) throw new Error(tr("未解析到视频", "No video found"));
         replaceResult({ type: "video", rows });
+        clearInput = true;
+      } else {
+        await searchBili(input, "totalrank");
       }
     } catch (e) {
       useStore.getState().toast(String(e), "error");
     } finally {
       setBiliBusy(false);
-      setBili("");
+      if (clearInput) setBili("");
+    }
+  };
+
+  const runHistorySearch = (kw: string) => {
+    if (biliBusy) return;
+    setBili(kw);
+    setBiliBusy(true);
+    searchBili(kw, "totalrank")
+      .catch((e) => useStore.getState().toast(String(e), "error"))
+      .finally(() => setBiliBusy(false));
+  };
+
+  const changeSearchOrder = async (order: BiliSearchOrder) => {
+    if (!result || result.type !== "search" || result.order === order) return;
+    const s = result;
+    const gen = ++spaceGenRef.current;
+    try {
+      setResult({
+        ...s,
+        order,
+        rows: [],
+        pn: 0,
+        hasMore: false,
+        loadingMore: true,
+      });
+      setSelKeys(new Set());
+      const r = await api.biliSearch(s.keyword, order, 1);
+      if (gen !== spaceGenRef.current) return;
+      setResult((cur) =>
+        cur && cur.type === "search" && cur.keyword === s.keyword
+          ? {
+              ...cur,
+              order,
+              total: r.total,
+              rows: r.items,
+              pn: 1,
+              hasMore: r.hasMore,
+              loadingMore: false,
+            }
+          : cur
+      );
+    } catch (e) {
+      if (gen !== spaceGenRef.current) return;
+      setResult({ ...s, loadingMore: false });
+      useStore.getState().toast(String(e), "error");
     }
   };
 
@@ -386,7 +539,45 @@ export default function SourcesView() {
   };
 
   const loadMore = async (): Promise<BiliSpaceItem[] | null> => {
-    if (!result || result.type !== "space") return null;
+    if (!result) return null;
+    if (result.type === "search") {
+      const s = result;
+      if (s.loadingMore || !s.hasMore) return null;
+      const gen = spaceGenRef.current;
+      setResult({ ...s, loadingMore: true });
+      try {
+        const r = await api.biliSearch(s.keyword, s.order, s.pn + 1);
+        if (gen !== spaceGenRef.current) return null;
+        let added: BiliSpaceItem[] = [];
+        setResult((cur) => {
+          if (
+            !cur ||
+            cur.type !== "search" ||
+            cur.keyword !== s.keyword ||
+            cur.order !== s.order
+          ) {
+            return cur;
+          }
+          const seen = new Set(cur.rows.map((y) => y.rid));
+          added = r.items.filter((x) => !seen.has(x.rid));
+          return {
+            ...cur,
+            total: Math.max(cur.total, r.total),
+            rows: [...cur.rows, ...added],
+            pn: cur.pn + 1,
+            hasMore: r.hasMore && r.items.length > 0,
+            loadingMore: false,
+          };
+        });
+        return added;
+      } catch (e) {
+        if (gen !== spaceGenRef.current) return null;
+        setResult({ ...s, loadingMore: false });
+        useStore.getState().toast(String(e), "error");
+      }
+      return null;
+    }
+    if (result.type !== "space") return null;
     const s = result;
     const gen = spaceGenRef.current;
     if (s.activeCollection) {
@@ -659,6 +850,8 @@ export default function SourcesView() {
         if (!cur) return cur;
         if (cur.type === "video")
           return { ...cur, rows: cur.rows.filter((x) => x.rid !== r.rid) };
+        if (cur.type === "search")
+          return { ...cur, rows: cur.rows.filter((x) => x.rid !== r.rid) };
         if (cur.type === "space") {
           if (cur.activeCollection)
             return {
@@ -700,6 +893,7 @@ export default function SourcesView() {
         onCardClick={() => {
           if (selMode) toggleSel(r.rid);
         }}
+        onOpenArtist={r.mid ? openSpaceByMid : undefined}
       />
     );
   };
@@ -709,9 +903,11 @@ export default function SourcesView() {
     const key = result
       ? result.type === "space"
         ? `space:${result.mid}`
-        : result.type === "video"
-          ? `video:${result.rows[0]?.rid ?? ""}`
-          : `direct:${result.rows[0]?.sourceId ?? ""}`
+        : result.type === "search"
+          ? `search:${result.keyword}:${result.order}`
+          : result.type === "video"
+            ? `video:${result.rows[0]?.rid ?? ""}`
+            : `direct:${result.rows[0]?.sourceId ?? ""}`
       : "";
     if (!key || locatedKeyRef.current === key) return;
     locatedKeyRef.current = key;
@@ -724,13 +920,15 @@ export default function SourcesView() {
   }, [result]);
 
   const space = result && result.type === "space" ? result : null;
+  const searchRes = result && result.type === "search" ? result : null;
   const spaceFollowed = space ? biliFollows.some((f) => f.mid === space.mid) : false;
   const listRows = selMode ? visibleRows : [];
 
   /** 当前页签下结果区显示的结果（页签与结果类型不匹配时显示空态；切回页签即还原） */
   const tabResult =
     result &&
-    ((tab === "bilibili" && (result.type === "video" || result.type === "space")) ||
+    ((tab === "bilibili" &&
+      (result.type === "video" || result.type === "space" || result.type === "search")) ||
       (tab === "other" && result.type === "direct"))
       ? result
       : null;
@@ -758,11 +956,18 @@ export default function SourcesView() {
         {tab === "bilibili" && (
           <>
             <div className="flex gap-2 mt-3">
-              <div className="relative flex-1 max-w-[480px]">
-                <Tv
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[#fb7299]"
-                />
+              <div className="relative flex-1 max-w-[520px]">
+                {biliInputMode === "parse" ? (
+                  <Tv
+                    size={14}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[#fb7299]"
+                  />
+                ) : (
+                  <Search
+                    size={14}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[#fb7299]"
+                  />
+                )}
                 <input
                   ref={biliInputRef}
                   type="text"
@@ -772,15 +977,28 @@ export default function SourcesView() {
                     if (e.key === "Enter" && bili.trim() && !biliBusy) submitBili();
                   }}
                   placeholder={tr(
-                    "B站视频链接 / BV号，或 UP 主空间链接 / UID",
-                    "Bilibili video URL / BV ID, or creator space URL / UID",
+                    "搜索 B 站视频关键词，或粘贴视频链接 / BV号 / UP主UID",
+                    "Search Bilibili videos, or paste video URL / BV ID / creator UID",
                   )}
                   className={
                     isLiquid
-                      ? "w-full h-9 rounded-xl liquid-input pl-8 pr-3 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
-                      : "w-full h-9 rounded-lg bg-[var(--shade)] border border-[var(--line)] pl-8 pr-3 text-[12.5px] focus:border-[var(--line)] transition-colors"
+                      ? "w-full h-9 rounded-xl liquid-input pl-8 pr-8 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                      : "w-full h-9 rounded-lg bg-[var(--shade)] border border-[var(--line)] pl-8 pr-8 text-[12.5px] focus:border-[var(--line)] transition-colors"
                   }
                 />
+                {bili && (
+                  <button
+                    type="button"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)] transition-colors"
+                    title={tr("清空输入", "Clear")}
+                    onClick={() => {
+                      setBili("");
+                      biliInputRef.current?.focus();
+                    }}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
               </div>
               <button
                 className="btn-primary shrink-0 whitespace-nowrap"
@@ -788,8 +1006,14 @@ export default function SourcesView() {
                 style={{ opacity: bili.trim() && !biliBusy ? 1 : 0.45 }}
                 onClick={submitBili}
               >
-                <Tv size={14} />
-                {tr("解析", "Parse")}
+                {biliBusy ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : biliInputMode === "parse" ? (
+                  <Tv size={14} />
+                ) : (
+                  <Search size={14} />
+                )}
+                {biliInputMode === "parse" ? tr("解析", "Parse") : tr("搜索", "Search")}
               </button>
               <button
                 className="btn-secondary h-9 px-3 text-[12px] shrink-0 flex items-center gap-1.5 whitespace-nowrap"
@@ -970,17 +1194,58 @@ export default function SourcesView() {
               {tab === "other" ? (
                 <Link2 size={26} className="text-[var(--ink-3)]" />
               ) : (
-                <Tv size={26} className="text-[var(--ink-3)]" />
+                <Search size={26} className="text-[var(--ink-3)]" />
               )}
             </div>
-            <div className="text-[13.5px]">
+            <div className="text-[13.5px] text-center">
               {tab === "other"
                 ? tr("粘贴音频文件直链开始", "Paste a direct audio URL to get started")
                 : tr(
-                    "粘贴 B 站视频或 UP 主空间链接开始",
-                    "Paste a Bilibili video or creator space URL to get started",
+                    "输入关键词直接搜索 B 站视频，或粘贴链接 / BV号 / UP 主 UID 解析",
+                    "Search Bilibili videos by keyword, or paste a video / creator URL or UID",
                   )}
             </div>
+            {tab === "bilibili" && biliHistory.length > 0 && (
+              <div className="mt-2 max-w-[520px] w-full flex flex-col items-center gap-2">
+                <div className="flex items-center gap-2 text-[11.5px] text-[var(--ink-3)]">
+                  <Clock size={11} />
+                  <span>{tr("最近搜索", "Recent Searches")}</span>
+                  <button
+                    type="button"
+                    className="hover:text-[var(--ink)] transition-colors ml-1"
+                    onClick={clearBiliHistory}
+                  >
+                    {tr("清空", "Clear")}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {biliHistory.map((kw) => (
+                    <span
+                      key={kw}
+                      className={`group inline-flex items-center gap-1 h-7 pl-2.5 pr-1.5 rounded-full text-[12px] text-[var(--ink-2)] transition-colors cursor-pointer ${
+                        isLiquid
+                          ? "bg-[var(--shade)] border border-[var(--line)] hover:bg-[var(--shade-hover)] hover:text-[var(--ink)]"
+                          : "bg-[var(--shade)] hover:bg-[var(--shade-hover)] hover:text-[var(--ink)]"
+                      }`}
+                      onClick={() => runHistorySearch(kw)}
+                    >
+                      <span className="max-w-[160px] truncate">{kw}</span>
+                      <button
+                        type="button"
+                        className="w-4 h-4 rounded-full flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-[var(--shade-strong)]"
+                        title={tr("删除记录", "Remove")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeBiliHistory(kw);
+                        }}
+                      >
+                        <X size={10} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-2">
@@ -1115,7 +1380,79 @@ export default function SourcesView() {
                 )}
               </>
             )}
-            {!space && !selMode && visibleRows.length > 0 && (
+            {searchRes && (
+              <>
+                <div
+                  className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl ${
+                    isLiquid
+                      ? "bg-[var(--shade)] border border-[var(--line)]"
+                      : "bg-[var(--shade)] border border-[var(--line)]"
+                  }`}
+                >
+                  <div className="w-9 h-9 rounded-full bg-[#fb7299]/15 text-[#fb7299] flex items-center justify-center shrink-0">
+                    <Search size={16} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-semibold text-[var(--ink)] truncate">
+                      {tr(`搜索「${searchRes.keyword}」`, `Search "${searchRes.keyword}"`)}
+                    </div>
+                    <div className="text-[11.5px] text-[var(--ink-2)] mt-0.5">
+                      {tr(
+                        `共 ${searchRes.total} 个视频 · 点击 UP 主名称可直达空间`,
+                        `${searchRes.total} ${searchRes.total === 1 ? "video" : "videos"} · Click a creator to open their space`,
+                      )}
+                    </div>
+                  </div>
+                  {!selMode && searchRes.rows.length > 0 && (
+                    <button
+                      className="btn-ghost h-8 px-3 text-[12px] shrink-0 flex items-center gap-1.5 whitespace-nowrap"
+                      onClick={() => {
+                        setSelMode(true);
+                        setSelKeys(new Set());
+                      }}
+                    >
+                      <Square size={12} /> {tr("多选", "Select")}
+                    </button>
+                  )}
+                  <button
+                    className="btn-ghost h-8 px-3 text-[12px] shrink-0 whitespace-nowrap"
+                    onClick={() => {
+                      replaceResult(null);
+                      setSelMode(false);
+                    }}
+                  >
+                    {tr("关闭", "Close")}
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {SEARCH_ORDERS.map((o) => (
+                    <button
+                      key={o.key}
+                      className={`h-7 px-3 rounded-full text-[11.5px] transition-colors ${
+                        searchRes.order === o.key
+                          ? "bg-[#fb7299]/15 text-[#fb7299] font-semibold"
+                          : "text-[var(--ink-2)] hover:bg-[var(--shade)]"
+                      }`}
+                      onClick={() => changeSearchOrder(o.key)}
+                    >
+                      {tr(o.zh, o.en)}
+                    </button>
+                  ))}
+                </div>
+                {searchRes.loadingMore && searchRes.rows.length === 0 && (
+                  <div className="flex items-center justify-center gap-2 py-12 text-[12.5px] text-[var(--ink-3)]">
+                    <Loader2 size={15} className="animate-spin text-[#fb7299]" />
+                    <span>{tr("正在搜索 B 站视频…", "Searching Bilibili videos…")}</span>
+                  </div>
+                )}
+                {!searchRes.loadingMore && searchRes.rows.length === 0 && (
+                  <div className="text-center py-12 text-[12.5px] text-[var(--ink-3)]">
+                    {tr("未找到相关 B 站视频，换个关键词试试", "No matching Bilibili videos found")}
+                  </div>
+                )}
+              </>
+            )}
+            {!space && !searchRes && !selMode && visibleRows.length > 0 && (
               <div className="flex items-center justify-between px-1">
                 <span className="text-[11.5px] text-[var(--ink-3)]">
                   {tr(
@@ -1134,7 +1471,7 @@ export default function SourcesView() {
                 </button>
               </div>
             )}
-            {!space && selMode && listRows.length === 0 && (
+            {!space && !searchRes && selMode && listRows.length === 0 && (
               <div className="text-[12px] text-[var(--ink-3)] text-center py-2">
                 {tr("当前结果为空", "No results")}
               </div>
@@ -1142,6 +1479,7 @@ export default function SourcesView() {
 
             <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-x-3 gap-y-4">
               {result.type === "video" && result.rows.map((r) => renderRow(r))}
+              {result.type === "search" && result.rows.map((r) => renderRow(r))}
               {result.type === "direct" &&
                 result.rows.map((r) => renderRow(r, { sourceId: r.sourceId }))}
               {space &&
@@ -1149,6 +1487,26 @@ export default function SourcesView() {
                   (r) => renderRow(r)
                 )}
             </div>
+
+            {searchRes && searchRes.hasMore && searchRes.rows.length > 0 && (
+              <button
+                className="h-10 rounded-xl text-[12.5px] text-[var(--ink-2)] hover:bg-[var(--shade)] border border-[var(--line)] flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                disabled={searchRes.loadingMore}
+                onClick={loadMore}
+              >
+                {searchRes.loadingMore ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Plus size={13} />
+                )}
+                {searchRes.loadingMore
+                  ? tr("加载中…", "Loading…")
+                  : tr(
+                      `加载更多（已显示 ${searchRes.rows.length}/${searchRes.total}）`,
+                      `Load More (${searchRes.rows.length}/${searchRes.total})`,
+                    )}
+              </button>
+            )}
 
             {space &&
               (space.activeCollection ? space.activeCollection.hasMore : space.hasMore) && (
@@ -1208,7 +1566,7 @@ export default function SourcesView() {
           <div
             className="fixed z-[75] w-[215px] glass-strong rounded-xl p-1.5 shadow-2xl anim-menu"
             style={(() => {
-              const p = clampMenuPos(menu.x, menu.y, 215, 200);
+              const p = clampMenuPos(menu.x, menu.y, 215, menu.row.mid ? 236 : 200);
               return { left: p.x, top: p.y };
             })()}
             onMouseDown={(e) => e.stopPropagation()}
@@ -1251,6 +1609,18 @@ export default function SourcesView() {
             {menu.row.sourceId == null && (
               <>
                 <div className="my-1 mx-2 border-t border-[var(--line)]" />
+                {menu.row.mid && (!space || space.mid !== menu.row.mid) && (
+                  <button
+                    className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
+                    onClick={() => {
+                      const mid = menu.row.mid!;
+                      setMenu(null);
+                      openSpaceByMid(mid);
+                    }}
+                  >
+                    <Users size={13} /> {tr("查看 UP 主空间", "Open Creator Space")}
+                  </button>
+                )}
                 <button
                   className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
                   onClick={() => {

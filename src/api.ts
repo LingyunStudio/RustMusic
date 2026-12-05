@@ -146,6 +146,12 @@ export const api = {
   /** 解析单个视频（当前结果展示，不落库），每分P一条 */
   biliVideoInfo: (input: string) =>
     invoke<BiliSpaceItem[]>("bilibili_video_info", { input }),
+  /** B 站关键词视频搜索（order: totalrank|click|pubdate|stow，每页 20 条） */
+  biliSearch: (keyword: string, order: string, page: number) =>
+    invoke<{ total: number; hasMore: boolean; items: BiliSpaceItem[] }>(
+      "bilibili_search",
+      { keyword, order, page }
+    ),
   neteaseSearch: (keyword: string, offset: number) =>
     invoke<{ total: number; songs: NeteaseTrack[] }>("netease_search", {
       keyword,

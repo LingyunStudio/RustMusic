@@ -188,6 +188,8 @@ pub struct BiliSpaceItem {
     rid: String,
     title: String,
     artist: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mid: Option<String>,
     cover: String,
     duration_ms: u64,
     play: u64,
@@ -204,12 +206,51 @@ fn space_items(rows: Vec<crate::bilibili::SpaceVideo>, up: &str) -> Vec<BiliSpac
             } else {
                 up.to_string()
             },
+            mid: None,
             cover: v.cover,
             duration_ms: v.duration_ms,
             play: v.play,
             created: v.created,
         })
         .collect()
+}
+
+/// B 站关键词搜索视频（WBI 签名，匿名可用；order: totalrank|click|pubdate|stow）
+#[tauri::command]
+pub async fn bilibili_search(
+    state: State<'_, AppState>,
+    keyword: String,
+    order: Option<String>,
+    page: Option<i64>,
+) -> Result<serde_json::Value, String> {
+    let c = bili_cookies_opt(&state);
+    let ord = order.unwrap_or_else(|| "totalrank".into());
+    let pn = page.unwrap_or(1).clamp(1, 50) as u32;
+    let (rows, total, has_more) =
+        super::blocking(move || crate::bilibili::search_videos(&keyword, &ord, pn, c.as_ref()))
+            .await?;
+    let items: Vec<BiliSpaceItem> = rows
+        .into_iter()
+        .map(|v| BiliSpaceItem {
+            rid: v.bvid,
+            title: v.title,
+            artist: if v.artist.is_empty() {
+                crate::i18n::pick("哔哩哔哩", "Bilibili").into()
+            } else {
+                v.artist
+            },
+            mid: if v.mid.is_empty() { None } else { Some(v.mid) },
+            cover: v.cover,
+            duration_ms: v.duration_ms,
+            play: v.play,
+            created: v.created,
+        })
+        .collect();
+    Ok(json!({
+        "total": total,
+        "hasMore": has_more,
+        "items": items,
+    }))
 }
 
 /// UP 主信息 + 投稿列表第一页（order: pubdate|click|stow，服务端全量排序）+ 合集列表
@@ -407,6 +448,7 @@ pub async fn bilibili_video_info(input: String) -> Result<Vec<BiliSpaceItem>, St
             rid,
             title,
             artist,
+            mid: None,
             cover,
             duration_ms,
             play: 0,

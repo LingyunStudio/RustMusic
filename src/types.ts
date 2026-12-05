@@ -192,11 +192,13 @@ export interface BiliTrack {
   durationMs: number;
 }
 
-/** 空间/单视频解析结果条目（rid 可为纯 bvid，播放时按需解析 cid） */
+/** 空间/单视频/搜索结果条目（rid 可为纯 bvid，播放时按需解析 cid） */
 export interface BiliSpaceItem {
   rid: string;
   title: string;
   artist: string;
+  /** UP 主 UID（搜索结果携带，点击可直达 UP 空间） */
+  mid?: string;
   cover: string;
   durationMs: number;
   play: number;
@@ -217,9 +219,21 @@ export interface BiliFollow {
   face: string;
 }
 
+export type BiliSearchOrder = "totalrank" | "click" | "pubdate" | "stow";
+
 /** 在线音源页“当前结果”（存 store：切页返回不丢） */
 export type SourcesResult =
   | { type: "video"; rows: BiliSpaceItem[] }
+  | {
+      type: "search";
+      keyword: string;
+      order: BiliSearchOrder;
+      total: number;
+      rows: BiliSpaceItem[];
+      pn: number;
+      hasMore: boolean;
+      loadingMore: boolean;
+    }
   | {
       type: "space";
       mid: string;

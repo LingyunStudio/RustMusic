@@ -420,6 +420,7 @@ fn main() {
             commands::bilibili_fav_folders,
             commands::bilibili_fav_list,
             commands::bilibili_video_info,
+            commands::bilibili_search,
             commands::play_source,
             commands::netease_search,
             commands::netease_search_typed,

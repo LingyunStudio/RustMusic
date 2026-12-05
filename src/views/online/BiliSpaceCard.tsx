@@ -29,6 +29,7 @@ export function BiliSpaceCard({
   onRemove,
   onContextMenu,
   onCardClick,
+  onOpenArtist,
 }: {
   row: BiliSpaceItem;
   active: boolean;
@@ -40,6 +41,7 @@ export function BiliSpaceCard({
   onRemove: () => void;
   onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => void;
   onCardClick: () => void;
+  onOpenArtist?: (mid: string) => void;
 }) {
   const { tr, lang } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
@@ -140,7 +142,21 @@ export function BiliSpaceCard({
         {r.title || tr("B站视频", "Bilibili Video")}
       </div>
       <div className="text-[11px] text-[var(--ink-3)] truncate mt-0.5 flex items-center gap-1.5">
-        <span className="truncate">{r.artist || tr("哔哩哔哩", "Bilibili")}</span>
+        {r.mid && onOpenArtist && !selMode ? (
+          <button
+            type="button"
+            className="truncate text-left hover:text-[#fb7299] transition-colors"
+            title={tr("查看该 UP 主空间", "Open creator space")}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenArtist(r.mid!);
+            }}
+          >
+            {r.artist || tr("哔哩哔哩", "Bilibili")}
+          </button>
+        ) : (
+          <span className="truncate">{r.artist || tr("哔哩哔哩", "Bilibili")}</span>
+        )}
         {r.play > 0 && (
           <>
             <span>·</span>
