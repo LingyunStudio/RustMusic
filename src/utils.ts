@@ -583,8 +583,8 @@ export function lyricAdaptiveColors(
           "0 1px 3px rgba(6, 8, 12, 0.55), 0 3px 18px rgba(6, 8, 12, 0.38)",
       };
 
-  // 柔边护眼遮罩：仅作用于歌词列中区，进一步稳固边缘字迹对比度
-  const scrim = isLight ? "rgba(255, 255, 255, 0.32)" : "rgba(6, 8, 12, 0.26)";
+  // 全屏渐变已按深/浅主题锁定高对比明度区间，无需额外局部遮罩（避免歌词列边缘被裁出矩形边界）
+  const scrim = "";
 
   return { vars, scrim, baseBg, mesh, blobs };
 }

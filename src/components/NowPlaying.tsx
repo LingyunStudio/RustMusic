@@ -248,7 +248,6 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
   const [palette, setPalette] = useState<string[]>([]);
   const adaptive = palette.length >= 1 ? lyricAdaptiveColors(palette, theme) : null;
   const lyricVars = (adaptive?.vars ?? {}) as React.CSSProperties;
-  const scrim = adaptive?.scrim ?? "";
   const meshColors = adaptive?.mesh ?? [];
   const hasDynamicBg = meshColors.length >= 2 && !!adaptive?.baseBg;
 
@@ -682,15 +681,6 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
               : "flex-1 min-w-0 relative"
           }
         >
-          {scrim && (
-            <div
-              aria-hidden
-              className="absolute inset-0 pointer-events-none"
-              style={{
-                background: `radial-gradient(ellipse 75% 65% at 50% 50%, ${scrim} 0%, transparent 100%)`,
-              }}
-            />
-          )}
           <div
             ref={scrollRef}
             className="relative h-full overflow-y-auto py-[28%] lyrics-mask pr-3"
