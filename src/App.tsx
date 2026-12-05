@@ -452,9 +452,9 @@ export default function App() {
                 <ArtistAlbumView kind={view === "artist" ? "artist" : "album"} />
               )}
               {view === "sources" && <SourcesView />}
-              {view === "netease" && <OnlineLibraryView source="netease" />}
-              {view === "qq" && <OnlineLibraryView source="qq" />}
-              {view === "kugou" && <OnlineLibraryView source="kugou" />}
+              {view === "netease" && <OnlineLibraryView key="netease" source="netease" />}
+              {view === "qq" && <OnlineLibraryView key="qq" source="qq" />}
+              {view === "kugou" && <OnlineLibraryView key="kugou" source="kugou" />}
               {view === "settings" && <SettingsView />}
             </div>
           </main>

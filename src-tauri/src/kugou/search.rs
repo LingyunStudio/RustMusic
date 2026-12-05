@@ -419,3 +419,353 @@ fn search_fallback(keyword: &str, page: i64) -> Result<Vec<KgSong>, String> {
     }
     Ok(out)
 }
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KgLyricItem {
+    pub song: KgSong,
+    pub lyric_snippet: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KgTypedSearchResult {
+    pub source: String,
+    pub search_type: String,
+    pub total: i64,
+    pub has_more: bool,
+    pub songs: Vec<KgSong>,
+    pub lyrics: Vec<KgLyricItem>,
+    pub artists: Vec<crate::models::OnlineArtistItem>,
+    pub albums: Vec<crate::models::OnlineAlbumItem>,
+    pub playlists: Vec<crate::models::OnlinePlaylistItem>,
+}
+
+/// Web 签名搜索通道（complexsearch.kugou.com，使用 SALT_WEB 验签，匿名可用）
+fn web_complex_search(
+    path: &str,
+    keyword: &str,
+    page: i64,
+    pagesize: i64,
+) -> Result<serde_json::Value, String> {
+    let ts = (now_secs() * 1000).to_string();
+    let mut pairs: Vec<(String, String)> = vec![
+        ("bitrate".into(), "0".into()),
+        ("clienttime".into(), ts.clone()),
+        ("clientver".into(), "2000".into()),
+        ("dfid".into(), "-".into()),
+        ("inputtype".into(), "0".into()),
+        ("iscorrection".into(), "1".into()),
+        ("isfuzzy".into(), "0".into()),
+        ("keyword".into(), keyword.to_string()),
+        ("mid".into(), ts.clone()),
+        ("page".into(), page.max(1).to_string()),
+        ("pagesize".into(), pagesize.clamp(1, 50).to_string()),
+        ("platform".into(), "WebFilter".into()),
+        ("privilege_filter".into(), "0".into()),
+        ("srcappid".into(), "2919".into()),
+        ("userid".into(), "0".into()),
+        ("uuid".into(), ts),
+    ];
+    let sig = sign_web(&pairs).to_uppercase();
+    pairs.push(("signature".into(), sig));
+    let qs = pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={}", form_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let url = format!("https://complexsearch.kugou.com{path}?{qs}");
+    let v = get_json(
+        &url,
+        "https://www.kugou.com/",
+        UA,
+        crate::i18n::pick("酷狗搜索", "KuGou search"),
+    )?;
+    if v.get("status").and_then(|s| s.as_i64()) != Some(1) {
+        let code = v.get("error_code").and_then(|c| c.as_i64()).unwrap_or(-1);
+        return Err(if crate::i18n::is_en() {
+            format!("KuGou search failed (code {code})")
+        } else {
+            format!("酷狗搜索失败（code {code}）")
+        });
+    }
+    Ok(v)
+}
+
+/// 酷狗多类型搜索（单曲 / 歌手 / 歌词 / 专辑 / 歌单），仅访问酷狗音乐接口
+pub fn search_typed(
+    keyword: &str,
+    search_type: &str,
+    page: i64,
+) -> Result<KgTypedSearchResult, String> {
+    let keyword = keyword.trim();
+    let kind = match search_type {
+        "artist" | "lyric" | "album" | "playlist" => search_type,
+        _ => "song",
+    };
+    let page = page.max(1);
+    let pagesize = 30i64;
+    let mut out = KgTypedSearchResult {
+        source: "kugou".into(),
+        search_type: kind.into(),
+        total: 0,
+        has_more: false,
+        songs: vec![],
+        lyrics: vec![],
+        artists: vec![],
+        albums: vec![],
+        playlists: vec![],
+    };
+    if keyword.is_empty() {
+        return Ok(out);
+    }
+
+    if kind == "song" {
+        let songs = search(keyword, page)?;
+        let got = songs.len() as i64;
+        out.total = got;
+        out.has_more = got >= pagesize;
+        out.songs = songs;
+        return Ok(out);
+    }
+
+    match kind {
+        "artist" => {
+            let v = web_complex_search("/v1/search/author", keyword, page, pagesize)?;
+            let total = v.pointer("/data/total").and_then(|x| x.as_i64()).unwrap_or(0);
+            let list = v
+                .pointer("/data/lists")
+                .and_then(|x| x.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let artists: Vec<crate::models::OnlineArtistItem> = list
+                .into_iter()
+                .filter_map(|a| {
+                    let id = json_num(a.get("AuthorId"));
+                    let name = a.get("AuthorName").and_then(|x| x.as_str())?.trim();
+                    if id == 0 || name.is_empty() {
+                        return None;
+                    }
+                    let cover = cover_sized(
+                        a.get("Avatar").and_then(|x| x.as_str()).unwrap_or(""),
+                        240,
+                    );
+                    Some(crate::models::OnlineArtistItem {
+                        source: "kugou".into(),
+                        id: id.to_string(),
+                        name: crate::models::clean_lyric_snippet(name),
+                        cover,
+                        alias: a
+                            .get("Auxiliary")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string(),
+                        song_count: a.get("AudioCount").and_then(|x| x.as_i64()).unwrap_or(0),
+                        album_count: a.get("AlbumCount").and_then(|x| x.as_i64()).unwrap_or(0),
+                    })
+                })
+                .collect();
+            let got = artists.len() as i64;
+            out.total = total.max(got);
+            out.has_more = got > 0 && (page * pagesize) < total;
+            out.artists = artists;
+        }
+        "album" => {
+            let url = format!(
+                "https://mobiles.kugou.com/api/v3/search/album?format=json&keyword={}&page={page}&pagesize={pagesize}",
+                form_encode(keyword)
+            );
+            let v = get_json(
+                &url,
+                "https://mobiles.kugou.com/",
+                UA,
+                crate::i18n::pick("酷狗专辑搜索", "KuGou album search"),
+            )?;
+            if v.get("status").and_then(|s| s.as_i64()) != Some(1) {
+                return Err(crate::i18n::pick("酷狗专辑搜索失败", "KuGou album search failed").into());
+            }
+            let total = v.pointer("/data/total").and_then(|x| x.as_i64()).unwrap_or(0);
+            let list = v
+                .pointer("/data/info")
+                .and_then(|x| x.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let albums: Vec<crate::models::OnlineAlbumItem> = list
+                .into_iter()
+                .filter_map(|a| {
+                    let id = json_num(a.get("albumid"));
+                    let name = a.get("albumname").and_then(|x| x.as_str())?.trim();
+                    if id == 0 || name.is_empty() {
+                        return None;
+                    }
+                    let pub_raw = a.get("publishtime").and_then(|x| x.as_str()).unwrap_or("");
+                    let publish_time = pub_raw.split_whitespace().next().unwrap_or("").to_string();
+                    Some(crate::models::OnlineAlbumItem {
+                        source: "kugou".into(),
+                        id: id.to_string(),
+                        name: crate::models::clean_lyric_snippet(name),
+                        artist: a
+                            .get("singername")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        cover: cover_sized(
+                            a.get("imgurl").and_then(|x| x.as_str()).unwrap_or(""),
+                            240,
+                        ),
+                        publish_time,
+                        song_count: a.get("songcount").and_then(|x| x.as_i64()).unwrap_or(0),
+                    })
+                })
+                .collect();
+            let got = albums.len() as i64;
+            out.total = total.max(got);
+            out.has_more = got > 0 && (page * pagesize) < total;
+            out.albums = albums;
+        }
+        "playlist" => {
+            let url = format!(
+                "https://mobiles.kugou.com/api/v3/search/special?format=json&keyword={}&page={page}&pagesize={pagesize}",
+                form_encode(keyword)
+            );
+            let v = get_json(
+                &url,
+                "https://mobiles.kugou.com/",
+                UA,
+                crate::i18n::pick("酷狗歌单搜索", "KuGou playlist search"),
+            )?;
+            if v.get("status").and_then(|s| s.as_i64()) != Some(1) {
+                return Err(crate::i18n::pick("酷狗歌单搜索失败", "KuGou playlist search failed").into());
+            }
+            let total = v.pointer("/data/total").and_then(|x| x.as_i64()).unwrap_or(0);
+            let list = v
+                .pointer("/data/info")
+                .and_then(|x| x.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let playlists: Vec<crate::models::OnlinePlaylistItem> = list
+                .into_iter()
+                .filter_map(|p| {
+                    let name = p.get("specialname").and_then(|x| x.as_str())?.trim();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let gid = p
+                        .get("gid")
+                        .or_else(|| p.get("global_collection_id"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let sid = json_num(p.get("specialid"));
+                    let id = if !gid.is_empty() {
+                        gid
+                    } else if sid > 0 {
+                        format!("sid:{sid}")
+                    } else {
+                        return None;
+                    };
+                    Some(crate::models::OnlinePlaylistItem {
+                        source: "kugou".into(),
+                        id,
+                        name: crate::models::clean_lyric_snippet(name),
+                        creator: p
+                            .get("nickname")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        cover: cover_sized(
+                            p.get("imgurl").and_then(|x| x.as_str()).unwrap_or(""),
+                            240,
+                        ),
+                        track_count: p.get("songcount").and_then(|x| x.as_i64()).unwrap_or(0),
+                        play_count: p.get("playcount").and_then(|x| x.as_i64()).unwrap_or(0),
+                        description: p
+                            .get("intro")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .chars()
+                            .take(120)
+                            .collect(),
+                    })
+                })
+                .collect();
+            let got = playlists.len() as i64;
+            out.total = total.max(got);
+            out.has_more = got > 0 && (page * pagesize) < total;
+            out.playlists = playlists;
+        }
+        "lyric" => {
+            let v = web_complex_search("/v1/search/lyric", keyword, page, pagesize)?;
+            let total = v.pointer("/data/total").and_then(|x| x.as_i64()).unwrap_or(0);
+            let list = v
+                .pointer("/data/lists")
+                .and_then(|x| x.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let lyrics: Vec<KgLyricItem> = list
+                .into_iter()
+                .filter_map(|t| {
+                    let hash = t.get("FileHash").and_then(|x| x.as_str())?.trim();
+                    let name = t.get("SongName").and_then(|x| x.as_str())?.trim();
+                    if hash.is_empty() || name.is_empty() {
+                        return None;
+                    }
+                    let get_lower = |k: &str| {
+                        t.get(k)
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_lowercase()
+                    };
+                    let song = KgSong {
+                        id: hash.to_lowercase(),
+                        name: crate::models::clean_lyric_snippet(name),
+                        singer: crate::models::clean_lyric_snippet(
+                            t.get("SingerName").and_then(|x| x.as_str()).unwrap_or(""),
+                        ),
+                        album: crate::models::clean_lyric_snippet(
+                            t.get("AlbumName").and_then(|x| x.as_str()).unwrap_or(""),
+                        ),
+                        duration_ms: t
+                            .get("TimeLength")
+                            .or_else(|| t.get("Duration"))
+                            .and_then(|x| x.as_i64())
+                            .unwrap_or(0)
+                            .max(0) as u64
+                            * 1000,
+                        cover: cover_sized(
+                            t.get("Image").and_then(|x| x.as_str()).unwrap_or(""),
+                            240,
+                        ),
+                        vip: t.get("PayType").and_then(|x| x.as_i64()).unwrap_or(0) == 3,
+                        album_audio_id: json_num(t.get("MixSongID").or_else(|| t.get("Audioid"))),
+                        album_id: json_num(t.get("AlbumID")),
+                        hq_hash: {
+                            let h = get_lower("320Hash");
+                            if h.is_empty() { get_lower("HQFileHash") } else { h }
+                        },
+                        sq_hash: {
+                            let h = get_lower("SQHash");
+                            if h.is_empty() { get_lower("SQFileHash") } else { h }
+                        },
+                        super_hash: get_lower("SuperFileHash"),
+                    };
+                    let raw_lrc = t.get("Lyric").and_then(|x| x.as_str()).unwrap_or("");
+                    Some(KgLyricItem {
+                        song,
+                        lyric_snippet: crate::models::clean_lyric_snippet(raw_lrc),
+                    })
+                })
+                .collect();
+            let got = lyrics.len() as i64;
+            out.total = total.max(got);
+            out.has_more = got > 0 && (page * pagesize) < total;
+            out.lyrics = lyrics;
+        }
+        _ => {}
+    }
+
+    Ok(out)
+}

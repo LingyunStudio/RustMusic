@@ -151,6 +151,28 @@ export const api = {
       keyword,
       offset,
     }),
+  neteaseSearchTyped: (
+    keyword: string,
+    searchType: import("./types").OnlineSearchCategory,
+    offset: number
+  ) =>
+    invoke<import("./types").NetTypedSearchResult>("netease_search_typed", {
+      keyword,
+      searchType,
+      offset,
+    }),
+  neteaseArtistTracks: (artistId: number) =>
+    invoke<import("./types").NetCollectionDetail>("netease_artist_tracks", {
+      artistId,
+    }),
+  neteaseAlbumTracks: (albumId: number) =>
+    invoke<import("./types").NetCollectionDetail>("netease_album_tracks", {
+      albumId,
+    }),
+  neteasePlaylistTracks: (playlistId: number) =>
+    invoke<{ songs: NeteaseTrack[] }>("netease_playlist_tracks", {
+      playlistId,
+    }),
   neteasePlay: (track: {
     id: number;
     title: string;
@@ -166,6 +188,29 @@ export const api = {
   neteaseLyric: (id: number) => invoke<LyricsPayload>("netease_lyric", { id }),
   qqSearch: (keyword: string, page: number) =>
     invoke<{ songs: QqSong[] }>("qq_search", { keyword, page }),
+  qqSearchTyped: (
+    keyword: string,
+    searchType: import("./types").OnlineSearchCategory,
+    page: number
+  ) =>
+    invoke<import("./types").QqTypedSearchResult>("qq_search_typed", {
+      keyword,
+      searchType,
+      page,
+    }),
+  qqSingerTracks: (singerMid: string, page: number) =>
+    invoke<import("./types").QqCollectionDetail>("qq_singer_tracks", {
+      singerMid,
+      page,
+    }),
+  qqAlbumTracks: (albumMid: string) =>
+    invoke<import("./types").QqCollectionDetail>("qq_album_tracks", {
+      albumMid,
+    }),
+  qqPlaylistTracks: (disstid: number) =>
+    invoke<import("./types").QqRandomPlaylist>("qq_playlist_tracks", {
+      disstid,
+    }),
   qqPlay: (track: {
     songmid: string;
     title: string;
@@ -179,6 +224,26 @@ export const api = {
   qqLyric: (songmid: string) => invoke<LyricsPayload>("qq_lyric", { songmid }),
   kugouSearch: (keyword: string, page: number) =>
     invoke<{ songs: import("./types").KgSong[] }>("kugou_search", { keyword, page }),
+  kugouSearchTyped: (
+    keyword: string,
+    searchType: import("./types").OnlineSearchCategory,
+    page: number
+  ) =>
+    invoke<import("./types").KgTypedSearchResult>("kugou_search_typed", {
+      keyword,
+      searchType,
+      page,
+    }),
+  kugouSingerTracks: (singerId: number, page: number) =>
+    invoke<import("./types").KgCollectionDetail>("kugou_singer_tracks", {
+      singerId,
+      page,
+    }),
+  kugouAlbumTracks: (albumId: number, page: number) =>
+    invoke<import("./types").KgCollectionDetail>("kugou_album_tracks", {
+      albumId,
+      page,
+    }),
   kugouPlay: (track: {
     hash: string;
     title: string;

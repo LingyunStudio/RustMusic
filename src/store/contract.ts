@@ -15,6 +15,8 @@ import type {
   LyricsPayload,
   NeteaseTrack,
   OnlineDownloadRow,
+  OnlineSearchCategory,
+  OnlineTypedSearchState,
   PinnedFolder,
   QqSong,
   KgSong,
@@ -117,6 +119,17 @@ export interface Store {
   kugouCache: Record<string, KgSong>;
   kugouLoggedIn: boolean;
   kugouNickname: string;
+
+  /** 三大在线平台各自独立的多类型搜索状态桶（歌曲/歌手/歌词/专辑/歌单），严格按 source 隔离 */
+  onlineTypedSearch: Record<OnlineSource, OnlineTypedSearchState>;
+  setOnlineSearchCategory(source: OnlineSource, category: OnlineSearchCategory): void;
+  restoreOnlineTypedSearch(source: OnlineSource, snapshot: OnlineTypedSearchState): void;
+  searchOnlineTyped(
+    source: OnlineSource,
+    keyword: string,
+    category?: OnlineSearchCategory,
+    append?: boolean
+  ): Promise<void>;
 
   /** B 站曲目元数据缓存（键 = rid "BVxxx-cid"，我喜欢/播放列表/队列条目用） */
   biliCache: Record<string, BiliTrack>;

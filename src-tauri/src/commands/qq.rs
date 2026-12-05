@@ -590,14 +590,18 @@ fn qq_import_playlist_task(
         let conn = state.db.lock();
         db::get_setting(&conn, "qq_encrypt_uin").unwrap_or_default()
     };
-    let songs = qq_with_auto_refresh(app, |musicid, musickey| {
-        crate::qq::playlist_tracks(
-            remote_pid,
-            musicid,
-            musickey,
-            &crate::qq::encrypt_uin_of(musicid, &stored_euin),
-        )
-    })?;
+    let songs = if load_qq_session(&state).is_some() {
+        qq_with_auto_refresh(app, |musicid, musickey| {
+            crate::qq::playlist_tracks(
+                remote_pid,
+                musicid,
+                musickey,
+                &crate::qq::encrypt_uin_of(musicid, &stored_euin),
+            )
+        })?
+    } else {
+        crate::qq::public_playlist_tracks(remote_pid)?.songs
+    };
     let rows: Vec<super::playlists::OnlineTrackRow> = songs
         .iter()
         .map(|t| super::playlists::OnlineTrackRow {
@@ -620,4 +624,33 @@ fn qq_import_playlist_task(
         super::playlists::import_online_tracks(&conn, "qq", &remote_pid.to_string(), &name, &rows)?
     };
     Ok((list_id, added))
+}
+
+#[tauri::command]
+pub async fn qq_search_typed(
+    keyword: String,
+    search_type: String,
+    page: Option<i64>,
+) -> Result<crate::qq::QqTypedSearchResult, String> {
+    let page = page.unwrap_or(1).clamp(1, 10_000);
+    super::blocking(move || crate::qq::search_typed(&keyword, &search_type, 30, page)).await
+}
+
+#[tauri::command]
+pub async fn qq_singer_tracks(
+    singer_mid: String,
+    page: Option<i64>,
+) -> Result<crate::qq::QqCollectionDetail, String> {
+    let page = page.unwrap_or(1).clamp(1, 10_000);
+    super::blocking(move || crate::qq::singer_tracks(&singer_mid, page)).await
+}
+
+#[tauri::command]
+pub async fn qq_album_tracks(album_mid: String) -> Result<crate::qq::QqCollectionDetail, String> {
+    super::blocking(move || crate::qq::album_tracks(&album_mid)).await
+}
+
+#[tauri::command]
+pub async fn qq_playlist_tracks(disstid: i64) -> Result<crate::qq::QqPublicPlaylist, String> {
+    super::blocking(move || crate::qq::public_playlist_tracks(disstid)).await
 }

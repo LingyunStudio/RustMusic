@@ -3,7 +3,17 @@
 import type { StateCreator } from "zustand";
 import { api } from "../api";
 import { formatQualityLabel, tr } from "../i18n";
-import type { BiliFollow, KgSong, NeteaseTrack, NdSong, QqSong, QueueItem } from "../types";
+import type {
+  BiliFollow,
+  KgSong,
+  NeteaseTrack,
+  NdSong,
+  OnlineSearchCategory,
+  OnlineSource,
+  OnlineTypedSearchState,
+  QqSong,
+  QueueItem,
+} from "../types";
 import type { Store } from "./contract";
 import { capOnlineCache, pinnedIdsOf } from "./onlineCache";
 import { resetVipFailStreak } from "./playerSlice";
@@ -35,6 +45,10 @@ type Fields = Pick<
   | "kugouCache"
   | "kugouLoggedIn"
   | "kugouNickname"
+  | "onlineTypedSearch"
+  | "setOnlineSearchCategory"
+  | "restoreOnlineTypedSearch"
+  | "searchOnlineTyped"
   | "biliCache"
   | "ndCache"
   | "biliLoggedIn"
@@ -113,6 +127,43 @@ const loadMoreBusy: Record<"netease" | "qq" | "kugou", boolean> = {
   qq: false,
   kugou: false,
 };
+
+/** 分类搜索请求代次与翻页锁（三源严格隔离） */
+const typedSearchGen: Record<OnlineSource, number> = {
+  netease: 0,
+  qq: 0,
+  kugou: 0,
+};
+const typedLoadMoreBusy: Record<OnlineSource, boolean> = {
+  netease: false,
+  qq: false,
+  kugou: false,
+};
+
+function makeEmptyTypedSearch(category: OnlineSearchCategory = "song"): OnlineTypedSearchState {
+  return {
+    category,
+    keyword: "",
+    searching: false,
+    searched: false,
+    page: 1,
+    offset: 0,
+    total: 0,
+    hasMore: false,
+    neteaseLyrics: [],
+    qqLyrics: [],
+    kugouLyrics: [],
+    artists: [],
+    albums: [],
+    playlists: [],
+  };
+}
+
+function dedupeByKey<T>(old: T[], add: T[], keyOf: (x: T) => string): T[] {
+  const seen = new Set(old.map(keyOf));
+  const fresh = add.filter((x) => !seen.has(keyOf(x)));
+  return fresh.length ? [...old, ...fresh] : old;
+}
 /** 下载串行队列：download://progress 是单通道事件、download 是单槽状态，
  *  并发下载会互抢进度条，且同名文件并发写会损坏——排成队依次执行。
  *  显式队列（而非 promise 链）：排队中的任务可整队取消（批量误选后不必逐个等）。
@@ -217,6 +268,12 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
   kugouCache: {},
   kugouLoggedIn: false,
   kugouNickname: "",
+
+  onlineTypedSearch: {
+    netease: makeEmptyTypedSearch("song"),
+    qq: makeEmptyTypedSearch("song"),
+    kugou: makeEmptyTypedSearch("song"),
+  },
 
   biliCache: {},
   ndCache: {},
@@ -511,6 +568,230 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
       }
     } finally {
       if (append && gen === searchGen.kugou) loadMoreBusy.kugou = false;
+    }
+  },
+
+  setOnlineSearchCategory(source, category) {
+    // 切换分类时使同源旧分类的在途请求失效，绝不影响其他音源
+    typedSearchGen[source] += 1;
+    typedLoadMoreBusy[source] = false;
+    set((s) => ({
+      onlineTypedSearch: {
+        ...s.onlineTypedSearch,
+        [source]: {
+          ...s.onlineTypedSearch[source],
+          category,
+          searching: false,
+        },
+      },
+    }));
+  },
+
+  restoreOnlineTypedSearch(source, snapshot) {
+    typedSearchGen[source] += 1;
+    typedLoadMoreBusy[source] = false;
+    set((s) => ({
+      onlineTypedSearch: {
+        ...s.onlineTypedSearch,
+        [source]: { ...snapshot, searching: false },
+      },
+    }));
+  },
+
+  async searchOnlineTyped(source, kw, categoryArg, append = false) {
+    const keyword = kw.trim();
+    const curBucket = get().onlineTypedSearch[source];
+    const category = categoryArg ?? curBucket.category;
+    if (!keyword) return;
+
+    // 单曲分类复用既有单曲搜索通道，保证原有缓存/队列续页逻辑完全一致
+    if (category === "song") {
+      typedSearchGen[source] += 1;
+      typedLoadMoreBusy[source] = false;
+      set((s) => ({
+        onlineTypedSearch: {
+          ...s.onlineTypedSearch,
+          [source]: {
+            ...s.onlineTypedSearch[source],
+            category: "song",
+            keyword,
+            searching: false,
+          },
+        },
+      }));
+      if (source === "netease") await get().neteaseSearch(keyword, append);
+      else if (source === "qq") await get().qqSearch(keyword, append);
+      else await get().kugouSearch(keyword, append);
+      return;
+    }
+
+    if (append) {
+      if (typedLoadMoreBusy[source]) return;
+      typedLoadMoreBusy[source] = true;
+    } else {
+      typedLoadMoreBusy[source] = false;
+    }
+
+    const gen = ++typedSearchGen[source];
+    const nextPage = append ? curBucket.page + 1 : 1;
+    const nextOffset = append ? curBucket.offset : 0;
+
+    set((s) => ({
+      onlineTypedSearch: {
+        ...s.onlineTypedSearch,
+        [source]: append
+          ? { ...s.onlineTypedSearch[source], category, searching: true }
+          : {
+              ...makeEmptyTypedSearch(category),
+              keyword,
+              searching: true,
+              searched: true,
+            },
+      },
+    }));
+
+    try {
+      if (source === "netease") {
+        const r = await api.neteaseSearchTyped(keyword, category, nextOffset);
+        if (gen !== typedSearchGen.netease || r.source !== "netease") return;
+        const rawLen =
+          category === "lyric"
+            ? r.lyrics.length
+            : category === "artist"
+              ? r.artists.length
+              : category === "album"
+                ? r.albums.length
+                : r.playlists.length;
+        const newOffset = nextOffset + rawLen;
+        const artists = r.artists.filter((x) => x.source === "netease");
+        const albums = r.albums.filter((x) => x.source === "netease");
+        const playlists = r.playlists.filter((x) => x.source === "netease");
+        const cache = { ...get().neteaseCache };
+        for (const item of r.lyrics) cache[item.song.id] = item.song;
+        set((s) => {
+          const prev = s.onlineTypedSearch.netease;
+          return {
+            neteaseCache:
+              r.lyrics.length > 0
+                ? capOnlineCache("netease", cache, s.neteaseCache, pinnedIdsOf("netease", s))
+                : s.neteaseCache,
+            onlineTypedSearch: {
+              ...s.onlineTypedSearch,
+              netease: {
+                ...prev,
+                category,
+                keyword,
+                searching: false,
+                searched: true,
+                page: nextPage,
+                offset: newOffset,
+                total: r.total,
+                hasMore: r.hasMore && rawLen > 0,
+                neteaseLyrics: append
+                  ? dedupeByKey(prev.neteaseLyrics, r.lyrics, (x) => String(x.song.id))
+                  : r.lyrics,
+                artists: append ? dedupeByKey(prev.artists, artists, (x) => x.id) : artists,
+                albums: append ? dedupeByKey(prev.albums, albums, (x) => x.id) : albums,
+                playlists: append
+                  ? dedupeByKey(prev.playlists, playlists, (x) => x.id)
+                  : playlists,
+              },
+            },
+          };
+        });
+      } else if (source === "qq") {
+        const r = await api.qqSearchTyped(keyword, category, nextPage);
+        if (gen !== typedSearchGen.qq || r.source !== "qq") return;
+        const artists = r.artists.filter((x) => x.source === "qq");
+        const albums = r.albums.filter((x) => x.source === "qq");
+        const playlists = r.playlists.filter((x) => x.source === "qq");
+        const cache = { ...get().qqCache };
+        for (const item of r.lyrics) cache[item.song.id] = item.song;
+        set((s) => {
+          const prev = s.onlineTypedSearch.qq;
+          return {
+            qqCache:
+              r.lyrics.length > 0
+                ? capOnlineCache("qq", cache, s.qqCache, pinnedIdsOf("qq", s))
+                : s.qqCache,
+            onlineTypedSearch: {
+              ...s.onlineTypedSearch,
+              qq: {
+                ...prev,
+                category,
+                keyword,
+                searching: false,
+                searched: true,
+                page: nextPage,
+                offset: nextPage * 30,
+                total: r.total,
+                hasMore: r.hasMore,
+                qqLyrics: append
+                  ? dedupeByKey(prev.qqLyrics, r.lyrics, (x) => x.song.id)
+                  : r.lyrics,
+                artists: append ? dedupeByKey(prev.artists, artists, (x) => x.id) : artists,
+                albums: append ? dedupeByKey(prev.albums, albums, (x) => x.id) : albums,
+                playlists: append
+                  ? dedupeByKey(prev.playlists, playlists, (x) => x.id)
+                  : playlists,
+              },
+            },
+          };
+        });
+      } else {
+        const r = await api.kugouSearchTyped(keyword, category, nextPage);
+        if (gen !== typedSearchGen.kugou || r.source !== "kugou") return;
+        const artists = r.artists.filter((x) => x.source === "kugou");
+        const albums = r.albums.filter((x) => x.source === "kugou");
+        const playlists = r.playlists.filter((x) => x.source === "kugou");
+        const cache = { ...get().kugouCache };
+        for (const item of r.lyrics) cache[item.song.id] = item.song;
+        set((s) => {
+          const prev = s.onlineTypedSearch.kugou;
+          return {
+            kugouCache:
+              r.lyrics.length > 0
+                ? capOnlineCache("kugou", cache, s.kugouCache, pinnedIdsOf("kugou", s))
+                : s.kugouCache,
+            onlineTypedSearch: {
+              ...s.onlineTypedSearch,
+              kugou: {
+                ...prev,
+                category,
+                keyword,
+                searching: false,
+                searched: true,
+                page: nextPage,
+                offset: nextPage * 30,
+                total: r.total,
+                hasMore: r.hasMore,
+                kugouLyrics: append
+                  ? dedupeByKey(prev.kugouLyrics, r.lyrics, (x) => x.song.id)
+                  : r.lyrics,
+                artists: append ? dedupeByKey(prev.artists, artists, (x) => x.id) : artists,
+                albums: append ? dedupeByKey(prev.albums, albums, (x) => x.id) : albums,
+                playlists: append
+                  ? dedupeByKey(prev.playlists, playlists, (x) => x.id)
+                  : playlists,
+              },
+            },
+          };
+        });
+      }
+    } catch (e) {
+      if (gen === typedSearchGen[source]) {
+        set((s) => ({
+          onlineTypedSearch: {
+            ...s.onlineTypedSearch,
+            [source]: { ...s.onlineTypedSearch[source], searching: false },
+          },
+        }));
+        get().toast(String(e), "error");
+      }
+    } finally {
+      if (append && gen === typedSearchGen[source]) {
+        typedLoadMoreBusy[source] = false;
+      }
     }
   },
 

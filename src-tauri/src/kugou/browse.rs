@@ -526,3 +526,187 @@ pub fn random_playlist() -> Result<KgPublicPlaylist, String> {
         format!("Failed to load random playlist: {last_err}"),
     ))
 }
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct KgCollectionDetail {
+    pub id: String,
+    pub name: String,
+    pub cover: String,
+    pub subtitle: String,
+    pub songs: Vec<KgSong>,
+    pub has_more: bool,
+}
+
+/// mobiles v3 列表项（singer/song, album/song, special/song）→ KgSong
+fn song_from_v3_list(t: &serde_json::Value) -> Option<KgSong> {
+    let hash = t.get("hash").and_then(|v| v.as_str())?.trim();
+    if hash.is_empty() {
+        return None;
+    }
+    let filename = t.get("filename").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let (parsed_singer, parsed_name) = match filename.split_once(" - ") {
+        Some((s, n)) => (s.trim().to_string(), n.trim().to_string()),
+        None => (String::new(), filename.to_string()),
+    };
+    let name = t
+        .get("songname")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(parsed_name);
+    if name.is_empty() {
+        return None;
+    }
+    let singer = t
+        .get("singername")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(parsed_singer);
+    let get_lower = |k: &str| {
+        t.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase()
+    };
+    Some(KgSong {
+        id: hash.to_lowercase(),
+        name,
+        singer,
+        album: t
+            .get("album_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        duration_ms: t
+            .get("duration")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            .max(0) as u64
+            * 1000,
+        cover: cover_sized(
+            t.pointer("/trans_param/union_cover")
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
+            240,
+        ),
+        vip: t.get("pay_type").and_then(|v| v.as_i64()).unwrap_or(0) == 3,
+        album_audio_id: json_num(t.get("album_audio_id")),
+        album_id: json_num(t.get("album_id")),
+        hq_hash: get_lower("320hash"),
+        sq_hash: get_lower("sqhash"),
+        super_hash: get_lower("viphash"),
+    })
+}
+
+/// 歌手热门歌曲（酷狗 mobiles v3，匿名可用）
+pub fn singer_tracks(singer_id: u64, page: i64) -> Result<KgCollectionDetail, String> {
+    let page = page.max(1);
+    let pagesize = 50i64;
+    let url = format!(
+        "https://mobiles.kugou.com/api/v3/singer/song?format=json&singerid={singer_id}&page={page}&pagesize={pagesize}&sorttype=2"
+    );
+    let v = get_json(
+        &url,
+        "https://mobiles.kugou.com/",
+        UA,
+        crate::i18n::pick("酷狗歌手歌曲", "KuGou artist tracks"),
+    )?;
+    if v.get("status").and_then(|s| s.as_i64()) != Some(1) {
+        return Err(crate::i18n::pick("获取酷狗歌手歌曲失败", "Failed to fetch KuGou artist tracks").into());
+    }
+    let total = v.pointer("/data/total").and_then(|x| x.as_i64()).unwrap_or(0);
+    let songs: Vec<KgSong> = v
+        .pointer("/data/info")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(song_from_v3_list).collect())
+        .unwrap_or_default();
+    let got = songs.len() as i64;
+    Ok(KgCollectionDetail {
+        id: singer_id.to_string(),
+        name: String::new(),
+        cover: String::new(),
+        subtitle: crate::i18n::pick("酷狗歌手热门歌曲", "KuGou Artist Top Tracks").into(),
+        has_more: got > 0 && page * pagesize < total,
+        songs,
+    })
+}
+
+/// 专辑歌曲列表（酷狗 mobiles v3，匿名可用）
+pub fn album_tracks(album_id: u64, page: i64) -> Result<KgCollectionDetail, String> {
+    let page = page.max(1);
+    let pagesize = 50i64;
+    let url = format!(
+        "https://mobiles.kugou.com/api/v3/album/song?format=json&albumid={album_id}&page={page}&pagesize={pagesize}"
+    );
+    let v = get_json(
+        &url,
+        "https://mobiles.kugou.com/",
+        UA,
+        crate::i18n::pick("酷狗专辑歌曲", "KuGou album tracks"),
+    )?;
+    if v.get("status").and_then(|s| s.as_i64()) != Some(1) {
+        return Err(crate::i18n::pick("获取酷狗专辑详情失败", "Failed to fetch KuGou album details").into());
+    }
+    let total = v.pointer("/data/total").and_then(|x| x.as_i64()).unwrap_or(0);
+    let songs: Vec<KgSong> = v
+        .pointer("/data/info")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(song_from_v3_list).collect())
+        .unwrap_or_default();
+    let got = songs.len() as i64;
+    Ok(KgCollectionDetail {
+        id: album_id.to_string(),
+        name: String::new(),
+        cover: songs.first().map(|s| s.cover.clone()).unwrap_or_default(),
+        subtitle: songs
+            .first()
+            .map(|s| s.singer.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| crate::i18n::pick("酷狗专辑", "KuGou Album").into()),
+        has_more: got > 0 && page * pagesize < total,
+        songs,
+    })
+}
+
+/// 按 specialid 拉取酷狗歌单曲目（当搜索结果无 global_collection_id 时的回退通道）
+pub fn special_tracks(special_id: u64) -> Result<KgPublicPlaylist, String> {
+    let mut songs = Vec::new();
+    let pagesize = 100i64;
+    for page in 1..=10i64 {
+        let url = format!(
+            "https://mobiles.kugou.com/api/v3/special/song?format=json&specialid={special_id}&page={page}&pagesize={pagesize}"
+        );
+        let v = get_json(
+            &url,
+            "https://mobiles.kugou.com/",
+            UA,
+            crate::i18n::pick("酷狗歌单歌曲", "KuGou playlist tracks"),
+        )?;
+        let list = v
+            .pointer("/data/info")
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let got = list.len() as i64;
+        for item in &list {
+            if let Some(s) = song_from_v3_list(item) {
+                songs.push(s);
+            }
+        }
+        if got < pagesize {
+            break;
+        }
+    }
+    Ok(KgPublicPlaylist {
+        id: format!("sid:{special_id}"),
+        name: String::new(),
+        cover: songs.first().map(|s| s.cover.clone()).unwrap_or_default(),
+        play_count: 0,
+        creator: String::new(),
+        total_count: songs.len() as i64,
+        songs,
+    })
+}

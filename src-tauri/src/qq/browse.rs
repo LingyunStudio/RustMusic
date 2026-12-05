@@ -25,9 +25,9 @@ pub struct QqPublicPlaylist {
     pub songs: Vec<QqSong>,
 }
 
-/// 无签名 musicu 请求：榜单 / 公开歌单等匿名开放模块走本通道
+/// 无签名 musicu 请求：榜单 / 公开歌单 / 桌面搜索等匿名开放模块走本通道
 ///（实测匿名可访问，带登录 cookie 反而可能触发风控）
-fn musicu_plain(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+pub(super) fn musicu_plain(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
     let body = serde_json::to_string(payload).map_err(|e| e.to_string())?;
     let resp = http_agent()
         .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
@@ -308,4 +308,118 @@ pub fn random_playlist() -> Result<QqPublicPlaylist, String> {
         format!("随机歌单获取失败：{last_err}"),
         format!("Failed to load random playlist: {last_err}"),
     ))
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct QqCollectionDetail {
+    pub id: String,
+    pub name: String,
+    pub cover: String,
+    pub subtitle: String,
+    pub songs: Vec<QqSong>,
+    pub has_more: bool,
+}
+
+/// 歌手热门歌曲（QQ 音乐 `musichall.song_list_server.GetSingerSongList`，匿名可用）
+pub fn singer_tracks(singer_mid: &str, page: i64) -> Result<QqCollectionDetail, String> {
+    let singer_mid = singer_mid.trim();
+    if singer_mid.is_empty() {
+        return Err(crate::i18n::pick("歌手标识为空", "Empty singer ID").into());
+    }
+    let num = 50i64;
+    let begin = (page.max(1) - 1) * num;
+    let payload = serde_json::json!({
+        "comm": {"ct": 24, "cv": 0},
+        "req_1": {
+            "module": "musichall.song_list_server",
+            "method": "GetSingerSongList",
+            "param": {
+                "singerMid": singer_mid,
+                "order": 1,
+                "begin": begin,
+                "num": num
+            }
+        }
+    });
+    let resp = musicu_plain(&payload)?;
+    require_module_ok(&resp, crate::i18n::pick("QQ 歌手歌曲", "QQ singer tracks"))?;
+    let total = resp
+        .pointer("/req_1/data/totalNum")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let list = resp
+        .pointer("/req_1/data/songList")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let songs: Vec<QqSong> = list
+        .iter()
+        .filter_map(|item| {
+            let info = item.get("songInfo").unwrap_or(item);
+            song_from_diss_json(info)
+        })
+        .collect();
+    let got = songs.len() as i64;
+    Ok(QqCollectionDetail {
+        id: singer_mid.to_string(),
+        name: String::new(),
+        cover: format!(
+            "https://y.gtimg.cn/music/photo_new/T001R300x300M000{singer_mid}.jpg"
+        ),
+        subtitle: crate::i18n::pick("QQ 音乐歌手热门歌曲", "QQ Music Artist Top Tracks").into(),
+        has_more: got >= num && (total == 0 || begin + got < total),
+        songs,
+    })
+}
+
+/// 专辑歌曲列表（QQ 音乐 `music.musichallAlbum.AlbumSongList.GetAlbumSongList`，匿名可用）
+pub fn album_tracks(album_mid: &str) -> Result<QqCollectionDetail, String> {
+    let album_mid = album_mid.trim();
+    if album_mid.is_empty() {
+        return Err(crate::i18n::pick("专辑标识为空", "Empty album ID").into());
+    }
+    let payload = serde_json::json!({
+        "comm": {"ct": 24, "cv": 0},
+        "req_1": {
+            "module": "music.musichallAlbum.AlbumSongList",
+            "method": "GetAlbumSongList",
+            "param": {
+                "albumMid": album_mid,
+                "begin": 0,
+                "num": 100,
+                "order": 2
+            }
+        }
+    });
+    let resp = musicu_plain(&payload)?;
+    require_module_ok(&resp, crate::i18n::pick("QQ 专辑详情", "QQ album details"))?;
+    let list = resp
+        .pointer("/req_1/data/songList")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let songs: Vec<QqSong> = list
+        .iter()
+        .filter_map(|item| {
+            let info = item.get("songInfo").unwrap_or(item);
+            song_from_diss_json(info)
+        })
+        .collect();
+    let first_album = songs.first().map(|s| s.album.clone()).unwrap_or_default();
+    let first_singer = songs.first().map(|s| s.singer.clone()).unwrap_or_default();
+    Ok(QqCollectionDetail {
+        id: album_mid.to_string(),
+        name: first_album,
+        cover: format!(
+            "https://y.gtimg.cn/music/photo_new/T002R300x300M000{album_mid}.jpg"
+        ),
+        subtitle: if first_singer.is_empty() {
+            crate::i18n::pick("QQ 音乐专辑", "QQ Music Album").into()
+        } else {
+            first_singer
+        },
+        has_more: false,
+        songs,
+    })
 }

@@ -19,11 +19,12 @@ export const qqCover = (albumMid: string) =>
     ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg`
     : "";
 
-/** 在线搜索历史（localStorage，跨会话保留，最多 12 条） */
+/** 在线搜索历史（localStorage，按平台独立存放，跨会话保留，最多 12 条） */
 export const SEARCH_HISTORY_KEY = "rustmusic_search_history";
-export const loadSearchHistory = (): string[] => {
+export const searchHistoryKeyOf = (source: Source) => `${SEARCH_HISTORY_KEY}_${source}`;
+export const loadSearchHistory = (source: Source): string[] => {
   try {
-    const raw = localStorage.getItem(SEARCH_HISTORY_KEY);
+    const raw = localStorage.getItem(searchHistoryKeyOf(source));
     const list = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(list)
       ? list.filter((x): x is string => typeof x === "string")
@@ -32,3 +33,17 @@ export const loadSearchHistory = (): string[] => {
     return [];
   }
 };
+
+/** 播放量简写（如 1.2万 / 4.2亿） */
+export function fmtPlayCount(n: number, en = false): string {
+  if (!n || n <= 0) return "";
+  if (en) {
+    if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return String(n);
+  }
+  if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(1)}亿`;
+  if (n >= 10_000) return `${(n / 10_000).toFixed(1)}万`;
+  return String(n);
+}

@@ -328,20 +328,154 @@ export type ViewName =
   | "artist"
   | "album";
 
-/** 在线曲库"推荐视图"状态（随便听听/榜单/每日推荐/私人FM），按源存放：
- *  存在 store 里保证跳转歌手/专辑页再返回时能还原当时的推荐列表 */
+/** 在线搜索类别：单曲 / 歌手 / 歌词 / 专辑 / 歌单 */
+export type OnlineSearchCategory = "song" | "artist" | "lyric" | "album" | "playlist";
+
+/** 在线搜索：歌手条目（显式携带 source，三平台严格隔离） */
+export interface OnlineArtistItem {
+  source: OnlineSource;
+  id: string;
+  name: string;
+  cover: string;
+  alias: string;
+  songCount: number;
+  albumCount: number;
+}
+
+/** 在线搜索：专辑条目（显式携带 source） */
+export interface OnlineAlbumItem {
+  source: OnlineSource;
+  id: string;
+  name: string;
+  artist: string;
+  cover: string;
+  publishTime: string;
+  songCount: number;
+}
+
+/** 在线搜索：歌单条目（显式携带 source） */
+export interface OnlinePlaylistItem {
+  source: OnlineSource;
+  id: string;
+  name: string;
+  creator: string;
+  cover: string;
+  trackCount: number;
+  playCount: number;
+  description: string;
+}
+
+export interface NetLyricItem {
+  song: NeteaseTrack;
+  lyricSnippet: string;
+}
+
+export interface QqLyricItem {
+  song: QqSong;
+  lyricSnippet: string;
+}
+
+export interface KgLyricItem {
+  song: KgSong;
+  lyricSnippet: string;
+}
+
+export interface NetTypedSearchResult {
+  source: "netease";
+  searchType: OnlineSearchCategory;
+  total: number;
+  hasMore: boolean;
+  songs: NeteaseTrack[];
+  lyrics: NetLyricItem[];
+  artists: OnlineArtistItem[];
+  albums: OnlineAlbumItem[];
+  playlists: OnlinePlaylistItem[];
+}
+
+export interface QqTypedSearchResult {
+  source: "qq";
+  searchType: OnlineSearchCategory;
+  total: number;
+  hasMore: boolean;
+  songs: QqSong[];
+  lyrics: QqLyricItem[];
+  artists: OnlineArtistItem[];
+  albums: OnlineAlbumItem[];
+  playlists: OnlinePlaylistItem[];
+}
+
+export interface KgTypedSearchResult {
+  source: "kugou";
+  searchType: OnlineSearchCategory;
+  total: number;
+  hasMore: boolean;
+  songs: KgSong[];
+  lyrics: KgLyricItem[];
+  artists: OnlineArtistItem[];
+  albums: OnlineAlbumItem[];
+  playlists: OnlinePlaylistItem[];
+}
+
+export interface NetCollectionDetail {
+  id: number;
+  name: string;
+  cover: string;
+  subtitle: string;
+  songs: NeteaseTrack[];
+}
+
+export interface QqCollectionDetail {
+  id: string;
+  name: string;
+  cover: string;
+  subtitle: string;
+  songs: QqSong[];
+  hasMore: boolean;
+}
+
+export interface KgCollectionDetail {
+  id: string;
+  name: string;
+  cover: string;
+  subtitle: string;
+  songs: KgSong[];
+  hasMore: boolean;
+}
+
+/** 单一音源（网易云 / QQ / 酷狗）的独立分类搜索状态桶 */
+export interface OnlineTypedSearchState {
+  category: OnlineSearchCategory;
+  keyword: string;
+  searching: boolean;
+  searched: boolean;
+  page: number;
+  offset: number;
+  total: number;
+  hasMore: boolean;
+  neteaseLyrics: NetLyricItem[];
+  qqLyrics: QqLyricItem[];
+  kugouLyrics: KgLyricItem[];
+  artists: OnlineArtistItem[];
+  albums: OnlineAlbumItem[];
+  playlists: OnlinePlaylistItem[];
+}
+
+/** 在线曲库"推荐/合集视图"状态（随便听听/榜单/每日推荐/私人FM/歌手/专辑/歌单详情），按源存放：
+ *  存在 store 里保证跳转页再返回时能还原当时的列表 */
 export interface OnlineRecState {
-  /** 来源：换一批按钮按来源刷新 */
-  origin: "random" | "top" | "daily" | "fm";
+  /** 来源：换一批/翻页按来源处理 */
+  origin: "random" | "top" | "daily" | "fm" | "artist" | "album" | "playlist";
   title: string;
   cover: string;
   subtitle: string;
   /** 榜单分页：榜单 ID + 已加载页码 + 是否还有更多（列表底部"加载更多"） */
   topId?: number;
+  /** 歌手/专辑分页详情 ID（用于翻页加载更多） */
+  collectionId?: string | number;
   recPage?: number;
   recHasMore?: boolean;
-  /** 可整单收藏时：远程歌单 ID（netease 榜单/个性化歌单、QQ 公开歌单、
-   *  酷狗 global_collection_id 字符串） */
+  /** 可整单收藏时：远程歌单 ID（netease 榜单/歌单、QQ 公开歌单、
+   *  酷狗 global_collection_id 字符串或 sid:...） */
   playlistId?: number | string;
   netease?: NeteaseTrack[];
   qq?: QqSong[];
@@ -351,10 +485,12 @@ export interface OnlineRecState {
 export type OnlineSource = "netease" | "qq" | "kugou";
 
 /** 在线曲库视图内导航快照（搜索/推荐切换前的完整状态），按源存 store，
- *  跳转歌手/专辑页往返后依然可以逐步返回 */
+ *  跳转详情页往返后依然可以逐步返回 */
 export interface OnlineNavSnapshot {
   rec: OnlineRecState | null;
   kw: string;
+  category?: OnlineSearchCategory;
+  typedState?: OnlineTypedSearchState;
   neteaseResults: NeteaseTrack[];
   neteaseTotal: number;
   neteaseSearched: boolean;

@@ -2,15 +2,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Cloud,
+  Disc3,
+  FileText,
   ListChecks,
+  ListMusic,
   ListPlus,
   LogOut,
   MoreHorizontal,
+  Music2,
   Play,
   Search,
   ShieldCheck,
   Loader2,
   Shuffle,
+  User,
   X,
   Download,
   History,
@@ -23,7 +28,17 @@ import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import { useLocatePill } from "../hooks/useLocatePill";
 import LocateCurrentPill from "../components/LocateCurrentPill";
 import CoverImg from "../components/CoverImg";
-import type { NeteaseTrack, OnlineNavSnapshot, OnlineRecState, QqSong, QueueItem } from "../types";
+import type {
+  NeteaseTrack,
+  OnlineAlbumItem,
+  OnlineArtistItem,
+  OnlineNavSnapshot,
+  OnlinePlaylistItem,
+  OnlineRecState,
+  OnlineSearchCategory,
+  QqSong,
+  QueueItem,
+} from "../types";
 import { fmtTime } from "../utils";
 import { ImportPlaylistModal } from "./online/ImportPlaylistModal";
 import { PlaylistPickerModal } from "./online/PlaylistPickerModal";
@@ -31,10 +46,17 @@ import { PlaylistDownloadConfirmModal } from "../components/Dialogs";
 import { QrLoginModal } from "./online/QrLoginModal";
 import { RowMenu } from "./online/RowMenu";
 import { TrackRowItem } from "./online/TrackRowItem";
+import {
+  AlbumSearchGrid,
+  ArtistSearchGrid,
+  LyricSearchList,
+  PlaylistSearchGrid,
+  type LyricResultRow,
+} from "./online/SearchCategoryResults";
 import ViewShell from "../components/ViewShell";
 import {
   loadSearchHistory,
-  SEARCH_HISTORY_KEY,
+  searchHistoryKeyOf,
   qqCover,
   type OnlineRow,
   type Source,
@@ -87,6 +109,11 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const neteaseSearch = useStore((s) => s.neteaseSearch);
   const kugouSearch = useStore((s) => s.kugouSearch);
   const qqSearch = useStore((s) => s.qqSearch);
+  const typed = useStore((s) => s.onlineTypedSearch[source]);
+  const setOnlineSearchCategory = useStore((s) => s.setOnlineSearchCategory);
+  const restoreOnlineTypedSearch = useStore((s) => s.restoreOnlineTypedSearch);
+  const searchOnlineTyped = useStore((s) => s.searchOnlineTyped);
+  const category = typed.category;
   const neteaseLoggedIn = useStore((s) => s.neteaseLoggedIn);
   const neteaseNickname = useStore((s) => s.neteaseNickname);
   const qqLoggedIn = useStore((s) => s.qqLoggedIn);
@@ -131,7 +158,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const [pickerRows, setPickerRows] = useState<OnlineRow[] | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [recDlConfirmOpen, setRecDlConfirmOpen] = useState(false);
-  const [searchHistory, setSearchHistory] = useState<string[]>(loadSearchHistory);
+  const [searchHistory, setSearchHistory] = useState<string[]>(() => loadSearchHistory(source));
 
   // ---------- 视图内导航历史（点歌手/专辑/搜索后可返回上一页） ----------
   // 栈存 store（按源）：跳转歌手/专辑页往返后，之前的搜索历史依然可逐步返回
@@ -151,18 +178,20 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     name: string;
   } | null>(null);
 
-  const searching =
+  const songSearching =
     source === "netease"
       ? neteaseSearching
       : source === "qq"
         ? qqSearching
         : kugouSearching;
-  const searched =
+  const songSearched =
     source === "netease"
       ? neteaseSearched
       : source === "qq"
         ? qqSearched
         : kugouSearched;
+  const searching = category === "song" ? songSearching : typed.searching;
+  const searched = category === "song" ? songSearched : typed.searched;
   // 酷狗搜索/播放匿名可用；登录用于 VIP 曲目按会员权益播放
   const loggedIn =
     source === "netease"
@@ -192,6 +221,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   // 「跳转歌手/专辑页 → 返回」的还原链（此前正是这个自毁导致无法返回）
   useEffect(() => {
     setKw(useStore.getState().lastKw[source] ?? "");
+    setSearchHistory(loadSearchHistory(source));
     if (!recommendable) return;
     let dead = false;
     (async () => {
@@ -552,14 +582,14 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     }));
   }, [rec, source, neteaseResults, qqResults, kugouResults]);
 
-  // 记录搜索历史（去重置顶，最多 12 条，localStorage 跨会话）
+  // 记录搜索历史（按音源独立去重置顶，最多 12 条，localStorage 跨会话）
   const rememberSearch = (text: string) => {
     const kwTrim = text.trim();
     if (!kwTrim) return;
     setSearchHistory((prev) => {
       const next = [kwTrim, ...prev.filter((x) => x !== kwTrim)].slice(0, 12);
       try {
-        localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+        localStorage.setItem(searchHistoryKeyOf(source), JSON.stringify(next));
       } catch {
         /* 隐私模式等场景写不进就算了 */
       }
@@ -567,10 +597,62 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     });
   };
 
-  // 发起搜索前快照当前视图（推荐内容 + 各源搜索结果），供返回按钮恢复
+  // 歌词分类结果行（严格仅取当前 source，禁止跨平台混入）
+  const lyricItems: LyricResultRow[] = useMemo(() => {
+    if (source === "netease") {
+      return typed.neteaseLyrics.map(({ song: t, lyricSnippet }) => ({
+        row: {
+          kind: "netease" as const,
+          id: t.id,
+          name: t.name,
+          artist: t.ar.map((a) => a.name).join(" / "),
+          album: t.al?.name ?? "",
+          cover: t.al?.picUrl ?? "",
+          durationMs: t.dt,
+          vip: t.fee === 1,
+          mediaMid: "",
+        },
+        snippet: lyricSnippet,
+      }));
+    }
+    if (source === "qq") {
+      return typed.qqLyrics.map(({ song: t, lyricSnippet }) => ({
+        row: {
+          kind: "qq" as const,
+          id: t.id,
+          name: t.name,
+          artist: t.singer,
+          album: t.album,
+          cover: qqCover(t.albumMid),
+          durationMs: t.durationMs,
+          vip: t.vip,
+          mediaMid: t.mediaMid,
+        },
+        snippet: lyricSnippet,
+      }));
+    }
+    return typed.kugouLyrics.map(({ song: t, lyricSnippet }) => ({
+      row: {
+        kind: "kugou" as const,
+        id: t.id,
+        name: t.name,
+        artist: t.singer,
+        album: t.album,
+        cover: t.cover,
+        durationMs: t.durationMs,
+        vip: t.vip,
+        mediaMid: String(t.albumAudioId ?? ""),
+      },
+      snippet: lyricSnippet,
+    }));
+  }, [source, typed.neteaseLyrics, typed.qqLyrics, typed.kugouLyrics]);
+
+  // 发起搜索前快照当前视图（推荐内容 + 当前源分类搜索结果），供返回按钮恢复
   const snapshotNav = (): OnlineNavSnapshot => ({
     rec,
     kw,
+    category,
+    typedState: typed,
     neteaseResults,
     neteaseTotal,
     neteaseSearched,
@@ -591,6 +673,11 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     setRec(prev.rec);
     setKw(prev.kw);
     setSel(new Set());
+    if (prev.typedState) {
+      restoreOnlineTypedSearch(source, prev.typedState);
+    } else if (prev.category) {
+      setOnlineSearchCategory(source, prev.category);
+    }
     // 仅恢复当前 source 的搜索结果，避免覆盖其他音源 Tab 的较新状态
     if (source === "netease") {
       useStore.setState({
@@ -613,19 +700,262 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     }
   };
 
-  const submit = (query?: string) => {
+  const submit = (query?: string, targetCategory?: OnlineSearchCategory) => {
     const q = (typeof query === "string" ? query : kw).trim();
     if (!q) return;
+    const cat = targetCategory ?? category;
     recGenRef.current += 1;
     setRecLoading(false);
     pushNav();
     setRec(null);
     setSel(new Set());
+    if (cat !== "song") setBatchMode(false);
     rememberSearch(q);
     useStore.getState().setLastKw(source, q);
-    if (source === "netease") neteaseSearch(q);
-    else if (source === "qq") qqSearch(q);
-    else kugouSearch(q);
+    void searchOnlineTyped(source, q, cat, false);
+  };
+
+  /** 手动切换搜索类别：仅作用于当前平台；若已有关键词则立即按新类别搜索当前平台 */
+  const handleSelectCategory = (nextCat: OnlineSearchCategory) => {
+    if (nextCat === category && !rec) return;
+    setOnlineSearchCategory(source, nextCat);
+    if (nextCat !== "song") {
+      setBatchMode(false);
+      setSel(new Set());
+    }
+    const q = (kw || useStore.getState().lastKw[source] || "").trim();
+    if (!q) {
+      if (rec) {
+        recGenRef.current += 1;
+        setRecLoading(false);
+        setRec(null);
+      }
+      return;
+    }
+    const st = useStore.getState();
+    const bucket = st.onlineTypedSearch[source];
+    const hasFreshForCat =
+      nextCat === "song"
+        ? songSearched && st.lastKw[source] === q && rows.length > 0 && !rec
+        : !rec &&
+          bucket.searched &&
+          bucket.keyword === q &&
+          ((nextCat === "lyric" &&
+            (source === "netease"
+              ? bucket.neteaseLyrics.length > 0
+              : source === "qq"
+                ? bucket.qqLyrics.length > 0
+                : bucket.kugouLyrics.length > 0)) ||
+            (nextCat === "artist" && bucket.artists.length > 0) ||
+            (nextCat === "album" && bucket.albums.length > 0) ||
+            (nextCat === "playlist" && bucket.playlists.length > 0));
+    if (rec) {
+      recGenRef.current += 1;
+      setRecLoading(false);
+      pushNav();
+      setRec(null);
+    }
+    if (!hasFreshForCat) {
+      useStore.getState().setLastKw(source, q);
+      void searchOnlineTyped(source, q, nextCat, false);
+    }
+  };
+
+  /** 打开当前平台搜到的歌手详情（严格仅拉取本源歌手歌曲） */
+  const openSearchedArtist = async (artist: OnlineArtistItem, page = 1) => {
+    if (artist.source !== source || recLoading) return;
+    const gen = ++recGenRef.current;
+    const append = page > 1 && rec?.origin === "artist" && String(rec.collectionId) === artist.id;
+    if (!append) pushNav();
+    setRecLoading(true);
+    try {
+      if (source === "netease") {
+        const r = await api.neteaseArtistTracks(Number(artist.id));
+        if (gen !== recGenRef.current) return;
+        const next: OnlineRecState = {
+          origin: "artist",
+          title: artist.name || r.name,
+          cover: artist.cover || r.cover,
+          subtitle: tr("网易云歌手热门歌曲", "NetEase Artist Top Tracks"),
+          collectionId: artist.id,
+          recPage: 1,
+          recHasMore: false,
+          netease: r.songs,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      } else if (source === "qq") {
+        const r = await api.qqSingerTracks(artist.id, page);
+        if (gen !== recGenRef.current) return;
+        const prev = append ? rec?.qq ?? [] : [];
+        const seen = new Set(prev.map((x) => x.id));
+        const merged = [...prev, ...r.songs.filter((x) => !seen.has(x.id))];
+        const next: OnlineRecState = {
+          origin: "artist",
+          title: artist.name || r.name,
+          cover: artist.cover || r.cover,
+          subtitle: tr("QQ 音乐歌手热门歌曲", "QQ Music Artist Top Tracks"),
+          collectionId: artist.id,
+          recPage: page,
+          recHasMore: r.hasMore,
+          qq: merged,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      } else {
+        const r = await api.kugouSingerTracks(Number(artist.id), page);
+        if (gen !== recGenRef.current) return;
+        const prev = append ? rec?.kugou ?? [] : [];
+        const seen = new Set(prev.map((x) => x.id));
+        const merged = [...prev, ...r.songs.filter((x) => !seen.has(x.id))];
+        const next: OnlineRecState = {
+          origin: "artist",
+          title: artist.name || r.name,
+          cover: artist.cover || r.cover,
+          subtitle: tr("酷狗歌手热门歌曲", "KuGou Artist Top Tracks"),
+          collectionId: artist.id,
+          recPage: page,
+          recHasMore: r.hasMore,
+          kugou: merged,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      }
+    } catch (e) {
+      if (gen === recGenRef.current) toast(String(e), "error");
+    } finally {
+      if (gen === recGenRef.current) setRecLoading(false);
+    }
+  };
+
+  /** 打开当前平台搜到的专辑详情（严格仅拉取本源专辑歌曲） */
+  const openSearchedAlbum = async (album: OnlineAlbumItem, page = 1) => {
+    if (album.source !== source || recLoading) return;
+    const gen = ++recGenRef.current;
+    const append = page > 1 && rec?.origin === "album" && String(rec.collectionId) === album.id;
+    if (!append) pushNav();
+    setRecLoading(true);
+    try {
+      if (source === "netease") {
+        const r = await api.neteaseAlbumTracks(Number(album.id));
+        if (gen !== recGenRef.current) return;
+        const next: OnlineRecState = {
+          origin: "album",
+          title: album.name || r.name,
+          cover: album.cover || r.cover,
+          subtitle: album.artist || r.subtitle || tr("网易云专辑", "NetEase Album"),
+          collectionId: album.id,
+          recPage: 1,
+          recHasMore: false,
+          netease: r.songs,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      } else if (source === "qq") {
+        const r = await api.qqAlbumTracks(album.id);
+        if (gen !== recGenRef.current) return;
+        const next: OnlineRecState = {
+          origin: "album",
+          title: album.name || r.name,
+          cover: album.cover || r.cover,
+          subtitle: album.artist || r.subtitle || tr("QQ 音乐专辑", "QQ Music Album"),
+          collectionId: album.id,
+          recPage: 1,
+          recHasMore: false,
+          qq: r.songs,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      } else {
+        const r = await api.kugouAlbumTracks(Number(album.id), page);
+        if (gen !== recGenRef.current) return;
+        const prev = append ? rec?.kugou ?? [] : [];
+        const seen = new Set(prev.map((x) => x.id));
+        const merged = [...prev, ...r.songs.filter((x) => !seen.has(x.id))];
+        const next: OnlineRecState = {
+          origin: "album",
+          title: album.name || r.name,
+          cover: album.cover || r.cover,
+          subtitle: album.artist || r.subtitle || tr("酷狗专辑", "KuGou Album"),
+          collectionId: album.id,
+          recPage: page,
+          recHasMore: r.hasMore,
+          kugou: merged,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      }
+    } catch (e) {
+      if (gen === recGenRef.current) toast(String(e), "error");
+    } finally {
+      if (gen === recGenRef.current) setRecLoading(false);
+    }
+  };
+
+  /** 打开当前平台搜到的歌单详情（严格仅拉取本源歌单歌曲，支持一键收藏与整单下载） */
+  const openSearchedPlaylist = async (pl: OnlinePlaylistItem) => {
+    if (pl.source !== source || recLoading) return;
+    const gen = ++recGenRef.current;
+    pushNav();
+    setRecLoading(true);
+    try {
+      if (source === "netease") {
+        const pid = Number(pl.id);
+        const r = await api.neteasePlaylistTracks(pid);
+        if (gen !== recGenRef.current) return;
+        const next: OnlineRecState = {
+          origin: "playlist",
+          title: pl.name,
+          cover: pl.cover,
+          subtitle: pl.creator || tr("网易云歌单", "NetEase Playlist"),
+          playlistId: pid,
+          netease: r.songs,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      } else if (source === "qq") {
+        const pid = Number(pl.id);
+        const r = await api.qqPlaylistTracks(pid);
+        if (gen !== recGenRef.current) return;
+        const next: OnlineRecState = {
+          origin: "playlist",
+          title: pl.name || r.name,
+          cover: pl.cover || r.cover,
+          subtitle: pl.creator || r.creator || tr("QQ 音乐歌单", "QQ Music Playlist"),
+          playlistId: pid,
+          qq: r.songs,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      } else {
+        const r = await api.kugouPlaylistTracks(pl.id);
+        if (gen !== recGenRef.current) return;
+        const next: OnlineRecState = {
+          origin: "playlist",
+          title: pl.name || r.name,
+          cover: pl.cover || r.cover,
+          subtitle: pl.creator || r.creator || tr("酷狗歌单", "KuGou Playlist"),
+          playlistId: pl.id,
+          kugou: r.songs,
+        };
+        cacheRecSongs(next);
+        setRec(next);
+      }
+    } catch (e) {
+      if (gen === recGenRef.current) toast(String(e), "error");
+    } finally {
+      if (gen === recGenRef.current) setRecLoading(false);
+    }
+  };
+
+  const playLyricIndex = (idx: number) => {
+    if (source === "netease") {
+      playNetease(typed.neteaseLyrics.map((x) => x.song), idx);
+    } else if (source === "qq") {
+      playQq(typed.qqLyrics.map((x) => x.song), idx);
+    } else {
+      playKugou(typed.kugouLyrics.map((x) => x.song), idx);
+    }
   };
 
   // 搜索结果随“加载更多”无上限增长：窗口化渲染（行高 60px 恒定）
@@ -756,6 +1086,14 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
 
   const menuAction = (row: OnlineRow, action: "play" | "next" | "queue") => {
     if (action === "play") {
+      if (!rec && category === "lyric") {
+        const idx = Math.max(
+          0,
+          lyricItems.findIndex((it) => it.row.kind === row.kind && it.row.id === row.id)
+        );
+        playLyricIndex(idx);
+        return;
+      }
       const idx = Math.max(
         0,
         rows.findIndex((t) => t.kind === row.kind && t.id === row.id)
@@ -845,27 +1183,85 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     setPickerRows(selectedRows);
   };
 
+  const activeResultCount = rec
+    ? rows.length
+    : category === "song"
+      ? rows.length
+      : category === "lyric"
+        ? lyricItems.length
+        : category === "artist"
+          ? typed.artists.length
+          : category === "album"
+            ? typed.albums.length
+            : typed.playlists.length;
+
+  const isSongTableMode = !!rec || category === "song";
+
   const hasMore =
     !rec &&
-    (source === "netease"
-      ? rows.length < neteaseTotal
-      : source === "kugou"
-        ? kugouHasMore
-        : qqHasMore);
+    (category === "song"
+      ? source === "netease"
+        ? rows.length < neteaseTotal
+        : source === "kugou"
+          ? kugouHasMore
+          : qqHasMore
+      : typed.hasMore);
+
+  const categoryTabs: {
+    id: OnlineSearchCategory;
+    label: string;
+    icon: React.ReactNode;
+  }[] = [
+    { id: "song", label: tr("歌曲", "Songs"), icon: <Music2 size={13} /> },
+    { id: "artist", label: tr("歌手", "Artists"), icon: <User size={13} /> },
+    { id: "lyric", label: tr("歌词", "Lyrics"), icon: <FileText size={13} /> },
+    { id: "album", label: tr("专辑", "Albums"), icon: <Disc3 size={13} /> },
+    { id: "playlist", label: tr("歌单", "Playlists"), icon: <ListMusic size={13} /> },
+  ];
+
+  const categoryPlaceholder = (() => {
+    const catName =
+      category === "song"
+        ? tr("歌曲", "songs")
+        : category === "artist"
+          ? tr("歌手", "artists")
+          : category === "lyric"
+            ? tr("歌词", "lyrics")
+            : category === "album"
+              ? tr("专辑", "albums")
+              : tr("歌单", "playlists");
+    return tr(`搜索${sourceName}${catName}…`, `Search ${sourceName} ${catName}…`);
+  })();
+
+  const handleOpenRowDetail = (
+    kind: "artist" | "album",
+    name: string,
+    _src?: Source
+  ) => {
+    const q = name.trim();
+    if (!q) return;
+    setKw(q);
+    submit(q, kind);
+  };
 
   const headerContent = (
     <div className="flex items-end justify-between gap-5">
           <div className="min-w-0 anim-rise shrink-0">
-            <div className="flex items-center gap-2 text-[11px] text-[var(--ink-3)] tracking-[0.24em] mb-2">
+            <div className="flex items-center gap-2 text-[11px] text-[var(--ink-3)] tracking-[0.2em] mb-2">
               <Cloud size={13} />
-              {tr("在线曲库", "Online Music")}
+              <span>{sourceName}</span>
+              <span className="opacity-50">·</span>
+              <span>{tr("在线曲库", "Online Music")}</span>
             </div>
             <h1 className="text-[30px] font-extrabold leading-none tracking-tight text-[var(--ink)]">
               {tr("搜一下，就能听", "Search & Stream")}
             </h1>
             <div className="flex items-center gap-3 mt-3 text-[12.5px] text-[var(--ink-2)]">
               <span className="tabular-nums">
-                {tr(`${rows.length} 条结果`, `${rows.length} ${rows.length === 1 ? "result" : "results"}`)}
+                {tr(
+                  `${activeResultCount} 条结果`,
+                  `${activeResultCount} ${activeResultCount === 1 ? "result" : "results"}`
+                )}
               </span>
             </div>
           </div>
@@ -892,13 +1288,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                 value={kw}
                 onChange={(e) => setKw(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && submit()}
-                placeholder={
-                  source === "netease"
-                    ? tr("搜索网易云曲库…", "Search NetEase Cloud Music…")
-                    : source === "qq"
-                      ? tr("搜索 QQ 音乐曲库…", "Search QQ Music…")
-                      : tr("搜索酷狗曲库…", "Search Kugou Music…")
-                }
+                placeholder={categoryPlaceholder}
                 className={
                   isLiquid
                     ? "w-full h-10 rounded-2xl liquid-input pl-9 pr-3 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] transition-all outline-none"
@@ -918,22 +1308,24 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
               )}
               {tr("搜索", "Search")}
             </button>
-            <button
-              className={`btn-ghost w-10 h-10 shrink-0 ${
-                batchMode ? "text-[var(--accent)]" : ""
-              }`}
-              onClick={() => {
-                setBatchMode(!batchMode);
-                setSel(new Set());
-              }}
-              title={
-                batchMode
-                  ? tr("退出多选", "Exit Selection")
-                  : tr("批量选择：加入播放列表 / 队列 / 下载", "Batch Select: Add to Playlist / Queue / Download")
-              }
-            >
-              <ListChecks size={17} />
-            </button>
+            {isSongTableMode && (
+              <button
+                className={`btn-ghost w-10 h-10 shrink-0 ${
+                  batchMode ? "text-[var(--accent)]" : ""
+                }`}
+                onClick={() => {
+                  setBatchMode(!batchMode);
+                  setSel(new Set());
+                }}
+                title={
+                  batchMode
+                    ? tr("退出多选", "Exit Selection")
+                    : tr("批量选择：加入播放列表 / 队列 / 下载", "Batch Select: Add to Playlist / Queue / Download")
+                }
+              >
+                <ListChecks size={17} />
+              </button>
+            )}
           </div>
 
           {/* 登录状态（酷狗扫码登录用于 VIP 曲目按权益播放） */}
@@ -1005,22 +1397,67 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
         liquidHeaderClass="px-5 pt-4 pb-4 shrink-0"
         bottomPadding={isSkeuo ? "pb-[96px]" : "pb-[86px]"}
       >
-          {/* 推荐横幅：随机歌单/榜单接管列表时的来源说明与操作 */}
+          {/* 搜索类别切换栏（歌曲 / 歌手 / 歌词 / 专辑 / 歌单）：仅针对当前平台，绝不跨源混用 */}
+          {!rec && (
+            <div
+              className={
+                isLiquid
+                  ? "flex items-center justify-between gap-3 px-5 py-2.5 border-b border-[var(--line)] bg-[var(--liquid-glass-bg-subtle)] shrink-0 flex-wrap"
+                  : "flex items-center justify-between gap-3 px-5 py-2.5 border-b border-[var(--line)] shrink-0 flex-wrap"
+              }
+            >
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {categoryTabs.map((tab) => {
+                  const activeTab = category === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => handleSelectCategory(tab.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] transition-all cursor-pointer whitespace-nowrap ${
+                        activeTab
+                          ? "bg-[var(--accent)] text-[var(--accent-on)] font-semibold shadow-sm"
+                          : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                      }`}
+                    >
+                      {tab.icon}
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-[11px] text-[var(--ink-3)] whitespace-nowrap">
+                {tr(`当前音源：${sourceName}`, `Source: ${sourceName}`)}
+              </span>
+            </div>
+          )}
+          {/* 推荐/详情横幅：随机歌单/榜单/歌手/专辑/歌单接管列表时的来源说明与操作 */}
           {rec && (
             <div className="flex items-center gap-4 px-5 py-4 border-b border-[var(--line)] shrink-0">
               {rec.cover ? (
                 <CoverImg
                   src={rec.cover}
                   seed={rec.title}
-                  className="w-14 h-14 rounded-xl shadow-[var(--cover-shadow-sm)] shrink-0"
+                  className={`w-14 h-14 shadow-[var(--cover-shadow-sm)] shrink-0 ${
+                    rec.origin === "artist" ? "rounded-full" : "rounded-xl"
+                  }`}
                   iconSize={18}
                 />
               ) : (
                 <div
-                  className="w-14 h-14 rounded-xl shrink-0 flex items-center justify-center"
+                  className={`w-14 h-14 shrink-0 flex items-center justify-center ${
+                    rec.origin === "artist" ? "rounded-full" : "rounded-xl"
+                  }`}
                   style={{ background: "rgba(243,233,216,0.07)" }}
                 >
-                  <Shuffle size={18} className="text-[var(--ink-3)]" />
+                  {rec.origin === "artist" ? (
+                    <User size={20} className="text-[var(--ink-3)]" />
+                  ) : rec.origin === "album" ? (
+                    <Disc3 size={20} className="text-[var(--ink-3)]" />
+                  ) : rec.origin === "playlist" ? (
+                    <ListMusic size={20} className="text-[var(--ink-3)]" />
+                  ) : (
+                    <Shuffle size={18} className="text-[var(--ink-3)]" />
+                  )}
                 </div>
               )}
               <div className="min-w-0 flex-1">
@@ -1049,31 +1486,47 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                   )}
                 </div>
               </div>
-              <button
-                className="btn-secondary !py-1.5 !px-3 shrink-0 whitespace-nowrap"
-                onClick={() =>
-                  rec.origin === "daily"
-                    ? loadNeteaseFeed("daily", api.neteaseDailyRecommend)
-                    : rec.origin === "fm"
-                      ? loadNeteaseFeed("fm", api.neteasePersonalFm)
-                      : loadRandom()
-                }
-                disabled={recLoading}
-                title={
-                  rec.origin === "daily"
-                    ? tr("刷新每日推荐", "Refresh Daily Mix")
-                    : rec.origin === "fm"
-                      ? tr("换一批 FM 歌曲", "Load another Personal FM batch")
-                      : tr("随机换一个推荐歌单", "Pick another random playlist")
-                }
-              >
-                {recLoading ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <Shuffle size={13} />
+              {rec.origin !== "artist" &&
+                rec.origin !== "album" &&
+                rec.origin !== "playlist" && (
+                  <button
+                    className="btn-secondary !py-1.5 !px-3 shrink-0 whitespace-nowrap"
+                    onClick={() =>
+                      rec.origin === "daily"
+                        ? loadNeteaseFeed("daily", api.neteaseDailyRecommend)
+                        : rec.origin === "fm"
+                          ? loadNeteaseFeed("fm", api.neteasePersonalFm)
+                          : loadRandom()
+                    }
+                    disabled={recLoading}
+                    title={
+                      rec.origin === "daily"
+                        ? tr("刷新每日推荐", "Refresh Daily Mix")
+                        : rec.origin === "fm"
+                          ? tr("换一批 FM 歌曲", "Load another Personal FM batch")
+                          : tr("随机换一个推荐歌单", "Pick another random playlist")
+                    }
+                  >
+                    {recLoading ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Shuffle size={13} />
+                    )}
+                    {tr("换一批", "Refresh")}
+                  </button>
                 )}
-                {tr("换一批", "Refresh")}
-              </button>
+              {(rec.origin === "artist" ||
+                rec.origin === "album" ||
+                rec.origin === "playlist") &&
+                rows.length > 0 && (
+                  <button
+                    className="btn-primary !py-1.5 !px-3 shrink-0 whitespace-nowrap"
+                    onClick={() => playRow(0)}
+                  >
+                    <Play size={13} className="fill-current" />
+                    {tr("播放全部", "Play All")}
+                  </button>
+                )}
               {rec.playlistId != null && (
                 <button
                   className="btn-secondary !py-1.5 !px-3 shrink-0 whitespace-nowrap"
@@ -1093,21 +1546,40 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                   disabled={batchDownloadState != null}
                   onClick={() => setRecDlConfirmOpen(true)}
                   title={tr(
-                    "将当前歌单全部歌曲批量下载到本地同名子目录（含防风控限速）",
-                    "Batch download all tracks in this playlist to a subfolder (rate-limit safe)",
+                    "将当前列表全部歌曲批量下载到本地同名子目录（含防风控限速）",
+                    "Batch download all tracks in this list to a subfolder (rate-limit safe)",
                   )}
                 >
                   <Download size={13} />
-                  {tr("下载歌单", "Download Playlist")}
+                  {rec.origin === "album"
+                    ? tr("下载专辑", "Download Album")
+                    : rec.origin === "artist"
+                      ? tr("下载列表", "Download Tracks")
+                      : tr("下载歌单", "Download Playlist")}
                 </button>
               )}
               <button
                 className="btn-ghost w-8 h-8 shrink-0"
                 onClick={() => {
+                  if (
+                    (rec.origin === "artist" ||
+                      rec.origin === "album" ||
+                      rec.origin === "playlist") &&
+                    navStack.length > 0
+                  ) {
+                    goBack();
+                    return;
+                  }
                   setRec(null);
                   setSel(new Set());
                 }}
-                title={tr("退出推荐", "Close recommendations")}
+                title={
+                  rec.origin === "artist" ||
+                  rec.origin === "album" ||
+                  rec.origin === "playlist"
+                    ? tr("返回搜索结果", "Back to search results")
+                    : tr("退出推荐", "Close recommendations")
+                }
               >
                 <X size={15} />
               </button>
@@ -1167,7 +1639,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
               </span>
             </div>
           )}
-          {rows.length > 0 && (
+          {isSongTableMode && rows.length > 0 && (
             <div
               className={
                 isLiquid
@@ -1187,15 +1659,23 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
             onScroll={win.onScroll}
             className="flex-1 min-h-0 overflow-y-auto px-2.5 pt-2.5 pb-10"
           >
-            {searching && (
+            {searching && activeResultCount === 0 && (
               <div className="flex items-center justify-center gap-2.5 text-[var(--ink-3)] text-[13px] pt-16">
                 <Loader2 size={15} className="animate-spin" />
-                {tr("正在搜索…", "Searching…")}
+                {tr(`正在搜索${sourceName}…`, `Searching ${sourceName}…`)}
               </div>
             )}
-            {!searching && searched && rows.length === 0 && (
+            {!searching && searched && !rec && activeResultCount === 0 && (
               <div className="text-center text-[var(--ink-3)] text-[13px] pt-16">
-                {tr("没有找到相关歌曲", "No matching tracks found")}
+                {category === "song"
+                  ? tr(`在${sourceName}中没有找到相关歌曲`, `No matching songs found on ${sourceName}`)
+                  : category === "artist"
+                    ? tr(`在${sourceName}中没有找到相关歌手`, `No matching artists found on ${sourceName}`)
+                    : category === "lyric"
+                      ? tr(`在${sourceName}中没有找到相关歌词`, `No matching lyrics found on ${sourceName}`)
+                      : category === "album"
+                        ? tr(`在${sourceName}中没有找到相关专辑`, `No matching albums found on ${sourceName}`)
+                        : tr(`在${sourceName}中没有找到相关歌单`, `No matching playlists found on ${sourceName}`)}
               </div>
             )}
             {!searched && !searching && !rec && (
@@ -1324,46 +1804,109 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
               </div>
             )}
 
-            <div style={{ height: win.start * ROW_H }} aria-hidden />
-            {rows.slice(win.start, win.end).map((t, k) => {
-              const i = win.start + k;
-              const checked = sel.has(`${t.kind}-${t.id}`);
-              return (
-                <TrackRowItem
-                  key={`${t.kind}-${t.id}`}
-                  row={t}
-                  index={i}
-                  batchMode={batchMode}
-                  checked={checked}
-                  onToggleSel={() => toggleSel(t)}
-                  onPlay={() => playRow(i)}
-                  onNext={() => menuAction(t, "next")}
-                  onLike={() =>
-                    toggleLikeOnline({
-                      kind: t.kind,
-                      id: t.id,
-                      name: t.name,
-                      artist: t.artist,
-                      album: t.album,
-                      cover: t.cover,
-                      durationMs: t.durationMs,
-                      mediaMid: t.mediaMid,
-                      vip: t.vip,
-                    })
-                  }
-                  onMore={(e) => {
-                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                    setMenu({ x: r.right - 215, y: r.bottom + 4, row: t });
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setMenu({ x: e.clientX, y: e.clientY, row: t });
-                  }}
-                  onOpenDetail={openDetailPage}
-                />
-              );
-            })}
-            <div style={{ height: Math.max(0, rows.length - win.end) * ROW_H }} aria-hidden />
+            {recLoading && !rec && (
+              <div className="flex items-center justify-center gap-2 text-[var(--accent-strong)] text-[12.5px] py-2">
+                <Loader2 size={14} className="animate-spin" />
+                {tr(`正在加载${sourceName}详情…`, `Loading ${sourceName} details…`)}
+              </div>
+            )}
+
+            {isSongTableMode ? (
+              <>
+                <div style={{ height: win.start * ROW_H }} aria-hidden />
+                {rows.slice(win.start, win.end).map((t, k) => {
+                  const i = win.start + k;
+                  const checked = sel.has(`${t.kind}-${t.id}`);
+                  return (
+                    <TrackRowItem
+                      key={`${t.kind}-${t.id}`}
+                      row={t}
+                      index={i}
+                      batchMode={batchMode}
+                      checked={checked}
+                      onToggleSel={() => toggleSel(t)}
+                      onPlay={() => playRow(i)}
+                      onNext={() => menuAction(t, "next")}
+                      onLike={() =>
+                        toggleLikeOnline({
+                          kind: t.kind,
+                          id: t.id,
+                          name: t.name,
+                          artist: t.artist,
+                          album: t.album,
+                          cover: t.cover,
+                          durationMs: t.durationMs,
+                          mediaMid: t.mediaMid,
+                          vip: t.vip,
+                        })
+                      }
+                      onMore={(e) => {
+                        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        setMenu({ x: r.right - 215, y: r.bottom + 4, row: t });
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setMenu({ x: e.clientX, y: e.clientY, row: t });
+                      }}
+                      onOpenDetail={handleOpenRowDetail}
+                    />
+                  );
+                })}
+                <div style={{ height: Math.max(0, rows.length - win.end) * ROW_H }} aria-hidden />
+              </>
+            ) : category === "lyric" && lyricItems.length > 0 ? (
+              <LyricSearchList
+                source={source}
+                items={lyricItems}
+                keyword={typed.keyword || kw}
+                onPlayIndex={playLyricIndex}
+                onNext={(row) => menuAction(row, "next")}
+                onLike={(t) =>
+                  toggleLikeOnline({
+                    kind: t.kind,
+                    id: t.id,
+                    name: t.name,
+                    artist: t.artist,
+                    album: t.album,
+                    cover: t.cover,
+                    durationMs: t.durationMs,
+                    mediaMid: t.mediaMid,
+                    vip: t.vip,
+                  })
+                }
+                onMore={(e, row) => {
+                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  setMenu({ x: r.right - 215, y: r.bottom + 4, row });
+                }}
+                onContextMenu={(e, row) => {
+                  e.preventDefault();
+                  setMenu({ x: e.clientX, y: e.clientY, row });
+                }}
+                onOpenDetail={handleOpenRowDetail}
+              />
+            ) : category === "artist" && typed.artists.length > 0 ? (
+              <ArtistSearchGrid
+                source={source}
+                items={typed.artists}
+                loading={recLoading}
+                onSelect={(artist) => void openSearchedArtist(artist, 1)}
+              />
+            ) : category === "album" && typed.albums.length > 0 ? (
+              <AlbumSearchGrid
+                source={source}
+                items={typed.albums}
+                loading={recLoading}
+                onSelect={(album) => void openSearchedAlbum(album, 1)}
+              />
+            ) : category === "playlist" && typed.playlists.length > 0 ? (
+              <PlaylistSearchGrid
+                source={source}
+                items={typed.playlists}
+                loading={recLoading}
+                onSelect={(pl) => void openSearchedPlaylist(pl)}
+              />
+            ) : null}
+
             {rec?.origin === "top" && rec.recHasMore && (
               <div className="flex justify-center pt-1 pb-2">
                 <button
@@ -1382,16 +1925,57 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                 </button>
               </div>
             )}
+            {(rec?.origin === "artist" || rec?.origin === "album") &&
+              rec.recHasMore &&
+              rec.collectionId != null && (
+                <div className="flex justify-center pt-2 pb-2">
+                  <button
+                    className="btn-secondary !py-1.5 !px-4"
+                    disabled={recLoading}
+                    onClick={() => {
+                      const nextPage = (rec.recPage ?? 1) + 1;
+                      if (rec.origin === "artist") {
+                        void openSearchedArtist(
+                          {
+                            source,
+                            id: String(rec.collectionId),
+                            name: rec.title,
+                            cover: rec.cover,
+                            alias: "",
+                            songCount: 0,
+                            albumCount: 0,
+                          },
+                          nextPage
+                        );
+                      } else {
+                        void openSearchedAlbum(
+                          {
+                            source,
+                            id: String(rec.collectionId),
+                            name: rec.title,
+                            artist: rec.subtitle,
+                            cover: rec.cover,
+                            publishTime: "",
+                            songCount: 0,
+                          },
+                          nextPage
+                        );
+                      }
+                    }}
+                  >
+                    {recLoading ? <Loader2 size={13} className="animate-spin" /> : null}
+                    {tr("加载更多", "Load More")}
+                  </button>
+                </div>
+              )}
             {hasMore && !rec && (
-              <div className="flex justify-center pt-1 pb-2">
+              <div className="flex justify-center pt-3 pb-2">
                 <button
                   className="btn-secondary !py-1.5 !px-4"
                   disabled={searching}
                   onClick={() => {
                     const q = useStore.getState().lastKw[source] || kw;
-                    if (source === "netease") neteaseSearch(q, true);
-                    else if (source === "kugou") kugouSearch(q, true);
-                    else qqSearch(q, true);
+                    void searchOnlineTyped(source, q, category, true);
                   }}
                 >
                   {searching ? <Loader2 size={13} className="animate-spin" /> : null}
@@ -1400,7 +1984,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
               </div>
             )}
           </div>
-          <LocateCurrentPill show={pill.show} onClick={pill.locate} className="absolute bottom-3 left-1/2 -translate-x-1/2" />
+          <LocateCurrentPill show={isSongTableMode && pill.show} onClick={pill.locate} className="absolute bottom-3 left-1/2 -translate-x-1/2" />
         </ViewShell>
 
         {/* 右键菜单 */}

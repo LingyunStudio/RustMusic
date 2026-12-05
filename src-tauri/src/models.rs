@@ -169,3 +169,216 @@ pub struct UserPlaylistMeta {
     pub name: String,
     pub track_count: i64,
 }
+
+/// 在线搜索：歌手条目（显式携带 source，确保网易云/QQ/酷狗严格隔离不串台）
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineArtistItem {
+    pub source: String,
+    pub id: String,
+    pub name: String,
+    pub cover: String,
+    pub alias: String,
+    pub song_count: i64,
+    pub album_count: i64,
+}
+
+/// 在线搜索：专辑条目（显式携带 source）
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineAlbumItem {
+    pub source: String,
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub cover: String,
+    pub publish_time: String,
+    pub song_count: i64,
+}
+
+/// 在线搜索：歌单条目（显式携带 source）
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlinePlaylistItem {
+    pub source: String,
+    pub id: String,
+    pub name: String,
+    pub creator: String,
+    pub cover: String,
+    pub track_count: i64,
+    pub play_count: i64,
+    pub description: String,
+}
+
+/// 清理在线歌词搜索返回的片段：反转义 HTML 实体、移除 <em>/<strong>/<br/> 标签、规整换行
+pub fn clean_lyric_snippet(raw: &str) -> String {
+    let decoded = raw
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&");
+    // 先把 <br> / <br/> / <br /> 转成换行
+    let with_nl = decoded
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("<br>", "\n")
+        .replace("<BR/>", "\n")
+        .replace("<BR>", "\n")
+        .replace("\\n", "\n");
+    // 剥离剩余 HTML 标签（如 <em> / <strong class="keyword"> / <b>）
+    let mut plain = String::with_capacity(with_nl.len());
+    let mut in_tag = false;
+    for ch in with_nl.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => plain.push(ch),
+            _ => {}
+        }
+    }
+    let lines: Vec<String> = plain
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .take(4)
+        .collect();
+    lines.join(" / ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_lyric_snippet;
+
+    #[test]
+    fn clean_lyric_snippet_strips_html_and_entities() {
+        let raw = "&lt;strong class=&quot;keyword&quot;&gt;窗外的麻雀&lt;/strong&gt;在电线杆上多嘴&lt;br/&gt;你说这一句很有夏天的感觉&lt;br/&gt;<em>手中的铅笔</em>在纸上来来回回";
+        let got = clean_lyric_snippet(raw);
+        assert_eq!(
+            got,
+            "窗外的麻雀在电线杆上多嘴 / 你说这一句很有夏天的感觉 / 手中的铅笔在纸上来来回回"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn live_typed_search_all_three_sources() {
+        // 网易云 5 类 + 详情
+        for cat in ["song", "artist", "lyric", "album", "playlist"] {
+            let kw = if cat == "lyric" { "窗外的麻雀" } else { "周杰伦" };
+            let r = crate::netease::search_typed(kw, cat, 5, 0, None)
+                .unwrap_or_else(|e| panic!("netease {cat} failed: {e}"));
+            assert_eq!(r.source, "netease");
+            match cat {
+                "song" => assert!(!r.songs.is_empty(), "netease song empty"),
+                "artist" => {
+                    assert!(!r.artists.is_empty(), "netease artist empty");
+                    assert!(r.artists.iter().all(|a| a.source == "netease"));
+                    let aid: i64 = r.artists[0].id.parse().unwrap();
+                    let detail = crate::netease::artist_tracks(aid, None).expect("netease artist_tracks");
+                    assert!(!detail.songs.is_empty(), "netease artist_tracks empty");
+                }
+                "lyric" => {
+                    assert!(!r.lyrics.is_empty(), "netease lyric empty");
+                    assert!(!r.lyrics[0].lyric_snippet.is_empty(), "netease lyric snippet empty");
+                }
+                "album" => {
+                    assert!(!r.albums.is_empty(), "netease album empty");
+                    assert!(r.albums.iter().all(|a| a.source == "netease"));
+                    let aid: i64 = r.albums[0].id.parse().unwrap();
+                    let detail = crate::netease::album_tracks(aid, None).expect("netease album_tracks");
+                    assert!(!detail.songs.is_empty(), "netease album_tracks empty");
+                }
+                "playlist" => {
+                    assert!(!r.playlists.is_empty(), "netease playlist empty");
+                    assert!(r.playlists.iter().all(|p| p.source == "netease"));
+                    let pid: i64 = r.playlists[0].id.parse().unwrap();
+                    let tracks = crate::netease::playlist_tracks(pid, "").expect("netease playlist_tracks");
+                    assert!(!tracks.is_empty(), "netease playlist_tracks empty");
+                }
+                _ => {}
+            }
+            println!("✓ netease {cat} OK");
+        }
+
+        // QQ 音乐 5 类 + 详情
+        for cat in ["song", "artist", "lyric", "album", "playlist"] {
+            let kw = if cat == "lyric" { "窗外的麻雀" } else { "周杰伦" };
+            let r = crate::qq::search_typed(kw, cat, 5, 1)
+                .unwrap_or_else(|e| panic!("qq {cat} failed: {e}"));
+            assert_eq!(r.source, "qq");
+            match cat {
+                "song" => assert!(!r.songs.is_empty(), "qq song empty"),
+                "artist" => {
+                    assert!(!r.artists.is_empty(), "qq artist empty");
+                    assert!(r.artists.iter().all(|a| a.source == "qq"));
+                    let detail = crate::qq::singer_tracks(&r.artists[0].id, 1).expect("qq singer_tracks");
+                    assert!(!detail.songs.is_empty(), "qq singer_tracks empty");
+                }
+                "lyric" => {
+                    assert!(!r.lyrics.is_empty(), "qq lyric empty");
+                    assert!(!r.lyrics[0].lyric_snippet.is_empty(), "qq lyric snippet empty");
+                }
+                "album" => {
+                    assert!(!r.albums.is_empty(), "qq album empty");
+                    assert!(r.albums.iter().all(|a| a.source == "qq"));
+                    let detail = crate::qq::album_tracks(&r.albums[0].id).expect("qq album_tracks");
+                    assert!(!detail.songs.is_empty(), "qq album_tracks empty");
+                }
+                "playlist" => {
+                    assert!(!r.playlists.is_empty(), "qq playlist empty");
+                    assert!(r.playlists.iter().all(|p| p.source == "qq"));
+                    let pid: i64 = r.playlists[0].id.parse().unwrap();
+                    let pl = crate::qq::public_playlist_tracks(pid).expect("qq playlist_tracks");
+                    assert!(!pl.songs.is_empty(), "qq playlist_tracks empty");
+                }
+                _ => {}
+            }
+            println!("✓ qq {cat} OK");
+        }
+
+        // 酷狗 5 类 + 详情
+        for cat in ["song", "artist", "lyric", "album", "playlist"] {
+            let kw = if cat == "lyric" { "窗外的麻雀" } else { "周杰伦" };
+            let r = crate::kugou::search_typed(kw, cat, 1)
+                .unwrap_or_else(|e| panic!("kugou {cat} failed: {e}"));
+            assert_eq!(r.source, "kugou");
+            match cat {
+                "song" => assert!(!r.songs.is_empty(), "kugou song empty"),
+                "artist" => {
+                    assert!(!r.artists.is_empty(), "kugou artist empty");
+                    assert!(r.artists.iter().all(|a| a.source == "kugou"));
+                    let aid: u64 = r.artists[0].id.parse().unwrap();
+                    let detail = crate::kugou::singer_tracks(aid, 1).expect("kugou singer_tracks");
+                    assert!(!detail.songs.is_empty(), "kugou singer_tracks empty");
+                }
+                "lyric" => {
+                    assert!(!r.lyrics.is_empty(), "kugou lyric empty");
+                    assert!(!r.lyrics[0].lyric_snippet.is_empty(), "kugou lyric snippet empty");
+                }
+                "album" => {
+                    assert!(!r.albums.is_empty(), "kugou album empty");
+                    assert!(r.albums.iter().all(|a| a.source == "kugou"));
+                    let aid: u64 = r.albums[0].id.parse().unwrap();
+                    let detail = crate::kugou::album_tracks(aid, 1).expect("kugou album_tracks");
+                    assert!(!detail.songs.is_empty(), "kugou album_tracks empty");
+                }
+                "playlist" => {
+                    assert!(!r.playlists.is_empty(), "kugou playlist empty");
+                    assert!(r.playlists.iter().all(|p| p.source == "kugou"));
+                    let pid = &r.playlists[0].id;
+                    let pl = if let Some(s) = pid.strip_prefix("sid:") {
+                        crate::kugou::special_tracks(s.parse().unwrap()).expect("kugou special_tracks")
+                    } else {
+                        crate::kugou::playlist_tracks(pid).expect("kugou playlist_tracks")
+                    };
+                    assert!(!pl.songs.is_empty(), "kugou playlist_tracks empty");
+                }
+                _ => {}
+            }
+            println!("✓ kugou {cat} OK");
+        }
+    }
+}

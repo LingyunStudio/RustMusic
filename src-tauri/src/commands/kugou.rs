@@ -110,6 +110,34 @@ pub async fn kugou_search(keyword: String, page: Option<i64>) -> Result<serde_js
 }
 
 #[tauri::command]
+pub async fn kugou_search_typed(
+    keyword: String,
+    search_type: String,
+    page: Option<i64>,
+) -> Result<crate::kugou::KgTypedSearchResult, String> {
+    let page = page.unwrap_or(1).clamp(1, 10_000);
+    super::blocking(move || crate::kugou::search_typed(&keyword, &search_type, page)).await
+}
+
+#[tauri::command]
+pub async fn kugou_singer_tracks(
+    singer_id: u64,
+    page: Option<i64>,
+) -> Result<crate::kugou::KgCollectionDetail, String> {
+    let page = page.unwrap_or(1).clamp(1, 10_000);
+    super::blocking(move || crate::kugou::singer_tracks(singer_id, page)).await
+}
+
+#[tauri::command]
+pub async fn kugou_album_tracks(
+    album_id: u64,
+    page: Option<i64>,
+) -> Result<crate::kugou::KgCollectionDetail, String> {
+    let page = page.unwrap_or(1).clamp(1, 10_000);
+    super::blocking(move || crate::kugou::album_tracks(album_id, page)).await
+}
+
+#[tauri::command]
 pub async fn kugou_play(app: AppHandle, track: KgPlayReq) -> Result<(), String> {
     let task_app = app.clone();
     super::blocking(move || kugou_play_task(&task_app, track)).await
@@ -363,6 +391,12 @@ pub async fn kugou_playlist_tracks(
     super::blocking(move || {
         let state = task_app.state::<AppState>();
         let _ = kg_prepare(&state);
+        if let Some(sid_str) = id.strip_prefix("sid:") {
+            let sid = sid_str
+                .parse::<u64>()
+                .map_err(|_| crate::i18n::pick("无效酷狗歌单 ID", "Invalid KuGou playlist ID").to_string())?;
+            return crate::kugou::special_tracks(sid);
+        }
         crate::kugou::playlist_tracks(&id)
     })
     .await
@@ -393,7 +427,14 @@ pub async fn kugou_import_playlist(
     super::blocking(move || {
         let state = task_app.state::<AppState>();
         let _ = kg_prepare(&state);
-        let songs = crate::kugou::playlist_tracks(&remote_pid)?;
+        let songs = if let Some(sid_str) = remote_pid.strip_prefix("sid:") {
+            let sid = sid_str
+                .parse::<u64>()
+                .map_err(|_| crate::i18n::pick("无效酷狗歌单 ID", "Invalid KuGou playlist ID").to_string())?;
+            crate::kugou::special_tracks(sid)?
+        } else {
+            crate::kugou::playlist_tracks(&remote_pid)?
+        };
         let rows: Vec<super::playlists::OnlineTrackRow> = songs
             .songs
             .iter()

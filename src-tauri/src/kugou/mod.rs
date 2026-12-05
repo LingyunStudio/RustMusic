@@ -53,10 +53,13 @@ mod lyrics;
 mod search;
 mod url;
 mod user;
-pub use browse::{playlist_tracks, random_playlist, toplist_tracks, toplists};
+pub use browse::{
+    album_tracks, playlist_tracks, random_playlist, singer_tracks, special_tracks, toplist_tracks,
+    toplists, KgCollectionDetail,
+};
 pub use device::{current_dfid, current_mid, register_dev, set_account, set_device};
 pub use lyrics::lyric;
-pub use search::{enrich_hashes, search};
+pub use search::{enrich_hashes, search, search_typed, KgTypedSearchResult};
 pub use url::{last_hires_error, song_url};
 pub use user::{KgUserPlaylist, qr_check, qr_create, user_playlists};
 use device::*;

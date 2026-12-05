@@ -43,6 +43,50 @@ pub async fn netease_search(
 }
 
 #[tauri::command]
+pub async fn netease_search_typed(
+    state: State<'_, AppState>,
+    keyword: String,
+    search_type: String,
+    offset: Option<i64>,
+) -> Result<crate::netease::NetTypedSearchResult, String> {
+    let music_u = netease_cookie(&state);
+    let offset = offset.unwrap_or(0).clamp(0, 100_000);
+    super::blocking(move || {
+        crate::netease::search_typed(&keyword, &search_type, 30, offset, music_u.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn netease_artist_tracks(
+    state: State<'_, AppState>,
+    artist_id: i64,
+) -> Result<crate::netease::NetCollectionDetail, String> {
+    let music_u = netease_cookie(&state);
+    super::blocking(move || crate::netease::artist_tracks(artist_id, music_u.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn netease_album_tracks(
+    state: State<'_, AppState>,
+    album_id: i64,
+) -> Result<crate::netease::NetCollectionDetail, String> {
+    let music_u = netease_cookie(&state);
+    super::blocking(move || crate::netease::album_tracks(album_id, music_u.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn netease_playlist_tracks(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+) -> Result<serde_json::Value, String> {
+    let music_u = netease_cookie(&state).unwrap_or_default();
+    let songs =
+        super::blocking(move || crate::netease::playlist_tracks(playlist_id, &music_u)).await?;
+    Ok(json!({ "songs": songs }))
+}
+
+#[tauri::command]
 pub async fn netease_play(app: AppHandle, track: NeteasePlayReq) -> Result<(), String> {
     let task_app = app.clone();
     super::blocking(move || netease_play_task(&task_app, track)).await
@@ -395,9 +439,6 @@ fn netease_import_playlist_task(
 ) -> Result<(i64, i64), String> {
     let state = app.state::<AppState>();
     let music_u = crate::credentials::get("netease_music_u").unwrap_or_default();
-    if music_u.is_empty() {
-        return Err(crate::i18n::pick("未登录网易云账号", "Not signed in to NetEase Cloud").into());
-    }
     let songs = crate::netease::playlist_tracks(remote_pid, &music_u)?;
     let rows: Vec<super::playlists::OnlineTrackRow> = songs
         .iter()

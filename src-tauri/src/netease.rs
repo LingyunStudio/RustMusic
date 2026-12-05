@@ -199,6 +199,37 @@ pub struct NetSearchResult {
     pub songs: Vec<NetSong>,
 }
 
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NetLyricItem {
+    pub song: NetSong,
+    pub lyric_snippet: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NetTypedSearchResult {
+    pub source: String,
+    pub search_type: String,
+    pub total: i64,
+    pub has_more: bool,
+    pub songs: Vec<NetSong>,
+    pub lyrics: Vec<NetLyricItem>,
+    pub artists: Vec<crate::models::OnlineArtistItem>,
+    pub albums: Vec<crate::models::OnlineAlbumItem>,
+    pub playlists: Vec<crate::models::OnlinePlaylistItem>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NetCollectionDetail {
+    pub id: i64,
+    pub name: String,
+    pub cover: String,
+    pub subtitle: String,
+    pub songs: Vec<NetSong>,
+}
+
 #[allow(dead_code)]
 impl NetSong {
     pub fn artist_str(&self) -> String {
@@ -356,6 +387,430 @@ fn enrich_covers(songs: &mut [NetSong], music_u: Option<&str>) {
             }
         }
     }
+}
+
+fn normalize_net_song(mut s: NetSong) -> NetSong {
+    if s.ar.is_empty() {
+        s.ar = std::mem::take(&mut s.ar_legacy);
+    }
+    if s.dt == 0 {
+        s.dt = s.dt_legacy;
+    }
+    if s.al.name.is_empty() {
+        s.al.name = s
+            .al_legacy
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+    }
+    if s.al.pic_url.is_none() {
+        s.al.pic_url = s
+            .al_legacy
+            .get("picUrl")
+            .and_then(|v| v.as_str())
+            .map(|x| x.to_string());
+    }
+    s
+}
+
+/// 毫秒时间戳 → YYYY-MM-DD（Howard Hinnant 民用日历算法，免引入额外日期依赖）
+fn fmt_unix_ms_date(ms: i64) -> String {
+    if ms <= 0 {
+        return String::new();
+    }
+    let z = ms / 86_400_000 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 多类型搜索（单曲 / 歌手 / 歌词 / 专辑 / 歌单），仅访问网易云官方接口
+pub fn search_typed(
+    keyword: &str,
+    search_type: &str,
+    limit: i64,
+    offset: i64,
+    music_u: Option<&str>,
+) -> Result<NetTypedSearchResult, String> {
+    let keyword = keyword.trim();
+    let kind = match search_type {
+        "artist" | "lyric" | "album" | "playlist" => search_type,
+        _ => "song",
+    };
+    let mut empty = NetTypedSearchResult {
+        source: "netease".into(),
+        search_type: kind.into(),
+        total: 0,
+        has_more: false,
+        songs: vec![],
+        lyrics: vec![],
+        artists: vec![],
+        albums: vec![],
+        playlists: vec![],
+    };
+    if keyword.is_empty() {
+        return Ok(empty);
+    }
+
+    if kind == "song" {
+        let r = search(keyword, limit, offset, music_u)?;
+        let got = r.songs.len() as i64;
+        empty.total = r.total;
+        empty.has_more = got > 0 && (offset + got) < r.total;
+        empty.songs = r.songs;
+        return Ok(empty);
+    }
+
+    let type_code = match kind {
+        "album" => 10,
+        "artist" => 100,
+        "playlist" => 1000,
+        "lyric" => 1006,
+        _ => 1,
+    };
+    let payload = serde_json::json!({
+        "s": keyword,
+        "type": type_code,
+        "offset": offset,
+        "limit": limit,
+        "total": true,
+        "csrf_token": ""
+    })
+    .to_string();
+
+    // cloudsearch 对歌词/专辑/歌手/歌单字段更完整（含封面与高亮歌词），失败时回退老 search/get
+    let resp = match weapi_post("/weapi/cloudsearch/get/web", &payload, music_u) {
+        Ok(v) if v.get("code").and_then(|c| c.as_i64()) == Some(200) => v,
+        _ => weapi_post("/weapi/search/get", &payload, music_u)?,
+    };
+    let code = resp.get("code").and_then(|c| c.as_i64()).unwrap_or(0);
+    if code != 200 {
+        return Err(if crate::i18n::is_en() {
+            format!("NetEase search failed (code {code})")
+        } else {
+            format!("网易云搜索失败（code {code}）")
+        });
+    }
+
+    match kind {
+        "artist" => {
+            let list = resp
+                .pointer("/result/artists")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let total = resp
+                .pointer("/result/artistCount")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(list.len() as i64);
+            let artists: Vec<crate::models::OnlineArtistItem> = list
+                .into_iter()
+                .filter_map(|a| {
+                    let id = a.get("id").and_then(|v| v.as_i64())?;
+                    let name = a.get("name").and_then(|v| v.as_str())?.trim().to_string();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let cover = a
+                        .get("picUrl")
+                        .or_else(|| a.get("img1v1Url"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let alias = a
+                        .get("alias")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                                .take(2)
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        })
+                        .unwrap_or_default();
+                    Some(crate::models::OnlineArtistItem {
+                        source: "netease".into(),
+                        id: id.to_string(),
+                        name,
+                        cover,
+                        alias,
+                        song_count: a.get("musicSize").and_then(|v| v.as_i64()).unwrap_or(0),
+                        album_count: a.get("albumSize").and_then(|v| v.as_i64()).unwrap_or(0),
+                    })
+                })
+                .collect();
+            let got = artists.len() as i64;
+            empty.total = total;
+            empty.has_more = got > 0 && (offset + got) < total;
+            empty.artists = artists;
+        }
+        "album" => {
+            let list = resp
+                .pointer("/result/albums")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let total = resp
+                .pointer("/result/albumCount")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(list.len() as i64);
+            let albums: Vec<crate::models::OnlineAlbumItem> = list
+                .into_iter()
+                .filter_map(|a| {
+                    let id = a.get("id").and_then(|v| v.as_i64())?;
+                    let name = a.get("name").and_then(|v| v.as_str())?.trim().to_string();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let artist = a
+                        .pointer("/artist/name")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| {
+                            a.get("artists")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.get("name").and_then(|n| n.as_str()))
+                                        .collect::<Vec<_>>()
+                                        .join(" / ")
+                                })
+                                .unwrap_or_default()
+                        });
+                    let cover = a
+                        .get("picUrl")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let publish_time = fmt_unix_ms_date(
+                        a.get("publishTime").and_then(|v| v.as_i64()).unwrap_or(0),
+                    );
+                    Some(crate::models::OnlineAlbumItem {
+                        source: "netease".into(),
+                        id: id.to_string(),
+                        name,
+                        artist,
+                        cover,
+                        publish_time,
+                        song_count: a.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
+                    })
+                })
+                .collect();
+            let got = albums.len() as i64;
+            empty.total = total;
+            empty.has_more = got > 0 && (offset + got) < total;
+            empty.albums = albums;
+        }
+        "playlist" => {
+            let list = resp
+                .pointer("/result/playlists")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let total = resp
+                .pointer("/result/playlistCount")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(list.len() as i64);
+            let playlists: Vec<crate::models::OnlinePlaylistItem> = list
+                .into_iter()
+                .filter_map(|p| {
+                    let id = p.get("id").and_then(|v| v.as_i64())?;
+                    let name = p.get("name").and_then(|v| v.as_str())?.trim().to_string();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    Some(crate::models::OnlinePlaylistItem {
+                        source: "netease".into(),
+                        id: id.to_string(),
+                        name,
+                        creator: p
+                            .pointer("/creator/nickname")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        cover: p
+                            .get("coverImgUrl")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        track_count: p.get("trackCount").and_then(|v| v.as_i64()).unwrap_or(0),
+                        play_count: p.get("playCount").and_then(|v| v.as_i64()).unwrap_or(0),
+                        description: p
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .chars()
+                            .take(120)
+                            .collect(),
+                    })
+                })
+                .collect();
+            let got = playlists.len() as i64;
+            empty.total = total;
+            empty.has_more = got > 0 && (offset + got) < total;
+            empty.playlists = playlists;
+        }
+        "lyric" => {
+            let list = resp
+                .pointer("/result/songs")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let total = resp
+                .pointer("/result/songCount")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(list.len() as i64);
+            let mut songs = Vec::with_capacity(list.len());
+            let mut snippets = Vec::with_capacity(list.len());
+            for raw in list {
+                let snippet = if let Some(arr) = raw.get("lyrics").and_then(|v| v.as_array()) {
+                    let joined = arr
+                        .iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    crate::models::clean_lyric_snippet(&joined)
+                } else if let Some(txt) = raw.pointer("/lyrics/txt").and_then(|v| v.as_str()) {
+                    crate::models::clean_lyric_snippet(txt)
+                } else {
+                    String::new()
+                };
+                if let Ok(s) = serde_json::from_value::<NetSong>(raw) {
+                    songs.push(normalize_net_song(s));
+                    snippets.push(snippet);
+                }
+            }
+            enrich_covers(&mut songs, music_u);
+            let lyrics: Vec<NetLyricItem> = songs
+                .into_iter()
+                .zip(snippets)
+                .map(|(song, lyric_snippet)| NetLyricItem {
+                    song,
+                    lyric_snippet,
+                })
+                .collect();
+            let got = lyrics.len() as i64;
+            empty.total = total;
+            empty.has_more = got > 0 && (offset + got) < total;
+            empty.lyrics = lyrics;
+        }
+        _ => {}
+    }
+
+    Ok(empty)
+}
+
+/// 歌手热门歌曲（网易云 `/weapi/v1/artist/{id}`，返回前 50 首热门曲目）
+pub fn artist_tracks(artist_id: i64, music_u: Option<&str>) -> Result<NetCollectionDetail, String> {
+    let path = format!("/weapi/v1/artist/{artist_id}");
+    let resp = weapi_post(&path, r#"{"csrf_token":""}"#, music_u)?;
+    let code = resp.get("code").and_then(|c| c.as_i64()).unwrap_or(0);
+    if code != 200 {
+        return Err(if crate::i18n::is_en() {
+            format!("Failed to fetch NetEase artist tracks (code {code})")
+        } else {
+            format!("获取网易云歌手歌曲失败（code {code}）")
+        });
+    }
+    let name = resp
+        .pointer("/artist/name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let cover = resp
+        .pointer("/artist/picUrl")
+        .or_else(|| resp.pointer("/artist/img1v1Url"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut songs: Vec<NetSong> = resp
+        .get("hotSongs")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| serde_json::from_value::<NetSong>(x.clone()).ok())
+                .map(normalize_net_song)
+                .collect()
+        })
+        .unwrap_or_default();
+    enrich_covers(&mut songs, music_u);
+    Ok(NetCollectionDetail {
+        id: artist_id,
+        name,
+        cover,
+        subtitle: crate::i18n::pick("网易云歌手热门歌曲", "NetEase Artist Top Tracks").into(),
+        songs,
+    })
+}
+
+/// 专辑歌曲详情（网易云 `/weapi/v1/album/{id}`）
+pub fn album_tracks(album_id: i64, music_u: Option<&str>) -> Result<NetCollectionDetail, String> {
+    let path = format!("/weapi/v1/album/{album_id}");
+    let resp = weapi_post(&path, r#"{"csrf_token":""}"#, music_u)?;
+    let code = resp.get("code").and_then(|c| c.as_i64()).unwrap_or(0);
+    if code != 200 {
+        return Err(if crate::i18n::is_en() {
+            format!("Failed to fetch NetEase album tracks (code {code})")
+        } else {
+            format!("获取网易云专辑详情失败（code {code}）")
+        });
+    }
+    let name = resp
+        .pointer("/album/name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let cover = resp
+        .pointer("/album/picUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let artist = resp
+        .pointer("/album/artist/name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut songs: Vec<NetSong> = resp
+        .get("songs")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| serde_json::from_value::<NetSong>(x.clone()).ok())
+                .map(|mut s| {
+                    s = normalize_net_song(s);
+                    if s.al.name.is_empty() && !name.is_empty() {
+                        s.al.name = name.clone();
+                    }
+                    if s.al.pic_url.is_none() && !cover.is_empty() {
+                        s.al.pic_url = Some(cover.clone());
+                    }
+                    s
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    enrich_covers(&mut songs, music_u);
+    Ok(NetCollectionDetail {
+        id: album_id,
+        name,
+        cover,
+        subtitle: if artist.is_empty() {
+            crate::i18n::pick("网易云专辑", "NetEase Album").into()
+        } else {
+            artist
+        },
+        songs,
+    })
 }
 
 /// 按音质请求播放直链（weapi v1），按 level 取流并逐级回退。
