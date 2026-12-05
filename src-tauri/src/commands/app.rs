@@ -27,17 +27,46 @@ pub async fn enter_mini_mode(app: AppHandle) -> Result<(), String> {
             );
             let _ = db::set_setting(&conn, "main_prev_geom", &geom);
         }
+        let mini_size = {
+            let st = app.state::<AppState>();
+            let conn = st.db.lock();
+            db::get_setting(&conn, "mini_prev_size").and_then(|s| {
+                let p: Vec<f64> = s.split(',').filter_map(|v| v.parse().ok()).collect();
+                if p.len() == 2
+                    && p[0].is_finite()
+                    && p[1].is_finite()
+                    && (300.0..=1200.0).contains(&p[0])
+                    && (70.0..=900.0).contains(&p[1])
+                {
+                    Some((p[0], p[1]))
+                } else {
+                    None
+                }
+            })
+        };
+        let (mini_w, mini_h) = mini_size.unwrap_or((360.0, 118.0));
         let _ = w.set_min_size(Some(tauri::LogicalSize::new(300.0, 70.0)));
-        let _ = w.set_size(tauri::LogicalSize::new(360.0, 118.0));
+        let _ = w.set_size(tauri::LogicalSize::new(mini_w, mini_h));
         let _ = w.set_always_on_top(true);
     }
     Ok(())
 }
 
-/// 退出迷你小窗模式：还原为主窗口并恢复原尺寸位置
+/// 退出迷你小窗模式：保存迷你窗自定义尺寸，还原为主窗口并恢复原尺寸位置
 #[tauri::command]
 pub async fn exit_mini_mode(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("main") {
+        if let (Ok(size), Ok(sf)) = (w.inner_size(), w.scale_factor()) {
+            if sf > 0.0 {
+                let lw = (size.width as f64 / sf).round();
+                let lh = (size.height as f64 / sf).round();
+                if (300.0..=1200.0).contains(&lw) && (70.0..=900.0).contains(&lh) {
+                    let st = app.state::<AppState>();
+                    let conn = st.db.lock();
+                    let _ = db::set_setting(&conn, "mini_prev_size", &format!("{lw},{lh}"));
+                }
+            }
+        }
         let _ = w.set_always_on_top(false);
 
         let saved = {
