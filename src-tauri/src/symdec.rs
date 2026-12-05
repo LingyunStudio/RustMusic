@@ -65,17 +65,37 @@ impl SymphoniaSource {
 
     /// 流式打开（边下边播）：数据源是阻塞式"会生长的文件"读取器，
     /// 读取越过下载前沿时由读取器内部等待，解码逻辑与本地文件完全一致。
+    ///
+    /// 优先以非寻址增量流模式打开：B 站 DASH fMP4（`ftyp + moov + sidx + moof/mdat...`）
+    /// 与 faststart m4a 读完前几 KB 的 `moov` 即刻返回开播，避免 IsoMp4Reader 在可寻址模式下
+    /// 扫描全文件 atom 一直阻塞到 100% 下载完成；仅当 `moov` 位于文件尾部导致非寻址打开失败时，
+    /// 自动回退可寻址模式等待完整容器头。
     pub fn open_streaming(
         shared: std::sync::Arc<crate::streaming::StreamingDownload>,
         skip_ms: u64,
     ) -> Result<Self, String> {
-        let file = crate::streaming::StreamingFile::open(shared).map_err(|e| {
+        let unseekable = crate::streaming::StreamingFile::open_unseekable(std::sync::Arc::clone(
+            &shared,
+        ))
+        .map_err(|e| {
             crate::i18n::pick(
                 format!("打开下载缓存失败: {e}"),
                 format!("Failed to open download cache: {e}"),
             )
         })?;
-        Self::open_source(Box::new(file), "", skip_ms)
+        match Self::open_source(Box::new(unseekable), "", skip_ms) {
+            Ok(src) => Ok(src),
+            Err(_) => {
+                // 回退：例如 moov 在尾部的非 faststart m4a，允许 seek 等待文件尾部 moov
+                let seekable = crate::streaming::StreamingFile::open(shared).map_err(|e| {
+                    crate::i18n::pick(
+                        format!("打开下载缓存失败: {e}"),
+                        format!("Failed to open download cache: {e}"),
+                    )
+                })?;
+                Self::open_source(Box::new(seekable), "", skip_ms)
+            }
+        }
     }
 
     fn open_source(src: Box<dyn MediaSource>, ext: &str, skip_ms: u64) -> Result<Self, String> {

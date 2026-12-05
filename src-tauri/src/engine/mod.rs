@@ -1,6 +1,6 @@
 //! 音频引擎：播放核心（共享模式播放链、seek 重建、音量/倍速、状态事件与 SMTC 同步）。
 //! 输出设备管理见 output.rs，WASAPI 独占会话见 exclusive.rs，在线缓存/边下边播见 cache.rs。
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -108,8 +108,8 @@ pub struct Engine {
     speed: Arc<AtomicU32>,
     play_seq: AtomicU64,
     want_url: Arc<RwLock<Option<String>>>,
-    /// 正在后台下载的 URL 集合，防止同一 URL 并发下载写坏缓存文件
-    downloading: RwLock<HashSet<String>>,
+    /// 正在后台下载的缓存键 → 共享流状态，防止并发写坏 .part，且切回正在缓存中的曲目时可立即流式接管
+    downloading: RwLock<HashMap<String, Arc<crate::streaming::StreamingDownload>>>,
     downloads_dir: RwLock<PathBuf>,
     /// 缓存上限（字节），0 = 不限制；下载完成后超限即 LRU 清理
     cache_limit: AtomicU64,
@@ -180,7 +180,7 @@ impl Engine {
             speed: Arc::new(AtomicU32::new(speed.to_bits())),
             play_seq: AtomicU64::new(0),
             want_url: Arc::new(RwLock::new(None)),
-            downloading: RwLock::new(HashSet::new()),
+            downloading: RwLock::new(HashMap::new()),
             downloads_dir: RwLock::new(downloads_dir),
             cache_limit: AtomicU64::new(cache_limit),
             smtc,
