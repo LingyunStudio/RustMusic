@@ -13,6 +13,7 @@ import {
   extractPalette,
   fetchRemoteCover,
   getCachedRemoteCover,
+  isRemoteCover,
   lyricAdaptiveColors,
   lyricLineProgress,
 } from "../utils";
@@ -241,7 +242,7 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
   }, [syncedLines, playing]);
 
   const rawCover = current?.cover ?? "";
-  const isRemote = rawCover.startsWith("http://") || rawCover.startsWith("https://");
+  const isRemote = isRemoteCover(rawCover);
   const [remoteLocal, setRemoteLocal] = useState<string | null>(() =>
     isRemote && rawCover ? getCachedRemoteCover(rawCover) : null
   );
@@ -392,7 +393,7 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
           {tr("正在播放", "NOW PLAYING")}
         </span>
         {isLiquid ? (
-          <div className="flex items-center gap-1.5 px-2 py-1 rounded-full liquid-dock shadow-lg">
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-full liquid-card shadow-lg">
             <button
               className="btn-ghost w-9 h-9 !rounded-full"
               onClick={() => toggleFullscreen()}
@@ -486,19 +487,24 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
               {current.kind === "netease" && current.nid != null && (
                 <button
                   className="btn-ghost w-8 h-8 !rounded-full glass"
-                  onClick={() =>
-                    toggleLikeOnline({
-                      kind: "netease",
-                      id: current.nid!,
-                      name: current.title,
-                      artist: current.artist,
-                      album: current.album,
-                      cover: current.cover,
-                      durationMs: current.durationMs,
-                      mediaMid: "",
-                      vip: false,
-                    })
-                  }
+                  onClick={() => {
+                    const nid = current.nid!;
+                    if (!savedOnline[`netease-${nid}`] && neteaseLiked[nid]) {
+                      neteaseToggleLike(nid);
+                    } else {
+                      toggleLikeOnline({
+                        kind: "netease",
+                        id: nid,
+                        name: current.title,
+                        artist: current.artist,
+                        album: current.album,
+                        cover: current.cover,
+                        durationMs: current.durationMs,
+                        mediaMid: "",
+                        vip: false,
+                      });
+                    }
+                  }}
                 >
                   <Heart
                     size={16}

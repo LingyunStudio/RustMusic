@@ -34,6 +34,8 @@ export const api = {
     invoke<void>("set_output_device", { name }),
   fxSetEnabled: (enabled: boolean) =>
     invoke<void>("fx_set_enabled", { enabled }),
+  sleepTimerSet: (deadlineMs: number) =>
+    invoke<void>("sleep_timer_set", { deadlineMs }),
   dropPaths: (paths: string[]) => invoke<DropResult>("drop_paths", { paths }),
   getLyrics: (trackId: number) => invoke<LyricsPayload>("get_lyrics", { trackId }),
   searchLocalLyricCandidates: (
@@ -157,6 +159,10 @@ export const api = {
       keyword,
       offset,
     }),
+  neteaseSearchSuggest: (keyword: string) =>
+    invoke<import("./types").OnlineSearchSuggest>("netease_search_suggest", {
+      keyword,
+    }),
   neteaseSearchTyped: (
     keyword: string,
     searchType: import("./types").OnlineSearchCategory,
@@ -194,6 +200,10 @@ export const api = {
   neteaseLyric: (id: number) => invoke<LyricsPayload>("netease_lyric", { id }),
   qqSearch: (keyword: string, page: number) =>
     invoke<{ songs: QqSong[] }>("qq_search", { keyword, page }),
+  qqSearchSuggest: (keyword: string) =>
+    invoke<import("./types").OnlineSearchSuggest>("qq_search_suggest", {
+      keyword,
+    }),
   qqSearchTyped: (
     keyword: string,
     searchType: import("./types").OnlineSearchCategory,
@@ -239,6 +249,10 @@ export const api = {
   qqLyric: (songmid: string) => invoke<LyricsPayload>("qq_lyric", { songmid }),
   kugouSearch: (keyword: string, page: number) =>
     invoke<{ songs: import("./types").KgSong[] }>("kugou_search", { keyword, page }),
+  kugouSearchSuggest: (keyword: string) =>
+    invoke<import("./types").OnlineSearchSuggest>("kugou_search_suggest", {
+      keyword,
+    }),
   kugouSearchTyped: (
     keyword: string,
     searchType: import("./types").OnlineSearchCategory,
@@ -427,8 +441,10 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   extractCoverPalette: (url: string) => invoke<string[]>("extract_cover_palette", { url }),
   assetScopeAllow: (path: string) => invoke<void>("asset_scope_allow", { path }),
-  /** 皮肤图片的展示用压缩副本（≤1920px；动图/小图原样返回，失败回退原路径） */
+  /** 皮肤图片的展示用压缩副本（≤1920px；全部落盘到 $APPDATA/skins 保证重启不 403） */
   prepareSkinImage: (path: string) => invoke<string>("prepare_skin_image", { path }),
+  /** 移除自定义壁纸时清理 $APPDATA/skins 中的副本 */
+  removeSkinImage: (path: string) => invoke<void>("remove_skin_image", { path }),
   navidromeSave: (server: string, username: string, password: string) =>
     invoke<void>("navidrome_save", { req: { server, username, password } }),
   navidromeAlbums: (server: string, username: string) =>
@@ -498,8 +514,14 @@ export const api = {
     ),
   desktopLyricsOpen: () => invoke<void>("desktop_lyrics_open"),
   desktopLyricsClose: () => invoke<void>("desktop_lyrics_close"),
+  dlyricsSetState: (payload: Record<string, unknown>) =>
+    invoke<void>("dlyrics_set_state", { payload }),
+  dlyricsGetState: () => invoke<Record<string, unknown>>("dlyrics_get_state"),
+  dlyricsMediaControl: (action: string) =>
+    invoke<void>("dlyrics_media_control", { action }),
   enterMiniMode: () => invoke<void>("enter_mini_mode"),
   exitMiniMode: () => invoke<void>("exit_mini_mode"),
+  trimMemory: () => invoke<void>("trim_memory"),
   /** 菜单栏歌词（Linux）：当前行写入运行时文件，GNOME 扩展轮询显示。
    *  color 为空 = 顶栏主题默认色 */
   dlyricsMenubarLine: (line: string, color: string) =>

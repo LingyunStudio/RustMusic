@@ -26,8 +26,10 @@ fn decrypt_krc(content_b64: &str) -> Result<String, String> {
         .enumerate()
         .map(|(i, b)| b ^ KEY[i % KEY.len()])
         .collect();
+    const MAX_KRC_BYTES: u64 = 4 * 1024 * 1024;
     let mut out = String::new();
     ZlibDecoder::new(xored.as_slice())
+        .take(MAX_KRC_BYTES + 1)
         .read_to_string(&mut out)
         .map_err(|e| {
             crate::i18n::pick(
@@ -35,6 +37,9 @@ fn decrypt_krc(content_b64: &str) -> Result<String, String> {
                 format!("KRC decompression failed: {e}"),
             )
         })?;
+    if out.len() as u64 > MAX_KRC_BYTES {
+        return Err(crate::i18n::pick("KRC 歌词体积异常，已拒绝解析", "KRC lyric payload too large").into());
+    }
     Ok(out)
 }
 

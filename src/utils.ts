@@ -655,6 +655,16 @@ export function lyricAdaptiveColors(
   return { vars, scrim, baseBg, mesh, blobs };
 }
 
+/** 判断是否为需经后端拉取落盘的远程封面（含逻辑 Navidrome `nd-cover://` URI） */
+export function isRemoteCover(src?: string | null): boolean {
+  return (
+    !!src &&
+    (src.startsWith("http://") ||
+      src.startsWith("https://") ||
+      src.startsWith("nd-cover://"))
+  );
+}
+
 /** 远程封面 URL → 后端落盘路径的进程内 LRU 缓存（Promise 复用 + 同步命中表，防重复下载与滚动闪烁；
  *  失败结果自动驱逐不永久缓存，容量上限 600 防内存泄漏）。 */
 const REMOTE_COVER_CACHE_MAX = 600;
@@ -663,6 +673,18 @@ const remoteCoverResolved = new Map<string, string>();
 
 export function getCachedRemoteCover(url: string): string | null {
   return remoteCoverResolved.get(url) ?? null;
+}
+
+/** 驱逐单个失效的远程封面缓存（缓存目录清空/LRU 回收后允许自愈重下） */
+export function evictRemoteCover(url: string): void {
+  remoteCoverCache.delete(url);
+  remoteCoverResolved.delete(url);
+}
+
+/** 清空全部远程封面内存缓存（用户清空缓存或切换缓存目录时调用） */
+export function clearRemoteCoverCache(): void {
+  remoteCoverCache.clear();
+  remoteCoverResolved.clear();
 }
 
 export function fetchRemoteCover(

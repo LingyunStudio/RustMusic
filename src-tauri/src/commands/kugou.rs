@@ -110,6 +110,13 @@ pub async fn kugou_search(keyword: String, page: Option<i64>) -> Result<serde_js
 }
 
 #[tauri::command]
+pub async fn kugou_search_suggest(
+    keyword: String,
+) -> Result<crate::models::OnlineSearchSuggest, String> {
+    super::blocking(move || crate::kugou::search_suggest(&keyword)).await
+}
+
+#[tauri::command]
 pub async fn kugou_search_typed(
     keyword: String,
     search_type: String,

@@ -185,7 +185,13 @@ export default function Sidebar() {
             return (
               <button
                 key={key}
-                onClick={() => setView(key)}
+                onClick={() => {
+                  if (active && (key === "netease" || key === "qq" || key === "kugou")) {
+                    useStore.getState().resetOnlineView(key);
+                  } else {
+                    setView(key);
+                  }
+                }}
                 className={
                   isSkeuo
                     ? `nav-item relative h-10 pl-3.5 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] transition-all duration-150 ${
@@ -375,6 +381,9 @@ export default function Sidebar() {
         </div>
 
         <div className="flex flex-col gap-1">
+          {/* 独立包裹歌单行容器，确保 useDragList 仅测量歌单子元素，不被下方分隔线与钉选目录干扰 */}
+          {playlists.length > 0 && (
+          <div className="flex flex-col gap-1">
           {playlists.map((p, i) => {
             const active = view === "playlist" && viewParam === p.id;
             const checked = batchMode && batchSel.has(p.id);
@@ -477,6 +486,8 @@ export default function Sidebar() {
               </div>
             );
           })}
+          </div>
+          )}
           {!playlists.length && !pinnedFolders.length && (
             <button
               onClick={() => setPlModalOpen(true)}

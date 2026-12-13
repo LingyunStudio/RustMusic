@@ -11,6 +11,12 @@
 
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { tr } from "./i18n";
+import xmasNightImg from "./assets/skins/xmas-night.jpg";
+import xmasNightThumb from "./assets/skins/xmas-night-thumb.jpg";
+import xmasHearthImg from "./assets/skins/xmas-hearth.jpg";
+import xmasHearthThumb from "./assets/skins/xmas-hearth-thumb.jpg";
+
+export type SkinTextTone = "auto" | "light" | "dark";
 
 export interface Skin {
   key: string;
@@ -19,7 +25,11 @@ export interface Skin {
   desc: string;
   descEn: string;
   /** 完整 SVG 源码（单引号属性，无文字，纯矢量场景） */
-  svg: string;
+  svg?: string;
+  /** 高清插画位图 URL（用于精细写实/手绘壁纸皮肤） */
+  img?: string;
+  /** 皮肤选择器预览缩略图 URL（避免弹窗一次性解码多张高清大图） */
+  thumb?: string;
   /** 音频律动基座版（可选）：律动层接管动态元素后背景退化的静态底座。
    *  无此字段的皮肤不支持音频律动 */
   svgCalm?: string;
@@ -601,7 +611,7 @@ const lightScrim = (a1: number, a2: number) =>
   `linear-gradient(180deg, rgba(252,252,254,${a1}) 0%, rgba(252,252,254,${a2}) 100%)`;
 
 export const SKINS: Skin[] = [
-  // 每套皮肤按自身明暗分布单独调纱：深色场景轻压暗+重提亮，明亮场景反之
+  // 每套皮肤按自身明暗分布单独调双主题纱：严格遵循深色/浅色主题，保证文字高对比度可读
   {
     key: "starry", name: "星夜", nameEn: "Starry Night", desc: "静谧深蓝 · 山月相伴", descEn: "Deep indigo sky · Moonlit peaks", svg: STARRY,
     scrimDark: darkScrim(0.1, 0.24, 0.38), scrimLight: lightScrim(0.74, 0.82),
@@ -655,6 +665,16 @@ export const SKINS: Skin[] = [
     svgCalm: VINYL_CALM,
     scrimDark: darkScrim(0.12, 0.26, 0.4), scrimLight: lightScrim(0.74, 0.84),
   },
+  {
+    key: "xmas-night", name: "圣诞夜", nameEn: "Christmas Eve", desc: "冬夜雪村 · 圣诞树与麋鹿雪橇", descEn: "Snowy village · Christmas tree & sleigh",
+    img: xmasNightImg, thumb: xmasNightThumb,
+    scrimDark: darkScrim(0.18, 0.32, 0.46), scrimLight: lightScrim(0.68, 0.78),
+  },
+  {
+    key: "xmas-hearth", name: "暖冬壁炉", nameEn: "Yule Hearth", desc: "烛火红丝绒 · 雪窗与壁炉暖光", descEn: "Candlelit velvet · Snowy window & hearth",
+    img: xmasHearthImg, thumb: xmasHearthThumb,
+    scrimDark: darkScrim(0.1, 0.24, 0.38), scrimLight: lightScrim(0.72, 0.82),
+  },
 ];
 
 export function skinName(s: Skin): string {
@@ -666,11 +686,66 @@ export function skinDesc(s: Skin): string {
 }
 
 const SKIN_KEY = "rustmusic.skin";
+const BUILTIN_ALPHA_KEY = "rustmusic.skin.opacity.v4";
+const BUILTIN_TEXT_KEY = "rustmusic.skin.text";
 export const DEFAULT_SKIN = "default";
+export const DEFAULT_SKIN_OPACITY = 70;
 
 const URI_CACHE = new Map<string, string>();
 
-/** 皮肤背景的 data URI；默认皮肤返回 null（走内置渐变氛围）。
+/** 读取自带皮肤透明度（0~100，默认 70，向上更通透清晰、向下更柔和淡雅） */
+export function loadSkinOpacity(): number {
+  const raw = localStorage.getItem(BUILTIN_ALPHA_KEY);
+  if (raw == null) return DEFAULT_SKIN_OPACITY;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : DEFAULT_SKIN_OPACITY;
+}
+
+/** 保存并立即应用自带皮肤透明度 */
+export function saveSkinOpacity(v: number) {
+  const clamped = Math.max(0, Math.min(100, Math.round(v)));
+  localStorage.setItem(BUILTIN_ALPHA_KEY, String(clamped));
+  applySkinOpacityVars(clamped);
+}
+
+/** 读取自带皮肤文字色系（auto = 跟随当前深/浅主题默认适配，light/dark 仅覆盖文字色，不改变主题明暗） */
+export function loadSkinTextTone(): SkinTextTone {
+  const raw = localStorage.getItem(BUILTIN_TEXT_KEY);
+  return raw === "light" || raw === "dark" ? raw : "auto";
+}
+
+export function saveSkinTextTone(t: SkinTextTone) {
+  localStorage.setItem(BUILTIN_TEXT_KEY, t);
+  applyBuiltinTextTone(t);
+}
+
+function applyBuiltinTextTone(t = loadSkinTextTone()) {
+  if (t === "light" || t === "dark") {
+    document.documentElement.dataset.customText = t;
+  } else {
+    delete document.documentElement.dataset.customText;
+  }
+}
+
+/**
+ * 安全透明度映射（0~100，默认 70，严格保持深色/浅色主题不变）：
+ * - 壁纸本体透明度 --skin-img-opacity：0%→0.15，70%（默认）→0.745，100%→1.00；
+ * - 主题纱透明度 --skin-scrim-opacity：0%~70% 保持 1.00，70%~100% 温和放松至 0.78，
+ *   让 100% 更清晰通透的同时始终守住深/浅色主题的文字对比度底线。
+ */
+export function applySkinOpacityVars(v: number) {
+  const clamped = Math.max(0, Math.min(100, v));
+  const root = document.documentElement.style;
+  const imgOpacity = 0.15 + (clamped / 100) * 0.85;
+  const scrimOpacity =
+    clamped <= DEFAULT_SKIN_OPACITY
+      ? 1
+      : 1 - ((clamped - DEFAULT_SKIN_OPACITY) / (100 - DEFAULT_SKIN_OPACITY)) * 0.22;
+  root.setProperty("--skin-img-opacity", imgOpacity.toFixed(3));
+  root.setProperty("--skin-scrim-opacity", scrimOpacity.toFixed(3));
+}
+
+/** 皮肤背景的 data/asset URI；默认皮肤返回 null（走内置渐变氛围）。
  *  calm=true 时若皮肤提供音频律动基座版则改用之（动态元素交由律动层） */
 export function skinUri(key: string, calm = false): string | null {
   if (key === CUSTOM_SKIN) {
@@ -684,27 +759,44 @@ export function skinUri(key: string, calm = false): string | null {
   if (cached) return cached;
   const skin = SKINS.find((s) => s.key === key);
   if (!skin) return null;
+  if (skin.img) {
+    const uri = `url("${skin.img}")`;
+    URI_CACHE.set(cacheKey, uri);
+    return uri;
+  }
   const svg = calm && skin.svgCalm ? skin.svgCalm : skin.svg;
+  if (!svg) return null;
   const uri = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   URI_CACHE.set(cacheKey, uri);
   return uri;
 }
 
-export function applySkin(key: string, calm = false) {
+/** 皮肤选择器缩略图 URI（位图皮肤优先返回轻量缩略图，SVG 皮肤复用 data URI） */
+export function skinThumbUri(key: string): string | null {
+  const skin = SKINS.find((s) => s.key === key);
+  if (skin?.thumb) return `url("${skin.thumb}")`;
+  return skinUri(key);
+}
+
+export function applySkin(key: string, calm = skinSupportsFx(key)) {
   const root = document.documentElement.style;
   const uri = skinUri(key, calm);
   if (uri) {
     root.setProperty("--skin-url", uri);
+    root.removeProperty("--skin-scrim");
+    root.removeProperty("--skin-glass-a");
+    root.removeProperty("--skin-bar-a");
+    root.removeProperty("--skin-blur");
+    root.removeProperty("--skin-shadow-a");
+    root.removeProperty("--skin-veil");
+    delete document.documentElement.dataset.skinTone;
     if (key === CUSTOM_SKIN) {
-      // 自定义图片：填充方式/纱强度/文字色系全部来自用户设置
       applyCustomSkinVars();
     } else {
-      // 切回内置皮肤：清掉自定义皮肤的填充/透明度/文字色系残留
       root.removeProperty("--skin-fill");
       root.removeProperty("--skin-repeat");
-      root.removeProperty("--skin-img-opacity");
-      delete document.documentElement.dataset.customText;
-      // 每套皮肤各自的双主题纱：CSS 按 html[data-theme] 取用对应的一份
+      applySkinOpacityVars(loadSkinOpacity());
+      applyBuiltinTextTone();
       const skin = SKINS.find((s) => s.key === key);
       if (skin) {
         root.setProperty("--skin-scrim-dark", skin.scrimDark);
@@ -713,17 +805,22 @@ export function applySkin(key: string, calm = false) {
     }
   } else {
     root.removeProperty("--skin-url");
+    root.removeProperty("--skin-scrim");
     root.removeProperty("--skin-scrim-dark");
     root.removeProperty("--skin-scrim-light");
+    root.removeProperty("--skin-scrim-opacity");
     root.removeProperty("--skin-fill");
     root.removeProperty("--skin-repeat");
     root.removeProperty("--skin-img-opacity");
+    root.removeProperty("--skin-glass-a");
+    root.removeProperty("--skin-bar-a");
+    root.removeProperty("--skin-blur");
+    root.removeProperty("--skin-shadow-a");
+    root.removeProperty("--skin-veil");
+    delete document.documentElement.dataset.skinTone;
     delete document.documentElement.dataset.customText;
   }
-  // data-skin 标记：CSS 据此切换玻璃/播放条的透明度档位——皮肤启用时
-  // 内容大卡片与播放条更透、磨砂更轻，壁纸左右透出一致（默认皮肤不变）
   document.documentElement.dataset.skin = uri ? "on" : "off";
-  // 皮肤键也挂到根元素：CSS 按皮肤×主题组合细分文字三阶色
   if (uri) {
     document.documentElement.dataset.skinKey = key;
   } else {
@@ -742,6 +839,19 @@ export function skinSupportsFx(key: string): boolean {
 
 export function saveSkin(key: string) {
   localStorage.setItem(SKIN_KEY, key);
+}
+
+/** 清理未激活皮肤的 SVG data URI 缓存（防止打开皮肤选择器/频繁切皮肤后常驻十余份大图字符串） */
+export function pruneSkinUriCache(activeKey?: string) {
+  if (!activeKey || activeKey === DEFAULT_SKIN || activeKey === CUSTOM_SKIN) {
+    URI_CACHE.clear();
+    return;
+  }
+  for (const k of Array.from(URI_CACHE.keys())) {
+    if (k !== activeKey && k !== `${activeKey}|calm`) {
+      URI_CACHE.delete(k);
+    }
+  }
 }
 
 // ---------- 自定义图片皮肤 ----------
@@ -767,8 +877,8 @@ export interface CustomSkinSettings {
 export function loadCustomSkinSettings(): CustomSkinSettings {
   return {
     fill: (localStorage.getItem(CUSTOM_FILL_KEY) as CustomFill) || "cover",
-    scrim: Number(localStorage.getItem(CUSTOM_ALPHA_KEY) ?? "70"),
-    text: (localStorage.getItem(CUSTOM_TEXT_KEY) as "auto" | "light" | "dark") || "auto",
+    scrim: Number(localStorage.getItem(CUSTOM_ALPHA_KEY) ?? String(DEFAULT_SKIN_OPACITY)),
+    text: (localStorage.getItem(CUSTOM_TEXT_KEY) as SkinTextTone) || "auto",
   };
 }
 
@@ -786,7 +896,7 @@ const FILL_CSS: Record<CustomFill, [string, string]> = {
   tile: ["auto", "repeat"],
 };
 
-/** 应用自定义皮肤的填充/纱强度/文字色系（改设置后即时调用） */
+/** 应用自定义皮肤的填充/透明度/文字色系（严格保留深色/浅色主题明暗） */
 export function applyCustomSkinVars() {
   const s = loadCustomSkinSettings();
   if (!activeCustomImage()) return;
@@ -794,18 +904,14 @@ export function applyCustomSkinVars() {
   const [size, repeat] = FILL_CSS[s.fill] ?? FILL_CSS.cover;
   root.setProperty("--skin-fill", size);
   root.setProperty("--skin-repeat", repeat);
-  // 透明度滑杆直接控制图片可见度：100 = 完整显示，0 = 隐约可见。
-  // 旧映射（纱强度 0→85% 不透明）会把图片完全盖没，观感即"背景消失"
-  const imgOpacity = 0.2 + (s.scrim / 100) * 0.8;
-  root.setProperty("--skin-img-opacity", imgOpacity.toFixed(3));
-  // 纱固定中等强度：保证文字可读，不再随滑杆变化
+  applySkinOpacityVars(s.scrim);
   root.setProperty(
     "--skin-scrim-dark",
     "linear-gradient(180deg, rgba(12,10,18,0.3) 0%, rgba(12,10,18,0.48) 100%)"
   );
   root.setProperty(
     "--skin-scrim-light",
-    "linear-gradient(180deg, rgba(252,252,254,0.28) 0%, rgba(252,252,254,0.45) 100%)"
+    "linear-gradient(180deg, rgba(252,252,254,0.34) 0%, rgba(252,252,254,0.5) 100%)"
   );
   if (s.text !== "auto") {
     document.documentElement.dataset.customText = s.text;

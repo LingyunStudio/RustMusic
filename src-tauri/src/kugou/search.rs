@@ -18,6 +18,99 @@ pub fn search(keyword: &str, page: i64) -> Result<Vec<KgSong>, String> {
     Ok(songs)
 }
 
+/// 酷狗搜索联想建议（searchtip.kugou.com 主通道 + msearchcdn cmd=302 兜底，3.5s 短超时）
+pub fn search_suggest(keyword: &str) -> Result<crate::models::OnlineSearchSuggest, String> {
+    use crate::models::{OnlineSearchSuggest, OnlineSuggestItem};
+    let kw = keyword.trim();
+    if kw.is_empty() {
+        return Ok(OnlineSearchSuggest {
+            source: "kugou".into(),
+            keyword: String::new(),
+            items: vec![],
+        });
+    }
+    let mut items: Vec<OnlineSuggestItem> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let push_kw = |items: &mut Vec<OnlineSuggestItem>,
+                   seen: &mut std::collections::HashSet<String>,
+                   text: &str| {
+        let t = text.trim();
+        if t.is_empty() {
+            return;
+        }
+        if seen.insert(t.to_lowercase()) {
+            items.push(OnlineSuggestItem {
+                kind: "keyword".into(),
+                text: t.to_string(),
+                subtitle: String::new(),
+                id: String::new(),
+                cover: String::new(),
+            });
+        }
+    };
+
+    let enc = form_encode(kw);
+    let url1 = format!(
+        "https://searchtip.kugou.com/getSearchTip?MusicTipCount=10&MVTipCount=0&albumcount=0&keyword={enc}"
+    );
+    if let Ok(resp) = crate::net::shared_agent()
+        .get(&url1)
+        .set("User-Agent", UA)
+        .set("Referer", "https://www.kugou.com/")
+        .timeout(Duration::from_millis(3500))
+        .call()
+    {
+        if let Ok(text) = resp.into_string() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(groups) = v.get("data").and_then(|x| x.as_array()) {
+                    for g in groups {
+                        if let Some(recs) = g.get("RecordDatas").and_then(|x| x.as_array()) {
+                            for r in recs {
+                                if items.len() >= 10 {
+                                    break;
+                                }
+                                if let Some(hint) = r.get("HintInfo").and_then(|x| x.as_str()) {
+                                    push_kw(&mut items, &mut seen, hint);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if items.is_empty() {
+        let url2 = format!(
+            "https://msearchcdn.kugou.com/new/app/i/search.php?cmd=302&keyword={enc}"
+        );
+        if let Ok(resp) = crate::net::shared_agent()
+            .get(&url2)
+            .set("User-Agent", UA)
+            .timeout(Duration::from_millis(3500))
+            .call()
+        {
+            if let Ok(text) = resp.into_string() {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let Some(arr) = v.get("data").and_then(|x| x.as_array()) {
+                        for r in arr.iter().take(10) {
+                            if let Some(hint) = r.get("keyword").and_then(|x| x.as_str()) {
+                                push_kw(&mut items, &mut seen, hint);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(OnlineSearchSuggest {
+        source: "kugou".into(),
+        keyword: kw.to_string(),
+        items,
+    })
+}
+
 /// 存档行（最近播放/收藏/歌单）只落库了 128 hash：按"标题+歌手"反查补齐
 /// 各档，已有值保持不变（engine/commands 的 HQ/无损取链前置步骤）。
 /// artist 为空时仅用标题——同名翻唱可能导致匹配不到原曲，调用方应尽量传入

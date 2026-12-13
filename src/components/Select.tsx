@@ -22,6 +22,7 @@ export function Select<T extends string | number>({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(-1);
   const [pos, setPos] = useState({ left: 0, top: 0, width: 0 });
   const btnRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
@@ -46,11 +47,15 @@ export function Select<T extends string | number>({
 
   const toggle = () => {
     if (disabled) return;
-    if (!open) updatePos();
+    if (!open) {
+      updatePos();
+      const idx = options.findIndex((o) => o.value === value);
+      setActiveIdx(idx >= 0 ? idx : 0);
+    }
     setOpen((v) => !v);
   };
 
-  // 点击外部收起
+  // 点击外部收起 + 键盘导航（Esc / ↑ / ↓ / Enter）
   useEffect(() => {
     if (!open) return;
     const onDocDown = (e: MouseEvent) => {
@@ -58,17 +63,44 @@ export function Select<T extends string | number>({
       if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
       setOpen(false);
     };
-    const onScroll = () => updatePos();
+    const onScroll = (e: Event) => {
+      // 忽略下拉弹层自身的滚动事件，避免每帧触发重算布局
+      if (popRef.current?.contains(e.target as Node)) return;
+      updatePos();
+    };
     const onResize = () => updatePos();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(false);
+        btnRef.current?.focus();
+      } else if (e.key === "ArrowDown" && options.length > 0) {
+        e.preventDefault();
+        setActiveIdx((i) => (i + 1) % options.length);
+      } else if (e.key === "ArrowUp" && options.length > 0) {
+        e.preventDefault();
+        setActiveIdx((i) => (i <= 0 ? options.length - 1 : i - 1));
+      } else if (e.key === "Enter") {
+        const picked = options[activeIdx];
+        if (picked) {
+          e.preventDefault();
+          onChange(picked.value);
+          setOpen(false);
+          btnRef.current?.focus();
+        }
+      }
+    };
     window.addEventListener("mousedown", onDocDown);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("mousedown", onDocDown);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, options.length]);
+  }, [open, options, activeIdx, onChange]);
 
   return (
     <>
@@ -80,8 +112,8 @@ export function Select<T extends string | number>({
         onClick={toggle}
         className={
           isLiquid
-            ? `h-9 rounded-xl liquid-input pl-3 pr-3 text-[12.5px] text-[var(--ink)] outline-none flex items-center justify-between gap-2 text-left transition-all hover:border-[var(--liquid-glass-border-specular)] disabled:opacity-60 cursor-pointer ${className}`
-            : `h-9 rounded-lg bg-[var(--glass-bg-strong)] border border-[var(--line)] pl-2.5 pr-3 text-[12.5px] text-[var(--ink)] outline-none flex items-center justify-between gap-2 text-left transition-colors hover:border-[var(--ink-3)] disabled:opacity-60 ${className}`
+            ? `select-trigger h-9 rounded-xl liquid-input pl-3 pr-3 text-[12.5px] text-[var(--ink)] outline-none flex items-center justify-between gap-2 text-left transition-all hover:border-[var(--liquid-glass-border-specular)] disabled:opacity-60 cursor-pointer ${className}`
+            : `select-trigger h-9 rounded-lg bg-[var(--glass-bg-strong)] border border-[var(--line)] pl-2.5 pr-3 text-[12.5px] text-[var(--ink)] outline-none flex items-center justify-between gap-2 text-left transition-colors hover:border-[var(--ink-3)] disabled:opacity-60 cursor-pointer ${className}`
         }
       >
         <span className="truncate">{selected?.label ?? ""}</span>
@@ -101,20 +133,24 @@ export function Select<T extends string | number>({
             style={{ left: pos.left, top: pos.top, width: pos.width, maxHeight: 260 }}
             onMouseDown={(e) => e.stopPropagation()}
           >
-            {options.map((o) => {
+            {options.map((o, idx) => {
               const active = o.value === value;
+              const focused = idx === activeIdx;
               return (
                 <button
                   key={String(o.value)}
                   type="button"
+                  onMouseEnter={() => setActiveIdx(idx)}
                   onClick={() => {
                     onChange(o.value);
                     setOpen(false);
                   }}
-                  className={`w-full h-8 px-2.5 rounded-lg flex items-center text-[12.5px] text-left transition-colors truncate ${
+                  className={`select-option w-full h-8 px-2.5 rounded-lg flex items-center text-[12.5px] text-left transition-colors truncate ${
                     active
                       ? "text-[var(--accent-strong)] font-semibold bg-[var(--accent-weak)]"
-                      : "text-[var(--ink)] hover:bg-[var(--shade-strong)]"
+                      : focused
+                        ? "text-[var(--ink)] bg-[var(--shade-strong)]"
+                        : "text-[var(--ink)] hover:bg-[var(--shade-strong)]"
                   }`}
                   title={o.label}
                 >

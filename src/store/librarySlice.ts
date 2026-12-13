@@ -54,16 +54,18 @@ export const createLibrarySlice: StateCreator<Store, [], [], Fields> = (set, get
     const t = get().tracks.find((x) => x.id === id);
     if (!t) return;
     const liked = !t.liked;
-    const apply = (v: boolean) =>
+    const prevLikedAt = t.likedAt;
+    const nextLikedAt = liked ? Math.floor(Date.now() / 1000) : 0;
+    const apply = (v: boolean, at: number) =>
       set((s) => ({
-        tracks: s.tracks.map((x) => (x.id === id ? { ...x, liked: v } : x)),
+        tracks: s.tracks.map((x) => (x.id === id ? { ...x, liked: v, likedAt: at } : x)),
         current:
           s.current && s.current.id === id ? { ...s.current, liked: v } : s.current,
       }));
-    apply(liked);
+    apply(liked, nextLikedAt);
     api.likeTrack(id, liked).catch(() => {
       // 失败回滚，避免 UI 与数据库状态不一致（重启后状态跳回）
-      apply(!liked);
+      apply(!liked, prevLikedAt);
       get().toast(tr("喜欢状态同步失败", "Failed to sync favorite state"), "error");
     });
   },

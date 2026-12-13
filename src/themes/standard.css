@@ -327,9 +327,8 @@ html[data-ui="standard"] .glass-sheen {
 }
 
 /* ---------- 皮肤启用时（html[data-skin="on"]）----------
-   壁纸可读性由每套皮肤各自的双主题纱保证；玻璃底色按主题加一层
-   轻薄 veil 提供局部对比（深色场景几乎无感，明亮场景补足文字对比），
-   整体仍远比默认皮肤透明 */
+   严格保持深色/浅色主题各自的面板明暗，壁纸可读性由每套皮肤各自的双主题纱与
+   轻薄玻璃底色共同保证；高透明度下通过微文字保护阴影增强前景可读性 */
 
 html[data-ui="standard"][data-skin="on"] {
   --glass-bg: rgba(16, 13, 22, 0.16);
@@ -347,20 +346,11 @@ html[data-ui="standard"][data-skin="on"] .glass {
   -webkit-backdrop-filter: blur(9px) saturate(1.12);
 }
 
-/* 皮肤启用时歌词未唱行跟随各皮肤适配后的 --ink-3（与上方注释意图一致；
-   不加此规则时 :root 的固定值会在取色失败的白底浅色场景下几乎不可见） */
 html[data-ui="standard"][data-skin="on"] {
   --lyric-dim: var(--ink-3);
 }
 
-/* ---------- 皮肤 × 主题 文字适配 ----------
-   各壁纸明暗差异大：按皮肤键分别校正文字三阶色（全界面生效，
-   含列表/设置/播放页歌词——歌词未唱行的 --lyric-dim 仅在无皮肤时
-   定义，皮肤下自动跟随这里适配过的 --ink-3）。
-   深色主题是默认（无 data-theme），用 :not([data-theme="light"])
-   组合皮肤键，避免覆盖浅色主题的文字色。 */
-
-/* 深色主题下明亮壁纸的皮肤：暗纱压不透亮色场景，奶油色对比不足 → 白字系 */
+/* ---------- 皮肤 × 主题 文字适配 ---------- */
 html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="neon"],
 html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="sunset"],
 html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="ink"],
@@ -368,55 +358,55 @@ html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="snow"],
 html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="desert"],
 html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="sakura"],
 html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="wheat"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="forest"] {
+html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="forest"],
+html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="xmas-night"],
+html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="xmas-hearth"] {
   --ink: #ffffff;
-  --ink-2: rgba(255, 255, 255, 0.82);
-  --ink-3: rgba(255, 255, 255, 0.58);
+  --ink-2: rgba(255, 255, 255, 0.86);
+  --ink-3: rgba(255, 255, 255, 0.66);
 }
 
-/* 浅色主题下暗壁纸的皮肤：白纱提不亮深色场景，深字对比不足 → 亮字系 */
-/* 初雪浅色：雪原亮但远山蓝灰，次级/三级文字需加深才可读 */
-html[data-ui="standard"][data-theme="light"][data-skin-key="snow"] {
-  --ink-2: rgba(24, 34, 48, 0.85);
-  --ink-3: rgba(24, 34, 48, 0.68);
+html[data-ui="standard"][data-theme="light"][data-skin-key="snow"],
+html[data-ui="standard"][data-theme="light"][data-skin-key="xmas-night"],
+html[data-ui="standard"][data-theme="light"][data-skin-key="xmas-hearth"] {
+  --ink: #18202c;
+  --ink-2: rgba(24, 32, 44, 0.86);
+  --ink-3: rgba(24, 32, 44, 0.68);
 }
 
 html[data-ui="standard"][data-theme="light"][data-skin-key="firefly"] {
   --ink: #f6f4ef;
-  --ink-2: rgba(246, 244, 239, 0.8);
-  --ink-3: rgba(246, 244, 239, 0.55);
+  --ink-2: rgba(246, 244, 239, 0.84);
+  --ink-3: rgba(246, 244, 239, 0.62);
 }
 
-/* 晚霞浅色：亮度不均（中紫→亮橙→深紫），深字平均可读性更好 */
 html[data-ui="standard"][data-theme="light"][data-skin-key="sunset"] {
-  --ink-2: rgba(38, 32, 42, 0.85);
-  --ink-3: rgba(38, 32, 42, 0.66);
+  --ink-2: rgba(38, 32, 42, 0.86);
+  --ink-3: rgba(38, 32, 42, 0.68);
 }
 
-/* 麦浪浅色：金麦田亮背景，深字系 */
 html[data-ui="standard"][data-theme="light"][data-skin-key="wheat"] {
-  --ink-2: rgba(40, 38, 28, 0.85);
-  --ink-3: rgba(40, 38, 28, 0.66);
+  --ink-2: rgba(40, 38, 28, 0.86);
+  --ink-3: rgba(40, 38, 28, 0.68);
 }
 
-/* 皮肤设置弹窗：文字色固定跟随主题（浅色=黑字/深色=白字），
-   不受逐皮肤文字适配与自定义文字色系影响 */
+/* 皮肤设置弹窗：文字色固定跟随主题（浅色=黑字/深色=白字），不受逐皮肤文字适配影响 */
 html[data-ui="standard"] .skin-picker-fixed {
   --ink: var(--ink-t);
   --ink-2: var(--ink-2-t);
   --ink-3: var(--ink-3-t);
 }
 
-/* ---------- 自定义图片皮肤：文字色系（浅色文字/深色文字/自动采样） ---------- */
+/* ---------- 皮肤文字色系覆盖（内置皮肤与自定义图片共用，仅调文字不改主题明暗） ---------- */
 html[data-ui="standard"][data-custom-text="light"] {
-  --ink: #f6f4ef;
-  --ink-2: rgba(246, 244, 239, 0.8);
-  --ink-3: rgba(246, 244, 239, 0.55);
+  --ink: #ffffff;
+  --ink-2: rgba(255, 255, 255, 0.86);
+  --ink-3: rgba(255, 255, 255, 0.66);
 }
 html[data-ui="standard"][data-custom-text="dark"] {
-  --ink: #242836;
-  --ink-2: rgba(36, 40, 54, 0.85);
-  --ink-3: rgba(36, 40, 54, 0.62);
+  --ink: #1a202c;
+  --ink-2: rgba(26, 32, 44, 0.86);
+  --ink-3: rgba(26, 32, 44, 0.66);
 }
 
 
@@ -541,9 +531,9 @@ html[data-ui="standard"] .anim-lyric {
   to { transform: rotate(360deg) scale(1.18); }
 }
 
-/* hueFlow 与 slowSpin 同层叠加，will-change 保证合成器独立执行 */
+/* slowSpin 纯合成器旋转，只声明 transform 避免预留滤镜离屏缓冲 */
 html[data-ui="standard"] .dynamic-gradient-layer {
-  will-change: transform, filter;
+  will-change: transform;
   transform-origin: center;
 }
 
@@ -782,8 +772,8 @@ html[data-ui="standard"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item)
   transition: filter 0.25s ease, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-/* 2) 所有按钮：active 弹性回缩（排除已定义专属动效的类） */
-html[data-ui="standard"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):active {
+/* 2) 所有按钮：active 弹性回缩（排除已定义专属动效的类与宽下拉按钮，避免点击右侧箭头时按钮左缩脱靶） */
+html[data-ui="standard"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.select-trigger):not(.select-option):active {
   transform: scale(0.94);
   filter: brightness(0.92);
 }
@@ -884,8 +874,8 @@ html[data-ui="standard"] .release-notes .rn-empty{ color: var(--ink-3); margin: 
 /* ---------- 迷你模式浮窗（放大版播放条左舱） ---------- */
 html[data-ui="standard"] .mini-player {
   background: var(--glass-bg-strong);
-  backdrop-filter: blur(32px) saturate(1.25);
-  -webkit-backdrop-filter: blur(32px) saturate(1.25);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
   border: 1px solid var(--glass-line);
   box-shadow: var(--bar-shadow);
 }

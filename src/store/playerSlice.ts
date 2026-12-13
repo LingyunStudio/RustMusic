@@ -166,8 +166,6 @@ export function peekNextIdx(
     if (unavailable[`${queue[idx].kind}:${queue[idx].id}`] == null) return idx;
     idx++;
   }
-  if (idx < queue.length) return idx;
-  if (repeat === "all" && failStreak === 0) return 0;
   return null;
 }
 
@@ -203,6 +201,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
 
   playTracks(tracks, idx) {
     if (!tracks.length) return;
+    vipFailStreak = 0;
     const queue: QueueItem[] = tracks.map((t) => ({ kind: "track", id: t.id }));
     const target = Math.max(0, Math.min(idx, queue.length - 1));
     set(() => ({
@@ -259,6 +258,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       .catch((e) => get().toast(tr(`播放音源失败：${e}`, `Failed to play source: ${e}`), "error"));
   },
   playEntries(entries: PlaylistEntryMeta[], idx: number) {
+    vipFailStreak = 0;
     const queue: QueueItem[] = [];
     // 按需懒克隆：纯本地列表不克隆/淘汰 5 份在线元数据缓存，避免无谓的 GC 与对象拷贝
     let neteaseCache: Store["neteaseCache"] | null = null;
@@ -658,6 +658,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     //（元数据后补/状态恢复后同一曲目仍可正常播放，kugou 等无登录态
     // 刷新路径的来源也由此恢复；登录刷新的前缀清理只作兜底）
     const ok = () => {
+      if (myPlayGen !== playRequestGen) return;
       vipFailStreak = 0;
       set((s) => {
         const key = `${item.kind}:${item.id}`;
@@ -784,6 +785,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     // 队列已自然播完：按“播放”= 从队列第一首重新开始（可见、可理解），
     // 不再走引擎的 resume()——那条路径会无声重播最后一首
     if (get().queueFinished && queue.length) {
+      set({ qIndex: 0 });
       get().playQueueIndex(0);
       return;
     }
@@ -901,14 +903,18 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     }
     if (min == null) {
       set({ sleepAt: null, sleepStopAfterTrack: false, sleepStopAfterQueue: false });
+      api.sleepTimerSet(0).catch(() => {});
       return;
     }
-    set({ sleepStopAfterTrack: false, sleepStopAfterQueue: false });
-    set({ sleepAt: Date.now() + min * 60000 });
+    const deadline = Date.now() + min * 60000;
+    set({ sleepStopAfterTrack: false, sleepStopAfterQueue: false, sleepAt: deadline });
+    // 同步截止时间给后端 monitor 线程，确保主窗口托盘挂起期间也能准时停播
+    api.sleepTimerSet(deadline).catch(() => {});
     sleepTimerRef = setTimeout(() => {
       sleepTimerRef = null;
+      if (get().sleepAt == null) return;
       set({ sleepAt: null, playing: false, pos: 0 });
-      // 停引擎（后端会同步 SMTC 等）；失败也无害——UI 已复位
+      api.sleepTimerSet(0).catch(() => {});
       api.stop().catch(() => {});
       get().toast(tr("定时时间到，已停止播放", "Sleep timer ended, playback stopped"), "info");
     }, min * 60000);
@@ -921,6 +927,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         clearTimeout(sleepTimerRef);
         sleepTimerRef = null;
       }
+      api.sleepTimerSet(0).catch(() => {});
       set({ sleepStopAfterTrack: true, sleepStopAfterQueue: false, sleepAt: null });
       get().toast(tr("将在播完当前歌曲后停止", "Will stop after current track"), "info");
     } else if (mode === "queue") {
@@ -928,15 +935,17 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         clearTimeout(sleepTimerRef);
         sleepTimerRef = null;
       }
-      // 快照当前队列长度作为目标：续页器之后追加的不算（“当时的列表”）
-      sleepQueueTarget = get().queue.length;
+      api.sleepTimerSet(0).catch(() => {});
+      // 快照当前剩余待播曲数作为目标（而非整队长度），避免中间开启时多播一整圈
+      const rem = Math.max(1, get().queue.length - Math.max(0, get().qIndex));
+      sleepQueueTarget = get().queue.length > 0 ? rem : 0;
       sleepQueueCount = 0;
       set({ sleepStopAfterTrack: false, sleepStopAfterQueue: true, sleepAt: null });
       get().toast(
         sleepQueueTarget > 0
           ? tr(
-              `将在播完当前列表（剩 ${Math.max(1, sleepQueueTarget - get().qIndex)} 首）后停止`,
-              `Will stop after current queue (${Math.max(1, sleepQueueTarget - get().qIndex)} tracks left)`
+              `将在播完当前列表（剩 ${sleepQueueTarget} 首）后停止`,
+              `Will stop after current queue (${sleepQueueTarget} tracks left)`
             )
           : tr("将在播完当前列表后停止", "Will stop after current queue"),
         "info"
@@ -988,10 +997,13 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     set((s) => {
       const q = s.queue.filter((_, idx) => idx !== i);
       // 删除当前播放项（i === qIndex）时 qIndex 回退一位（可为 -1），
-      // 使播完后的 next() 恰好落在原下一首上，避免跳歌；UI 无高亮项符合语义
+      // 使播完后的 next() 恰好落在原下一首上，避免跳歌；同步修正 history 下标
       let qIndex = s.qIndex;
       if (i <= s.qIndex) qIndex = Math.max(-1, qIndex - 1);
-      return { queue: q, qIndex };
+      const history = s.history
+        .filter((h) => h !== i)
+        .map((h) => (h > i ? h - 1 : h));
+      return { queue: q, qIndex, history };
     });
   },
 
@@ -1001,6 +1013,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     set({
       queue: keep.filter(Boolean),
       qIndex: 0,
+      history: [],
+      queueExtender: null,
     });
     get().toast(tr("已清空播放队列（保留正在播放的曲目）", "Queue cleared (kept current track)"), "info");
   },
@@ -1063,6 +1077,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   },
 
   jumpTo(i) {
+    vipFailStreak = 0;
     set({ qIndex: i, history: [...get().history.slice(-50), get().qIndex] });
     get().playQueueIndex(i);
   },
@@ -1123,6 +1138,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         if (!s.playing) {
           // 与 togglePlay 同语义：队列播完后的“播放”从第一首重开
           if (s.queueFinished && s.queue.length) {
+            set({ qIndex: 0 });
             s.playQueueIndex(0);
           } else {
             api.resume().catch(() => {});

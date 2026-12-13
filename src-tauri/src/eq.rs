@@ -1,8 +1,7 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use parking_lot::RwLock;
 use rodio::Source;
 
 use crate::fx::FxShared;
@@ -11,9 +10,9 @@ pub const BAND_FREQS: [f64; 10] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
 
-/// 均衡器参数（引擎与 UI 共享）
+/// 均衡器参数（引擎与 UI 共享；音频线程全原子无锁读取）
 pub struct EqShared {
-    pub gains: RwLock<[f32; 10]>,
+    gains: [AtomicU32; 10],
     pub enabled: AtomicBool,
     pub version: AtomicU64,
 }
@@ -21,20 +20,24 @@ pub struct EqShared {
 impl EqShared {
     pub fn new(gains: [f32; 10], enabled: bool) -> Self {
         Self {
-            gains: RwLock::new(gains),
+            gains: std::array::from_fn(|i| AtomicU32::new(gains[i].to_bits())),
             enabled: AtomicBool::new(enabled),
             version: AtomicU64::new(1),
         }
     }
 
     pub fn set(&self, gains: [f32; 10], enabled: bool) {
-        let mut clean = [0.0f32; 10];
-        for (dst, &g) in clean.iter_mut().zip(gains.iter()) {
-            *dst = if g.is_finite() { g.clamp(-15.0, 15.0) } else { 0.0 };
+        for (dst, &g) in self.gains.iter().zip(gains.iter()) {
+            let clean = if g.is_finite() { g.clamp(-15.0, 15.0) } else { 0.0 };
+            dst.store(clean.to_bits(), Ordering::Relaxed);
         }
-        *self.gains.write() = clean;
         self.enabled.store(enabled, Ordering::Release);
         self.version.fetch_add(1, Ordering::Release);
+    }
+
+    #[inline]
+    pub fn load_gains(&self) -> [f32; 10] {
+        std::array::from_fn(|i| f32::from_bits(self.gains[i].load(Ordering::Relaxed)))
     }
 }
 
@@ -126,8 +129,9 @@ pub struct EqSource<S> {
     sr: f64,
     shared: Arc<EqShared>,
     ver: u64,
-    coeffs: Vec<[f64; 5]>,
-    states: Vec<Vec<Biquad>>,
+    /// 栈上定长系数与状态数组：音频线程切换 EQ 参数时零锁、零堆分配
+    coeffs: [[f64; 5]; 10],
+    states: [[Biquad; 10]; 2],
     frames: u64,
     base_ms: f64,
     pos_ms: Arc<AtomicU64>,
@@ -160,8 +164,8 @@ impl<S: Source> EqSource<S> {
             sr,
             shared,
             ver: u64::MAX,
-            coeffs: Vec::new(),
-            states: Vec::new(),
+            coeffs: [[1.0, 0.0, 0.0, 0.0, 0.0]; 10],
+            states: [[Biquad::default(); 10]; 2],
             frames: 0,
             base_ms,
             pos_ms,
@@ -180,17 +184,21 @@ impl<S: Source> EqSource<S> {
     }
 
     fn refresh(&mut self) {
-        let v = self.shared.version.load(Ordering::Relaxed);
-        if v != self.ver {
-            let gains = *self.shared.gains.read();
-            self.coeffs = (0..10)
-                .map(|i| design_band(i, self.sr, gains[i] as f64))
-                .collect();
-            // 只换系数、保留滤波器状态：播放中拖动滑块时每个中间增益都会
-            // 走到这里，清零状态会丢弃滤波器记忆产生输出跳变（咔哒声）
-            if self.states.len() != self.channels {
-                self.states = vec![vec![Biquad::default(); 10]; self.channels];
+        let cur_sr = f64::from(u32::from(self.inner.sample_rate()));
+        let sr_changed = cur_sr > 0.0 && (cur_sr - self.sr).abs() > 1.0;
+        if sr_changed {
+            self.sr = cur_sr;
+            if let Some(fx) = &self.fx {
+                fx.set_rate(cur_sr);
             }
+        }
+        let v = self.shared.version.load(Ordering::Acquire);
+        if v != self.ver || sr_changed {
+            let gains = self.shared.load_gains();
+            for i in 0..10 {
+                self.coeffs[i] = design_band(i, self.sr, gains[i] as f64);
+            }
+            // 只换系数、保留滤波器状态：播放中拖动滑块时避免咔哒声
             self.ver = v;
         }
     }
@@ -254,7 +262,7 @@ impl<S: Source> Iterator for EqSource<S> {
         let out = if self.shared.enabled.load(Ordering::Acquire) {
             self.refresh();
             let mut s = x as f64;
-            let ch = self.cur;
+            let ch = self.cur.min(1);
             let coeffs = &self.coeffs;
             for (b, c) in self.states[ch].iter_mut().zip(coeffs.iter()) {
                 s = b.process(c, s);

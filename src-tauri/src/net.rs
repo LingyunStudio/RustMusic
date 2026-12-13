@@ -56,17 +56,24 @@ pub fn transport_text() -> &'static str {
     )
 }
 
-/// 剥离错误信息里的 URL query 敏感参数（防止 Subsonic t/s/u、酷狗 token 泄露到日志/界面）
+/// 剥离错误信息里的所有 URL query 敏感参数（防止 Subsonic t/s/u、酷狗 token 泄露到日志/界面）
 pub fn sanitize_err(e: &ureq::Error) -> String {
     let raw = e.to_string();
-    if let Some(q) = raw.find('?') {
-        let rest = &raw[q + 1..];
-        if let Some(end) = rest.find(|c: char| c.is_whitespace() || c == ':' || c == ')' || c == '"') {
-            return format!("{}?<redacted>{}", &raw[..q], &rest[end..]);
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw.as_str();
+    while let Some(q) = rest.find('?') {
+        out.push_str(&rest[..q]);
+        out.push_str("?<redacted>");
+        let after = &rest[q + 1..];
+        if let Some(end) = after.find(|c: char| c.is_whitespace() || c == ':' || c == ')' || c == '"' || c == '\'') {
+            rest = &after[end..];
+        } else {
+            rest = "";
+            break;
         }
-        return format!("{}?<redacted>", &raw[..q]);
     }
-    raw
+    out.push_str(rest);
+    out
 }
 
 /// 带一次传输级重试：`f` 每次调用须新建请求（不复用可疑连接）。

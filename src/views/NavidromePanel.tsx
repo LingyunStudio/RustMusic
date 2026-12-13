@@ -190,40 +190,30 @@ export default function NavidromePanel() {
     }
     localStorage.removeItem(LS_SERVER);
     localStorage.removeItem(LS_USER);
+    reqGen.current++;
     setServer("");
     setUsername("");
     setConnected(false);
     setAlbums([]);
-    navStack.current = []; // 断开后返回栈失效，一并清掉
+    setAlbumSongs([]);
+    setAllSongs([]);
+    setTotal(0);
+    setKw("");
+    setSearched(false);
+    setSeg("albums");
+    navStack.current.length = 0; // 保持与 ndSnapshot.navStack 同引用并清空
     setView({ page: "albums" });
     toast(tr("已断开并清除保存的密码", "Disconnected and cleared saved password"), "success");
   };
 
-  const playSong = (s: NdSong) => {
+  const playSong = (s: NdSong, list?: NdSong[]) => {
     if (!server || !username) return;
-    // 队列/收藏/播放列表都需要元数据缓存
-    useStore.setState((st) => ({
-      ndCache: {
-        ...st.ndCache,
-        [s.id]: {
-          title: s.title,
-          artist: s.artist,
-          album: s.album,
-          cover: s.coverUrl,
-          durationMs: s.duration * 1000,
-        },
-      },
-    }));
-    api
-      .navidromePlay(server, username, {
-        id: s.id,
-        title: s.title,
-        artist: s.artist,
-        album: s.album,
-        cover: s.coverUrl,
-        durationMs: s.duration * 1000,
-      })
-      .catch((e) => toast(String(e), "error"));
+    const queueList = list && list.length > 0 ? list : [s];
+    const idx = Math.max(0, queueList.findIndex((x) => x.id === s.id));
+    useStore.getState().playNdList(queueList, idx);
+    if (queueList === allSongs && allSongs.length > 0) {
+      registerQueueExtender(String(allSongs[allSongs.length - 1].id));
+    }
   };
 
   const queueItemOf = (s: NdSong) => {
@@ -525,7 +515,7 @@ export default function NavidromePanel() {
                 onClick={() => {
                   setSeg(k);
                   setView({ page: k });
-                  navStack.current = [];
+                  navStack.current.length = 0;
                 }}
                 className={`px-3.5 py-1.5 rounded-full text-[12px] transition-colors ${
                   seg === k
@@ -580,7 +570,7 @@ export default function NavidromePanel() {
                     >
                       <button
                         className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--ink-3)] group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-on)] transition-colors"
-                        onClick={() => playSong(s)}
+                        onClick={() => playSong(s, allSongs)}
                         title={tr("播放", "Play")}
                       >
                         <Play size={14} className="fill-current ml-px" />
@@ -700,7 +690,7 @@ export default function NavidromePanel() {
                         current?.kind === "navidrome" && current.qid === s.id ? "1" : undefined
                       }
                       className="group grid grid-cols-[36px_minmax(0,1fr)_160px_70px_120px] items-center gap-4 h-[56px] px-3 rounded-[13px] hover:bg-[var(--shade-hover)] transition-colors"
-                      onDoubleClick={() => playSong(s)}
+                      onDoubleClick={() => playSong(s, albumSongs)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setMenu({ x: e.clientX, y: e.clientY, song: s });
@@ -708,7 +698,7 @@ export default function NavidromePanel() {
                     >
                       <button
                         className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--ink-3)] group-hover:bg-[var(--accent)] group-hover:text-[var(--accent-on)] transition-colors"
-                        onClick={() => playSong(s)}
+                        onClick={() => playSong(s, albumSongs)}
                         title={tr("播放", "Play")}
                       >
                         <Play size={14} className="fill-current ml-px" />

@@ -685,6 +685,7 @@ export default function MiniPlayer() {
 
   // 收藏/喜欢状态
   const neteaseLiked = useStore((s) => s.neteaseLiked);
+  const neteaseToggleLike = useStore((s) => s.neteaseToggleLike);
   const savedOnline = useStore((s) => s.savedOnline);
   const likedOnline = useStore((s) => s.likedOnline);
   const recentOnline = useStore((s) => s.recentOnline);
@@ -730,17 +731,22 @@ export default function MiniPlayer() {
     if (current.kind === "track" && current.id != null) {
       toggleLike(current.id);
     } else if (current.kind === "netease" && current.nid != null) {
-      toggleLikeOnline({
-        kind: "netease",
-        id: current.nid,
-        name: current.title,
-        artist: current.artist,
-        album: current.album,
-        cover: current.cover,
-        durationMs: current.durationMs,
-        mediaMid: "",
-        vip: false,
-      });
+      const nid = current.nid;
+      if (!savedOnline[`netease-${nid}`] && neteaseLiked[nid]) {
+        neteaseToggleLike(nid);
+      } else {
+        toggleLikeOnline({
+          kind: "netease",
+          id: nid,
+          name: current.title,
+          artist: current.artist,
+          album: current.album,
+          cover: current.cover,
+          durationMs: current.durationMs,
+          mediaMid: "",
+          vip: false,
+        });
+      }
     } else if (current.kind === "qq" && current.qid != null) {
       const entry = [...likedOnline, ...recentOnline].find(
         (it) => it.kind === "qq" && it.onlineId === current.qid
@@ -768,7 +774,7 @@ export default function MiniPlayer() {
         album: current.album,
         cover: current.cover,
         durationMs: current.durationMs,
-        mediaMid: "",
+        mediaMid: entry?.mediaMid ?? "",
         vip: entry?.vip ?? false,
       });
     } else if (current.kind === "bilibili" && current.qid != null) {

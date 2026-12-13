@@ -43,6 +43,15 @@ pub async fn netease_search(
 }
 
 #[tauri::command]
+pub async fn netease_search_suggest(
+    state: State<'_, AppState>,
+    keyword: String,
+) -> Result<crate::models::OnlineSearchSuggest, String> {
+    let music_u = netease_cookie(&state);
+    super::blocking(move || crate::netease::search_suggest(&keyword, music_u.as_deref())).await
+}
+
+#[tauri::command]
 pub async fn netease_search_typed(
     state: State<'_, AppState>,
     keyword: String,

@@ -367,7 +367,7 @@ export default function PlaylistDetail({ id }: { id: number }) {
   const { rowProps } = useDragList((from, to) => {
     if (!pl) return;
     const allEntries = pl.entries;
-    if (!search) {
+    if (!search && !debouncedSearch) {
       const rows = list.map((r) => r.entry);
       const [moved] = rows.splice(from, 1);
       rows.splice(to, 0, moved);

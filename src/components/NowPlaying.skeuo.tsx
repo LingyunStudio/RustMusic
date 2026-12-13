@@ -10,9 +10,11 @@ import { api, coverSrc } from "../api";
 import {
   applyLyricFill,
   clearLyricFill,
+  extractCoverPaletteCached,
   extractPalette,
   fetchRemoteCover,
   getCachedRemoteCover,
+  isRemoteCover,
   lyricLineProgress,
 } from "../utils";
 import { setFxWanted } from "../fx";
@@ -44,13 +46,13 @@ export default function NowPlaying() {
   const theme = useStore((s) => s.theme);
   const [matchOpen, setMatchOpen] = useState(false);
 
-  // 挂载时开启后端音频频谱分析（驱动 VU 表和电平指示），卸载时关闭
+  // 仅在播放态开启后端音频频谱分析（驱动 VU 表和电平指示），暂停或卸载时关闭省电省 CPU
   useEffect(() => {
-    setFxWanted(true, "skeuo-vu");
+    setFxWanted(playing, "skeuo-vu");
     return () => {
       setFxWanted(false, "skeuo-vu");
     };
-  }, []);
+  }, [playing]);
 
   // 歌词逐字染色脱离 React 重渲染
   const anchorRef = useRef({ pos: 0, at: performance.now() });
@@ -246,7 +248,7 @@ export default function NowPlaying() {
 
   // 封面与调色板
   const rawCover = current?.cover ?? "";
-  const isRemote = rawCover.startsWith("http://") || rawCover.startsWith("https://");
+  const isRemote = isRemoteCover(rawCover);
   const [remoteLocal, setRemoteLocal] = useState<string | null>(() =>
     isRemote && rawCover ? getCachedRemoteCover(rawCover) : null
   );
@@ -278,25 +280,24 @@ export default function NowPlaying() {
       : coverSrc(rawCover)
     : "";
 
+  const paletteSource = rawCover
+    ? isRemote
+      ? remoteLocal || rawCover
+      : rawCover
+    : "";
+
   const [palette, setPalette] = useState<string[]>([]);
 
   useEffect(() => {
-    if (!coverUrl) {
+    if (!paletteSource) {
       setPalette([]);
       return;
     }
     let alive = true;
     const getPalette = async () => {
       try {
-        let colors: string[] = [];
-        if (/^https?:\/\/(?!asset\.)/.test(coverUrl)) {
-          try {
-            colors = await api.extractCoverPalette(coverUrl);
-          } catch {
-            colors = [];
-          }
-          if (colors.length < 2) colors = await extractPalette(coverUrl, 4);
-        } else {
+        let colors = await extractCoverPaletteCached(paletteSource, api.extractCoverPalette);
+        if (colors.length < 2 && coverUrl) {
           colors = await extractPalette(coverUrl, 4);
         }
         if (alive) setPalette(colors);
@@ -308,7 +309,7 @@ export default function NowPlaying() {
     return () => {
       alive = false;
     };
-  }, [coverUrl]);
+  }, [paletteSource, coverUrl]);
 
   if (!current) return null;
 
@@ -331,17 +332,22 @@ export default function NowPlaying() {
     if (current.kind === "track" && current.id != null) {
       toggleLike(current.id);
     } else if (current.kind === "netease" && current.nid != null) {
-      toggleLikeOnline({
-        kind: "netease",
-        id: current.nid,
-        name: current.title,
-        artist: current.artist,
-        album: current.album,
-        cover: current.cover,
-        durationMs: current.durationMs,
-        mediaMid: "",
-        vip: false,
-      });
+      const nid = current.nid;
+      if (!savedOnline[`netease-${nid}`] && neteaseLiked[nid]) {
+        neteaseToggleLike(nid);
+      } else {
+        toggleLikeOnline({
+          kind: "netease",
+          id: nid,
+          name: current.title,
+          artist: current.artist,
+          album: current.album,
+          cover: current.cover,
+          durationMs: current.durationMs,
+          mediaMid: "",
+          vip: false,
+        });
+      }
     } else if (current.kind === "qq" && current.qid != null) {
       const entry = [...likedOnline, ...recentOnline].find(
         (e) => e.kind === "qq" && e.onlineId === current.qid

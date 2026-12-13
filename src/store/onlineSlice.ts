@@ -49,6 +49,7 @@ type Fields = Pick<
   | "setOnlineSearchCategory"
   | "restoreOnlineTypedSearch"
   | "searchOnlineTyped"
+  | "resetOnlineView"
   | "biliCache"
   | "ndCache"
   | "biliLoggedIn"
@@ -1356,6 +1357,45 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
     }
     return { added, failed };
   },
+  resetOnlineView(source) {
+    // 递增请求代次丢弃该源在途搜索响应
+    searchGen[source] += 1;
+    typedSearchGen[source] += 1;
+    loadMoreBusy[source] = false;
+    typedLoadMoreBusy[source] = false;
+    set((s) => ({
+      onlineRec: { ...s.onlineRec, [source]: null },
+      onlineNav: { ...s.onlineNav, [source]: [] },
+      lastKw: { ...s.lastKw, [source]: "" },
+      onlineTypedSearch: {
+        ...s.onlineTypedSearch,
+        [source]: makeEmptyTypedSearch("song"),
+      },
+      ...(source === "netease"
+        ? {
+            neteaseResults: [],
+            neteaseTotal: 0,
+            neteaseSearched: false,
+            neteaseSearching: false,
+          }
+        : source === "qq"
+          ? {
+              qqResults: [],
+              qqSearched: false,
+              qqSearching: false,
+              qqPage: 1,
+              qqHasMore: false,
+            }
+          : {
+              kugouResults: [],
+              kugouSearched: false,
+              kugouSearching: false,
+              kugouPage: 1,
+              kugouHasMore: false,
+            }),
+    }));
+  },
+
   async neteaseSearch(kw, append = false) {
     const keyword = kw.trim();
     if (!keyword) return;

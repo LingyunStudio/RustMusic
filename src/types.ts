@@ -649,6 +649,21 @@ export interface RecognizeTickEvent {
   recognized?: RecognizedMeta;
 }
 
+/** 在线搜索联想建议条目 */
+export interface OnlineSuggestItem {
+  kind: "keyword" | "song" | "artist" | "album" | "playlist";
+  text: string;
+  subtitle?: string;
+  id?: string;
+  cover?: string;
+}
+
+export interface OnlineSearchSuggest {
+  source: OnlineSource;
+  keyword: string;
+  items: OnlineSuggestItem[];
+}
+
 /** 用户添加到侧边栏“播放列表”区的本地目录（实时同步该目录及子目录下的本地歌曲） */
 export interface PinnedFolder {
   /** 规范化目录路径键（用于去重与前缀匹配） */

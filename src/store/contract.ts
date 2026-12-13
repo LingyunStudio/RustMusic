@@ -214,6 +214,8 @@ export interface Store {
   /** 弹出栈顶快照；栈空返回 null */
   popOnlineNav(source: OnlineSource): OnlineNavSnapshot | null;
   clearOnlineNav(source: OnlineSource): void;
+  /** 一键重置指定在线音源回到初始默认发现界面（清空搜索词/结果/推荐详情/导航栈） */
+  resetOnlineView(source: OnlineSource): void;
   setLastKw(source: OnlineSource, kw: string): void;
   /** 打开歌手/专辑详情页（聚合本地曲目与在线搜索结果），自带返回栈 */
   openDetailPage(kind: "artist" | "album", name: string, source?: "netease" | "qq" | "kugou" | null): void;

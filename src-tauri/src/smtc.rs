@@ -187,10 +187,17 @@ fn set_track(
     });
 }
 
-/// 已解析的远程封面缓存（url → 本地文件；None = 下载失败，避免反复重试）
-fn cover_cache() -> &'static Mutex<HashMap<String, Option<std::path::PathBuf>>> {
-    static C: OnceLock<Mutex<HashMap<String, Option<std::path::PathBuf>>>> = OnceLock::new();
+/// 已解析的远程封面缓存（url → 本地文件；仅缓存成功结果，瞬态网络失败不永久锁定）
+fn cover_cache() -> &'static Mutex<HashMap<String, std::path::PathBuf>> {
+    static C: OnceLock<Mutex<HashMap<String, std::path::PathBuf>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 清理 SMTC 内存封面缓存（用户点击"清空缓存"时同步调用）
+pub fn clear_cover_cache() {
+    if let Ok(mut c) = cover_cache().lock() {
+        c.clear();
+    }
 }
 
 /// 下载中的封面 URL 集合（去重，防止同一封面起多个下载线程）
@@ -216,9 +223,8 @@ fn cover_cache_key(url: &str) -> String {
 
 /// 下载远程封面到本地缓存目录，返回落盘路径
 fn download_cover(p: &str, app: &AppHandle) -> Option<std::path::PathBuf> {
-    let dir = app
-        .try_state::<crate::AppState>()
-        .map(|s| s.app_data.join("covers").join("smtc"))?;
+    let st = app.try_state::<crate::AppState>()?;
+    let dir = st.app_data.join("covers").join("smtc");
     let _ = std::fs::create_dir_all(&dir);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     cover_cache_key(p).hash(&mut h);
@@ -230,18 +236,49 @@ fn download_cover(p: &str, app: &AppHandle) -> Option<std::path::PathBuf> {
     let dest = dir.join(format!("{:016x}.{ext}", h.finish()));
     let missing = !dest.exists() || dest.metadata().map(|m| m.len() == 0).unwrap_or(true);
     if missing {
-        // 连接与读取分段超时，避免整体超时掐断大封面
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(5))
-            .timeout_read(Duration::from_secs(10))
-            .build();
-        let mut data = Vec::new();
-        agent
-            .get(p)
-            .set("User-Agent", "Mozilla/5.0")
-            .call()
+        let resolved_url = if let Some(cover_id) = p.strip_prefix("nd-cover://") {
+            let (server, username) = {
+                let conn = st.db.lock();
+                (
+                    crate::db::get_setting(&conn, "navidrome_server").unwrap_or_default(),
+                    crate::db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
+                )
+            };
+            if server.is_empty() {
+                return None;
+            }
+            crate::navidrome::resolve_cover_url(&server, &username, cover_id).ok()?
+        } else {
+            p.to_string()
+        };
+        let is_nd = p.starts_with("nd-cover://") || resolved_url.contains("/rest/getCoverArt");
+        let resp = if is_nd {
+            crate::net::call_direct_then_proxy(
+                &resolved_url,
+                Duration::from_secs(10),
+                |agent| {
+                    agent
+                        .get(&resolved_url)
+                        .set("User-Agent", "Mozilla/5.0")
+                        .timeout(Duration::from_secs(10))
+                        .call()
+                },
+            )
             .ok()?
-            .into_reader()
+        } else {
+            let mut req = crate::net::shared_agent()
+                .get(&resolved_url)
+                .set("User-Agent", "Mozilla/5.0")
+                .timeout(Duration::from_secs(10));
+            if resolved_url.contains("hdslb.com") || resolved_url.contains("bilibili.com") {
+                req = req.set("Referer", "https://www.bilibili.com/");
+            } else if resolved_url.contains("gtimg.cn") || resolved_url.contains("qq.com") {
+                req = req.set("Referer", "https://y.qq.com/");
+            }
+            req.call().ok()?
+        };
+        let mut data = Vec::new();
+        resp.into_reader()
             .take(2 * 1024 * 1024)
             .read_to_end(&mut data)
             .ok()?;
@@ -257,7 +294,9 @@ fn cover_uri(p: &str, app: &AppHandle, refresh: Sender<SmtcMsg>) -> Option<Strin
     if p.is_empty() {
         return None;
     }
-    if !(p.starts_with("http://") || p.starts_with("https://")) {
+    let is_remote =
+        p.starts_with("http://") || p.starts_with("https://") || p.starts_with("nd-cover://");
+    if !is_remote {
         if !std::path::Path::new(p).exists() {
             return None;
         }
@@ -268,22 +307,27 @@ fn cover_uri(p: &str, app: &AppHandle, refresh: Sender<SmtcMsg>) -> Option<Strin
     // 后台线程下载，完成后发 RefreshCover 重刷元数据补上封面
     let cache_key = cover_cache_key(p);
     if let Some(hit) = cover_cache().lock().unwrap().get(&cache_key) {
-        return hit.as_ref().and_then(|d| d.to_str()).map(file_uri);
+        if hit.exists() {
+            return hit.to_str().map(file_uri);
+        }
     }
     if cover_inflight().lock().unwrap().insert(cache_key.clone()) {
         let url = p.to_string();
         let bg_app = app.clone();
         std::thread::spawn(move || {
             let dest = download_cover(&url, &bg_app);
-            {
+            if let Some(path) = dest {
                 let mut cache = cover_cache().lock().unwrap();
                 if cache.len() >= 512 {
                     cache.clear();
                 }
-                cache.insert(cache_key.clone(), dest);
+                cache.insert(cache_key.clone(), path);
+                drop(cache);
+                cover_inflight().lock().unwrap().remove(&cache_key);
+                let _ = refresh.send(SmtcMsg::RefreshCover);
+            } else {
+                cover_inflight().lock().unwrap().remove(&cache_key);
             }
-            cover_inflight().lock().unwrap().remove(&cache_key);
-            let _ = refresh.send(SmtcMsg::RefreshCover);
         });
     }
     None

@@ -408,19 +408,33 @@ fn cover_session_salt() -> &'static str {
     SALT.get_or_init(rand_salt)
 }
 
-/// 封面图地址（带鉴权，<img> 直接可用）
-pub fn cover_art_url(server: &str, username: &str, password: &str, cover_art: &str) -> String {
+/// 封面图逻辑标识（不携带鉴权凭据，严禁把 Subsonic u/t/s 写入前端 DOM 或明文 SQLite；
+/// 实际下载由后端 `fetch_cover` / `extract_cover_palette` / `smtc` 临时从凭据管理器签名）
+pub fn cover_art_url(_server: &str, _username: &str, _password: &str, cover_art: &str) -> String {
     if cover_art.is_empty() {
         return String::new();
     }
+    format!("nd-cover://{cover_art}")
+}
+
+/// 后端内部解析 `nd-cover://<coverArtId>` 为实时签名后的 Subsonic getCoverArt URL（仅在内存短暂使用）
+pub fn resolve_cover_url(
+    server: &str,
+    username: &str,
+    cover_art_id: &str,
+) -> Result<String, String> {
     let base = norm_base(server);
+    if base.is_empty() || username.trim().is_empty() || cover_art_id.trim().is_empty() {
+        return Err(crate::i18n::pick("Navidrome 封面信息不完整", "Incomplete Navidrome cover info").into());
+    }
+    let password = get_password(server, username)?;
     let salt = cover_session_salt();
     let token = md5_hex(&format!("{password}{salt}"));
-    format!(
+    Ok(format!(
         "{base}/rest/getCoverArt?u={}&t={token}&s={salt}&v={API_VER}&c={CLIENT}&id={}",
         enc(username),
-        enc(cover_art)
-    )
+        enc(cover_art_id.trim())
+    ))
 }
 
 /// 歌词：优先 OpenSubsonic getLyricsBySongId（Navidrome 0.54+ 支持同步歌词），

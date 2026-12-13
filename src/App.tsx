@@ -19,7 +19,7 @@ import RecognizeView from "./views/RecognizeView";
 import ArtistAlbumView from "./views/ArtistAlbumView";
 import { Music2 } from "lucide-react";
 import { coverSrc } from "./api";
-import { extractColor, extractCoverPaletteCached } from "./utils";
+import { extractColor, extractCoverPaletteCached, isRemoteCover } from "./utils";
 import { applySkin, skinSupportsFx, skinUri } from "./skins";
 import { initFx, setFxWanted } from "./fx";
 import { getShortcuts, isShortcutRecording, matchShortcut } from "./shortcuts";
@@ -38,16 +38,19 @@ function DynamicBackdrop() {
   const reactive = fxAudio && skinSupportsFx(skin);
   const reactiveVisible = reactive && !nowPlayingOpen;
 
-  // 律动开关/皮肤切换时：背景换用基座版并同步后端分析开关
+  // 律动开关/皮肤切换时：支持律动的皮肤始终采用静态基座（关闭律动 = 静止不跳动；
+  // 开启律动 = 挂载 AudioFxLayer 由真实音频 FFT 实时驱动频谱柱与涟漪），并同步后端分析开关
   useEffect(() => {
-    if (skinUrl) applySkin(skin, reactive);
+    if (skinUrl) applySkin(skin, skinSupportsFx(skin));
     setFxWanted(reactiveVisible, "backdrop");
     return () => setFxWanted(false, "backdrop");
   }, [skin, reactive, reactiveVisible, skinUrl]);
-  // http 封面直接用原始 URL，本地路径才走 asset 协议
+  // 远程封面（含 nd-cover://）走后端取色，本地路径才走 asset 协议
   const url = cover
-    ? cover.startsWith("http://") || cover.startsWith("https://")
-      ? cover
+    ? isRemoteCover(cover)
+      ? cover.startsWith("http://") || cover.startsWith("https://")
+        ? cover
+        : ""
       : coverSrc(cover)
     : "";
 
@@ -84,7 +87,7 @@ function DynamicBackdrop() {
       {skinUrl ? (
         <>
           <div
-            className="absolute inset-0 transition-all duration-500"
+            className="absolute inset-0 transition-opacity duration-150"
             style={{
               // 直接引用 CSS 变量：自定义皮肤在两张图之间切换时
               // 皮肤名不变、组件不重渲染，var() 让切换即时生效
@@ -95,10 +98,20 @@ function DynamicBackdrop() {
               opacity: "var(--skin-img-opacity, 1)",
             }}
           />
-          {/* 音频律动层：与背景 SVG 同 slice 几何的实时频谱/涟漪/光晕；播放页遮挡时卸载停帧 */}
-          {reactiveVisible && <AudioFxLayer />}
-          {/* 主题纱：暗色压暗 / 浅色洗成粉彩，保证前景文字可读 */}
-          <div className="absolute inset-0" style={{ background: "var(--skin-scrim)" }} />
+          {/* 音频律动层：与背景 SVG 同 slice 几何的实时频谱/涟漪/光晕；播放页遮挡时卸载停帧，透明度随皮肤联动 */}
+          {reactiveVisible && (
+            <div
+              className="absolute inset-0 transition-opacity duration-150"
+              style={{ opacity: "var(--skin-img-opacity, 1)" }}
+            >
+              <AudioFxLayer />
+            </div>
+          )}
+          {/* 主题纱：暗色压暗 / 浅色洗成粉彩，透明度随滑杆 70%→100% 逐步退去 */}
+          <div
+            className="absolute inset-0 transition-opacity duration-150"
+            style={{ background: "var(--skin-scrim)", opacity: "var(--skin-scrim-opacity, 1)" }}
+          />
         </>
       ) : uiTheme === "skeuo" ? (
         // 拟物：物理机箱拉丝底（skeuo-chassis-bg 由拟物主题 CSS 定义）
@@ -113,70 +126,62 @@ function DynamicBackdrop() {
           }}
         />
       )}
-{/* 光池：液态玻璃 = 四色动画光池；标准 / 拟物 = 双色静态微光（原版） */}
+{/* 光池：用预柔化多段径向渐变替代大尺寸 CSS filter: blur(70~100px)，
+    消除 4 张超大离屏模糊纹理（约 40~80MB GPU/进程内存），同时保持柔和氛围折射源 */}
 {uiTheme === "liquid" ? (
         <>
-      {/* 封面主色流体光池（多色池缓慢漫游，为液态玻璃提供呼吸折射源）。
-          v2：少而鲜艳 —— 光斑更聚焦、透明度更低，避免糊成灰雾；
-          清透玻璃靠这些色斑折射出层次 */}
       <div
-        className="anim-liquid-1 absolute -top-44 left-[6%] w-[760px] h-[600px] transition-colors duration-1000"
+        className="anim-liquid-1 absolute -top-48 left-[2%] w-[860px] h-[680px] transition-colors duration-1000"
         style={{
           background:
-            "radial-gradient(ellipse at center, var(--glow) 0%, transparent 62%)",
+            "radial-gradient(ellipse 52% 52% at 50% 50%, var(--glow) 0%, color-mix(in srgb, var(--glow) 42%, transparent) 38%, transparent 74%)",
           opacity: skinUrl ? 0.14 : "var(--blob-o1)",
-          filter: "blur(80px)",
         }}
       />
       <div
-        className="anim-liquid-2 absolute -bottom-52 -right-28 w-[700px] h-[560px] transition-colors duration-1000"
+        className="anim-liquid-2 absolute -bottom-56 -right-32 w-[820px] h-[660px] transition-colors duration-1000"
         style={{
           background:
-            "radial-gradient(ellipse at center, var(--blob-warm) 0%, var(--accent-soft) 42%, transparent 70%)",
+            "radial-gradient(ellipse 52% 52% at 50% 50%, var(--blob-warm) 0%, var(--accent-soft) 36%, transparent 74%)",
           opacity: skinUrl ? 0.14 : "var(--blob-o2)",
-          filter: "blur(88px)",
         }}
       />
       {/* 辅助色散液态光斑：增添色阶折射感 */}
       <div
-        className="anim-liquid-3 absolute top-[22%] left-[38%] -translate-x-1/2 w-[560px] h-[480px] pointer-events-none"
+        className="anim-liquid-3 absolute top-[18%] left-[38%] -translate-x-1/2 w-[660px] h-[560px] pointer-events-none"
         style={{
           background:
-            "radial-gradient(circle at center, var(--blob-cyan) 0%, rgba(60, 180, 230, 0.25) 45%, transparent 70%)",
+            "radial-gradient(circle at 50% 50%, var(--blob-cyan) 0%, rgba(60, 180, 230, 0.22) 38%, transparent 72%)",
           opacity: skinUrl ? 0.12 : "var(--blob-o3)",
-          filter: "blur(70px)",
         }}
       />
-      {/* 极简旋转流体波纹层 */}
+      {/* 极简柔和氛围层（替代 -inset-[20%] + blur(70px) 的超大离屏缓存） */}
       <div
-        className="anim-liquid-caustics absolute -inset-[20%] pointer-events-none"
+        className="anim-liquid-caustics absolute inset-0 pointer-events-none"
         style={{
           background:
-            "radial-gradient(ellipse 60% 50% at 50% 50%, var(--blob-amber) 0%, transparent 75%)",
+            "radial-gradient(ellipse 55% 45% at 50% 50%, var(--blob-amber) 0%, color-mix(in srgb, var(--blob-amber) 30%, transparent) 38%, transparent 74%)",
           opacity: skinUrl ? 0.1 : "var(--blob-o4)",
-          filter: "blur(70px)",
         }}
       />
         </>
       ) : (
         <>
-      {/* 封面主色微光（低饱和、低调；皮肤上保留，让壁纸跟着音乐呼吸） */}
+      {/* 封面主色微光（预柔化渐变，零 filter: blur 离屏纹理分配） */}
       <div
-        className="absolute -top-64 left-[12%] w-[820px] h-[640px] transition-colors duration-1000"
+        className="absolute -top-64 left-[8%] w-[920px] h-[720px] transition-colors duration-1000"
         style={{
           background:
-            "radial-gradient(ellipse at center, var(--glow) 0%, transparent 60%)",
+            "radial-gradient(ellipse 50% 50% at 50% 50%, var(--glow) 0%, color-mix(in srgb, var(--glow) 38%, transparent) 36%, transparent 72%)",
           opacity: skinUrl ? 0.09 : 0.16,
-          filter: "blur(90px)",
         }}
       />
       <div
-        className="absolute -bottom-72 -right-48 w-[760px] h-[600px]"
+        className="absolute -bottom-72 -right-48 w-[860px] h-[680px]"
         style={{
           background:
-            "radial-gradient(ellipse at center, var(--blob-warm) 0%, transparent 62%)",
+            "radial-gradient(ellipse 50% 50% at 50% 50%, var(--blob-warm) 0%, color-mix(in srgb, var(--blob-warm) 35%, transparent) 36%, transparent 72%)",
           opacity: skinUrl ? 0.1 : 0.18,
-          filter: "blur(100px)",
         }}
       />
         </>
@@ -231,6 +236,19 @@ export default function App() {
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
+      // 避免焦点停在按钮/下拉/链接上时按空格或回车同时触发按钮 click 与全局播放暂停
+      if (
+        (tag === "BUTTON" || tag === "SELECT" || tag === "A") &&
+        (e.key === " " || e.key === "Enter")
+      ) {
+        return;
+      }
+      if (
+        tag === "SELECT" &&
+        (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")
+      ) {
+        return;
+      }
 
       // Esc 退出全屏保持系统级默认行为
       if (e.key === "Escape" && useStore.getState().fullscreen) {
@@ -483,9 +501,11 @@ export default function App() {
 
       {/* 拖拽文件/文件夹悬停视觉提示 */}
       {isDragging && (
-        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-black/45 backdrop-blur-[2px] transition-all">
-          <div className="rounded-2xl border-2 border-dashed border-[var(--primary)] bg-[var(--card)]/95 px-8 py-6 shadow-2xl flex flex-col items-center gap-3">
-            <Music2 className="w-10 h-10 text-[var(--primary)] animate-bounce" />
+        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-black/45 transition-all">
+          <div
+            className="glass-strong rounded-2xl border-2 border-dashed border-[var(--accent)] px-8 py-6 shadow-2xl flex flex-col items-center gap-3"
+          >
+            <Music2 className="w-10 h-10 text-[var(--accent)] animate-bounce" />
             <div className="text-[15px] font-medium text-[var(--ink)]">
               {tr("释放以导入歌曲或文件夹", "Drop to import tracks or folders")}
             </div>

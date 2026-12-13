@@ -258,7 +258,9 @@ html[data-ui="skeuo"] ::-webkit-scrollbar {
   background: transparent !important;
 }
 
-/* ---------- 拟物面板（克制微倒角 CNC 面板） ---------- */
+/* ---------- 拟物面板（克制微倒角 CNC 面板） ----------
+   默认无壁纸时面板为 96%~99% 不透明实体金属/陶瓷，移除无效 backdrop-filter 避免创建离屏渲染层；
+   开启壁纸（[data-skin="on"]）后由下方皮肤适配块按需启用轻量磨砂模糊 */
 html[data-ui="skeuo"] .glass {
   background: var(--glass-bg);
   border: 1px solid var(--sk-edge);
@@ -266,8 +268,6 @@ html[data-ui="skeuo"] .glass {
     0 8px 24px -6px rgba(0, 0, 0, 0.45),
     inset 0 1px 0 rgba(255, 248, 236, 0.08),
     inset 0 -1px 0 rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
 }
 
 html[data-ui="skeuo"] .glass-strong {
@@ -278,8 +278,6 @@ html[data-ui="skeuo"] .glass-strong {
     0 4px 12px rgba(0, 0, 0, 0.36),
     inset 0 1px 0 rgba(255, 248, 236, 0.12),
     inset 0 -1px 0 rgba(0, 0, 0, 0.52);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
 }
 
 html[data-ui="skeuo"][data-theme="light"] .glass {
@@ -413,22 +411,89 @@ html[data-ui="skeuo"] .glass-sheen {
   animation: sk-glassSheen 9s ease-in-out infinite;
 }
 
-/* ---------- 皮肤启用时（html[data-skin="on"]） ---------- */
+/* ---------- 皮肤启用时（html[data-skin="on"]）：半透明磨砂金属（Tactile Frosted Metal） ----------
+   严格遵循当前深色/浅色主题的面板明暗，仅适配文字可读性。 */
 html[data-ui="skeuo"][data-skin="on"] {
-  --glass-bg: rgba(18, 17, 16, 0.22);
-  --bar-glass: rgba(18, 17, 16, 0.36);
-  --bar-blur: 10px;
-}
-html[data-ui="skeuo"][data-theme="light"][data-skin="on"] {
-  --glass-bg: rgba(248, 246, 241, 0.22);
-  --bar-glass: rgba(248, 246, 241, 0.34);
-}
-html[data-ui="skeuo"][data-skin="on"] .glass {
-  backdrop-filter: blur(10px) saturate(1.12);
-  -webkit-backdrop-filter: blur(10px) saturate(1.12);
-}
-html[data-ui="skeuo"][data-skin="on"] {
+  --glass-bg: rgba(18, 17, 16, 0.42);
+  --glass-bg-strong: rgba(20, 19, 18, 0.78);
+  --bar-glass: linear-gradient(180deg, rgba(28, 26, 24, 0.62) 0%, rgba(16, 15, 14, 0.72) 100%);
+  --bar-line: rgba(255, 248, 236, 0.14);
+  --bar-blur: 12px;
+  --bar-shadow:
+    0 14px 36px -10px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 248, 236, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  --sk-edge: rgba(255, 248, 236, 0.13);
+  --sk-divider: rgba(255, 248, 236, 0.1);
+  --sk-divider-hi: rgba(255, 248, 236, 0.04);
+  --sk-groove-bg: rgba(10, 10, 12, 0.38);
+  --sk-groove-border: rgba(255, 248, 236, 0.13);
+  --sk-groove-shadow:
+    inset 0 1.5px 4px rgba(0, 0, 0, 0.48),
+    0 1px 0 rgba(255, 248, 236, 0.08);
+  --sk-pressed-bg: rgba(12, 12, 14, 0.52);
+  --sk-pressed-border: rgba(255, 248, 236, 0.14);
+  --sk-pressed-shadow:
+    inset 0 1.5px 4px rgba(0, 0, 0, 0.52),
+    0 1px 0 rgba(255, 248, 236, 0.08);
+  --sk-row-hover-bg: rgba(255, 248, 236, 0.08);
+  --sk-row-hover-border: rgba(255, 248, 236, 0.12);
+  --sk-row-hover-shadow: inset 0 1px 0 rgba(255, 248, 236, 0.1);
+  --sk-window-bg: rgba(20, 19, 18, 0.72);
   --lyric-dim: var(--ink-3);
+}
+
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] {
+  --glass-bg: rgba(250, 248, 244, 0.44);
+  --glass-bg-strong: rgba(252, 250, 246, 0.8);
+  --bar-glass: linear-gradient(180deg, rgba(255, 254, 250, 0.64) 0%, rgba(244, 241, 235, 0.72) 100%);
+  --bar-line: rgba(255, 255, 255, 0.52);
+  --bar-blur: 12px;
+  --bar-shadow:
+    0 14px 34px -10px rgba(32, 28, 22, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(36, 30, 22, 0.06);
+  --sk-edge: rgba(255, 255, 255, 0.5);
+  --sk-divider: rgba(36, 30, 22, 0.1);
+  --sk-divider-hi: rgba(255, 255, 255, 0.45);
+  --sk-groove-bg: rgba(36, 30, 22, 0.09);
+  --sk-groove-border: rgba(36, 30, 22, 0.14);
+  --sk-groove-shadow:
+    inset 0 1.5px 3px rgba(36, 30, 22, 0.14),
+    0 1px 0 rgba(255, 255, 255, 0.55);
+  --sk-pressed-bg: rgba(36, 30, 22, 0.14);
+  --sk-pressed-border: rgba(36, 30, 22, 0.18);
+  --sk-pressed-shadow:
+    inset 0 1.5px 3px rgba(36, 30, 22, 0.18),
+    0 1px 0 rgba(255, 255, 255, 0.5);
+  --sk-row-hover-bg: rgba(255, 255, 255, 0.36);
+  --sk-row-hover-border: rgba(255, 255, 255, 0.48);
+  --sk-row-hover-shadow: 0 2px 8px rgba(36, 30, 22, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --sk-window-bg: rgba(252, 250, 246, 0.78);
+}
+
+html[data-ui="skeuo"][data-skin="on"] .glass {
+  backdrop-filter: blur(11px) saturate(1.14);
+  -webkit-backdrop-filter: blur(11px) saturate(1.14);
+  box-shadow:
+    0 10px 28px -8px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+}
+html[data-ui="skeuo"][data-skin="on"] .glass-strong {
+  backdrop-filter: blur(16px) saturate(1.18);
+  -webkit-backdrop-filter: blur(16px) saturate(1.18);
+}
+html[data-ui="skeuo"][data-skin="on"] .skeuo-player-bar {
+  backdrop-filter: blur(var(--bar-blur, 12px)) saturate(1.16);
+  -webkit-backdrop-filter: blur(var(--bar-blur, 12px)) saturate(1.16);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .glass {
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow:
+    0 8px 24px -8px rgba(36, 30, 22, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(36, 30, 22, 0.05);
 }
 
 /* 皮肤 × 主题 文字适配 */
@@ -439,27 +504,32 @@ html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="snow"],
 html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="desert"],
 html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="sakura"],
 html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="wheat"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="forest"] {
+html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="forest"],
+html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="xmas-night"],
+html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="xmas-hearth"] {
   --ink: #ffffff;
-  --ink-2: rgba(255, 255, 255, 0.82);
-  --ink-3: rgba(255, 255, 255, 0.58);
+  --ink-2: rgba(255, 255, 255, 0.86);
+  --ink-3: rgba(255, 255, 255, 0.66);
 }
-html[data-ui="skeuo"][data-theme="light"][data-skin-key="snow"] {
-  --ink-2: rgba(24, 34, 48, 0.85);
-  --ink-3: rgba(24, 34, 48, 0.68);
+html[data-ui="skeuo"][data-theme="light"][data-skin-key="snow"],
+html[data-ui="skeuo"][data-theme="light"][data-skin-key="xmas-night"],
+html[data-ui="skeuo"][data-theme="light"][data-skin-key="xmas-hearth"] {
+  --ink: #18202c;
+  --ink-2: rgba(24, 32, 44, 0.86);
+  --ink-3: rgba(24, 32, 44, 0.68);
 }
 html[data-ui="skeuo"][data-theme="light"][data-skin-key="firefly"] {
   --ink: #f6f4ef;
-  --ink-2: rgba(246, 244, 239, 0.8);
-  --ink-3: rgba(246, 244, 239, 0.55);
+  --ink-2: rgba(246, 244, 239, 0.84);
+  --ink-3: rgba(246, 244, 239, 0.62);
 }
 html[data-ui="skeuo"][data-theme="light"][data-skin-key="sunset"] {
-  --ink-2: rgba(38, 32, 42, 0.85);
-  --ink-3: rgba(38, 32, 42, 0.66);
+  --ink-2: rgba(38, 32, 42, 0.86);
+  --ink-3: rgba(38, 32, 42, 0.68);
 }
 html[data-ui="skeuo"][data-theme="light"][data-skin-key="wheat"] {
-  --ink-2: rgba(40, 38, 28, 0.85);
-  --ink-3: rgba(40, 38, 28, 0.66);
+  --ink-2: rgba(40, 38, 28, 0.86);
+  --ink-3: rgba(40, 38, 28, 0.68);
 }
 html[data-ui="skeuo"] .skin-picker-fixed {
   --ink: var(--ink-t);
@@ -467,14 +537,14 @@ html[data-ui="skeuo"] .skin-picker-fixed {
   --ink-3: var(--ink-3-t);
 }
 html[data-ui="skeuo"][data-custom-text="light"] {
-  --ink: #f6f4ef;
-  --ink-2: rgba(246, 244, 239, 0.8);
-  --ink-3: rgba(246, 244, 239, 0.55);
+  --ink: #ffffff;
+  --ink-2: rgba(255, 255, 255, 0.86);
+  --ink-3: rgba(255, 255, 255, 0.66);
 }
 html[data-ui="skeuo"][data-custom-text="dark"] {
-  --ink: #242836;
-  --ink-2: rgba(36, 40, 54, 0.85);
-  --ink-3: rgba(36, 40, 54, 0.62);
+  --ink: #1a202c;
+  --ink-2: rgba(26, 32, 44, 0.86);
+  --ink-3: rgba(26, 32, 44, 0.66);
 }
 
 /* ---------- 侧栏导航项（精密机架轻触键） ---------- */
@@ -583,7 +653,7 @@ html[data-ui="skeuo"] .skeuo-vinyl-spin.is-playing {
   animation-play-state: running;
 }
 html[data-ui="skeuo"] .dynamic-gradient-layer {
-  will-change: transform, filter;
+  will-change: transform;
   transform-origin: center;
 }
 
@@ -1293,7 +1363,7 @@ html[data-ui="skeuo"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):no
 html[data-ui="skeuo"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.titlebar-btn):not(:hover) {
   transition: filter 0.22s ease, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-html[data-ui="skeuo"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):active {
+html[data-ui="skeuo"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.select-trigger):not(.select-option):active {
   transform: scale(0.95);
   filter: brightness(0.94);
 }
@@ -1723,4 +1793,190 @@ html[data-ui="skeuo"] .mini-quality {
   background: var(--sk-groove-bg);
   border: 1px solid var(--sk-groove-border);
   box-shadow: var(--sk-groove-shadow);
+}
+
+/* ---------- 拟物主题壁纸全控件融合适配（[data-skin="on"]） ----------
+   置于文件末尾以覆盖默认实体金属/浅象牙样式，使按钮、输入框、分段槽、铭牌、
+   仪表显示屏与机架舱统一转为半透明磨砂金属质感，并针对深/浅文字极性反转壁纸自动切换表面明暗。 */
+html[data-ui="skeuo"][data-skin="on"] .skeuo-rack-panel {
+  background: var(--glass-bg);
+  border-color: var(--sk-edge);
+  box-shadow:
+    0 10px 28px -8px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(12px) saturate(1.14);
+  -webkit-backdrop-filter: blur(12px) saturate(1.14);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-rack-panel {
+  border-color: rgba(255, 255, 255, 0.52);
+  box-shadow:
+    0 10px 26px -8px rgba(36, 30, 22, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(36, 30, 22, 0.05);
+}
+
+/* 暗底半透明磨砂控件 */
+html[data-ui="skeuo"][data-skin="on"] .btn-ghost,
+html[data-ui="skeuo"][data-skin="on"] .skeuo-pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.04) 100%);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 1.5px 4px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+html[data-ui="skeuo"][data-skin="on"] .btn-ghost:hover,
+html[data-ui="skeuo"][data-skin="on"] .skeuo-pill:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.08) 100%);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--ink);
+}
+html[data-ui="skeuo"][data-skin="on"] .btn-secondary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+html[data-ui="skeuo"][data-skin="on"] .btn-secondary:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.09) 100%);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+html[data-ui="skeuo"][data-skin="on"] .skeuo-row .btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-ui="skeuo"][data-skin="on"] .skeuo-row .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+html[data-ui="skeuo"][data-skin="on"] .skeuo-nameplate {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(0, 0, 0, 0.16) 100%);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+html[data-ui="skeuo"][data-skin="on"] .skeuo-display {
+  --ink: #f4f1ea;
+  --ink-2: rgba(244, 241, 234, 0.78);
+  --ink-3: rgba(244, 241, 234, 0.56);
+  background: linear-gradient(180deg, rgba(10, 10, 12, 0.46) 0%, rgba(8, 8, 10, 0.58) 100%);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.45),
+    0 1px 0 rgba(255, 255, 255, 0.1);
+}
+html[data-ui="skeuo"][data-skin="on"] .skeuo-segmented-btn.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.11) 100%);
+  color: var(--ink);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+html[data-ui="skeuo"][data-skin="on"] .skeuo-play-btn:not(.playing) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.08) 100%);
+  color: var(--ink);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+html[data-ui="skeuo"][data-skin="on"] input[type="text"],
+html[data-ui="skeuo"][data-skin="on"] input[type="url"] {
+  background: var(--sk-groove-bg);
+  border-color: var(--sk-groove-border) !important;
+  box-shadow: var(--sk-groove-shadow);
+}
+html[data-ui="skeuo"][data-skin="on"] .nav-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+html[data-ui="skeuo"][data-skin="on"] .chip:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+html[data-ui="skeuo"][data-skin="on"] .titlebar-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+/* 浅色主题 + 壁纸：半透明磨砂白瓷控件，始终遵循浅色主题 */
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .btn-ghost,
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.56) 0%, rgba(246, 243, 238, 0.42) 100%);
+  border-color: rgba(36, 30, 22, 0.13);
+  box-shadow:
+    0 1.5px 4px rgba(36, 30, 22, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .btn-ghost:hover,
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-pill:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(250, 248, 244, 0.64) 100%);
+  border-color: rgba(36, 30, 22, 0.18);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .btn-ghost:active {
+  background: rgba(36, 30, 22, 0.14);
+  box-shadow: inset 0 1.5px 3px rgba(36, 30, 22, 0.16);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .btn-secondary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(245, 242, 236, 0.48) 100%);
+  border-color: rgba(36, 30, 22, 0.14);
+  box-shadow:
+    0 1.5px 4px rgba(36, 30, 22, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .btn-secondary:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, rgba(250, 248, 244, 0.7) 100%);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-row .btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-row .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.56);
+  border-color: rgba(36, 30, 22, 0.12);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-nameplate {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.52) 0%, rgba(246, 243, 238, 0.36) 100%);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 2px 6px rgba(36, 30, 22, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-display {
+  --ink: #1e1c18;
+  --ink-2: rgba(30, 28, 24, 0.78);
+  --ink-3: rgba(30, 28, 24, 0.58);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(242, 238, 231, 0.52) 100%);
+  border-color: rgba(36, 30, 22, 0.13);
+  box-shadow:
+    inset 0 1.5px 4px rgba(36, 30, 22, 0.11),
+    0 1px 0 rgba(255, 255, 255, 0.65);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-segmented-btn.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(248, 246, 241, 0.76) 100%);
+  color: var(--ink);
+  border-color: rgba(36, 30, 22, 0.12);
+  box-shadow: 0 1px 3px rgba(36, 30, 22, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-pill.active,
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .chip.active {
+  background: rgba(255, 255, 255, 0.78) !important;
+  box-shadow: 0 1.5px 4px rgba(36, 30, 22, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-play-btn:not(.playing) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(242, 238, 231, 0.74) 100%);
+  color: #1e1c18;
+  border-color: rgba(36, 30, 22, 0.16);
+  box-shadow:
+    0 3px 8px rgba(36, 30, 22, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .nav-item:hover {
+  background: rgba(255, 255, 255, 0.44);
+  border-color: rgba(255, 255, 255, 0.56);
+  box-shadow: 0 1px 3px rgba(36, 30, 22, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .chip:hover,
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .titlebar-btn:hover {
+  background: rgba(255, 255, 255, 0.52);
+  border-color: rgba(36, 30, 22, 0.12);
 }

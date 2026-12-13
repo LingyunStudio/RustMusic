@@ -787,6 +787,7 @@ export default function SourcesView() {
         }
       }
     } catch (e) {
+      if (qrRunRef.current === runId) setQr(null);
       useStore.getState().toast(String(e), "error");
     }
   };
@@ -827,18 +828,21 @@ export default function SourcesView() {
       );
   };
 
-  const batchDownload = () => {
-    if (!selRows.length) return;
-    for (const r of selRows) downloadOnline(toOnlineRow(r));
+  const batchDownload = async () => {
+    const rows = [...selRows];
+    if (!rows.length) return;
     useStore
       .getState()
       .toast(
         tr(
-          `开始下载 ${selRows.length} 首…`,
-          `Downloading ${selRows.length} ${selRows.length === 1 ? "track" : "tracks"}…`,
+          `开始顺序下载 ${rows.length} 首…`,
+          `Downloading ${rows.length} ${rows.length === 1 ? "track" : "tracks"} sequentially…`,
         ),
         "info",
       );
+    for (const r of rows) {
+      await downloadOnline(toOnlineRow(r));
+    }
   };
 
   /** 渲染一张结果卡片（16:9 封面网格） */

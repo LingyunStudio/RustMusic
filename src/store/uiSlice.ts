@@ -18,7 +18,7 @@ import {
   saveDesktopLyricsColors,
   type DesktopLyricsColors,
 } from "../theme";
-import { applySkin, loadSkin, saveSkin } from "../skins";
+import { applySkin, loadSkin, pruneSkinUriCache, saveSkin } from "../skins";
 import { loadFxPref, saveFxPref } from "../fx";
 import { detectSystemLang, normalizeLanguagePref, setLanguagePref, tr } from "../i18n";
 import type { PlayState, QueueItem, RepeatMode, ScanState } from "../types";
@@ -27,7 +27,7 @@ import { initMenubarLyrics, setMenubarLyricsEnabled, syncMenubarLyrics } from ".
 import { initTaskbarLyrics, setTaskbarLyricsEnabled, syncTaskbarLyrics } from "./taskbar";
 import { peekNextIdx } from "./playerSlice";
 import { useStore } from ".";
-import { pushDesktopLyrics, resetDesktopLyricsFrame } from "./util";
+import { pushDesktopLyrics, resetDesktopLyricsFrame, scheduleMemoryTrim } from "./util";
 
 type SetFn = (partial: Partial<Store> | ((s: Store) => Partial<Store>)) => void;
 type GetFn = () => Store;
@@ -322,6 +322,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         sleepStopAfterTrack: boolean;
         sleepStopAfterQueue: boolean;
         currentId: string | number | null;
+        playSeq: number;
       } | null = null;
       const planPreload = () => {
         const st = get();
@@ -335,10 +336,12 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
           prevPreloadDeps.unavailable === st.unavailable &&
           prevPreloadDeps.sleepStopAfterTrack === st.sleepStopAfterTrack &&
           prevPreloadDeps.sleepStopAfterQueue === st.sleepStopAfterQueue &&
-          prevPreloadDeps.currentId === currentId
+          prevPreloadDeps.currentId === currentId &&
+          prevPreloadDeps.playSeq === st.playSeq
         ) {
           return;
         }
+        const seqChanged = prevPreloadDeps != null && prevPreloadDeps.playSeq !== st.playSeq;
         prevPreloadDeps = {
           queue: st.queue,
           qIndex: st.qIndex,
@@ -348,6 +351,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
           sleepStopAfterTrack: st.sleepStopAfterTrack,
           sleepStopAfterQueue: st.sleepStopAfterQueue,
           currentId,
+          playSeq: st.playSeq,
         };
         const item =
           !st.sleepStopAfterTrack && !st.sleepStopAfterQueue
@@ -357,7 +361,8 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         const payload =
           nextEntry?.kind === "track" ? { id: nextEntry.id as number } : null;
         const key = payload ? `track:${payload.id}` : "";
-        if (key === lastPreloadKey) return;
+        // 单曲循环下后端每次自然播完会消费一次性 preload，playSeq 递增时必须重新下发
+        if (key === lastPreloadKey && !(seqChanged && st.repeat === "one" && payload != null)) return;
         lastPreloadKey = key;
         void api.enginePreloadNext(payload).catch(() => {});
       };
@@ -429,10 +434,30 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       })
     );
 
-    // 播放中的音频下载失败：标记待消费（ended 事件紧随其后）
+    // 播放中的音频下载失败：
+    // - 已开始边下边播（wasStreaming=true）：紧随其后的 ended 事件会消费 pendingDownloadFail；
+    // - 尚未起播即下载失败（wasStreaming=false）：不会有 ended，立刻走失败上报，避免毒害下一首健康歌曲
     unbinds.push(
-      await listenEvent<{ error: string }>("player://download-failed", (p) => {
-        pendingDownloadFail = p.error;
+      await listenEvent<{ error: string; wasStreaming?: boolean }>(
+        "player://download-failed",
+        (p) => {
+          if (p.wasStreaming) {
+            pendingDownloadFail = p.error;
+          } else {
+            pendingDownloadFail = null;
+            get().reportPlaybackFailure(p.error);
+          }
+        }
+      )
+    );
+
+    // 后端睡眠定时到期：即使窗口隐藏挂起期间已停播，恢复/可见时同步清空定时状态
+    unbinds.push(
+      await listenEvent("player://sleep-ended", () => {
+        if (get().sleepAt != null) {
+          set({ sleepAt: null, playing: false, pos: 0 });
+          get().toast(tr("定时时间到，已停止播放", "Sleep timer ended, playback stopped"), "info");
+        }
       })
     );
 
@@ -452,9 +477,10 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     // 在线音质回退提示：设置档位未被账号权益满足时明确告知（否则静默降级）
     unbinds.push(
       await listenEvent<{ message: string }>("player://quality-fallback", (p) => {
-        // 去重：同一曲目同一文案 20s 内只弹一次（连续切歌时避免刷屏，issue#8-4）
+        // 去重：同一曲目同一文案 20s 内只弹一次（纳入在线 ID，避免在线曲目 id 全为 null 误碰撞）
         const cur = get().current;
-        const key = `${cur?.kind ?? ""}:${cur?.id ?? ""}:${p.message}`;
+        const curId = cur?.nid ?? cur?.qid ?? cur?.kgid ?? cur?.id ?? "";
+        const key = `${cur?.kind ?? ""}:${curId}:${p.message}`;
         const now = Date.now();
         if (key === lastQualityToastKey && now - lastQualityToastAt < 20_000) return;
         lastQualityToastKey = key;
@@ -465,12 +491,11 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
 
     // 看门狗：UI 认为在播放但引擎 3 秒没有进度事件（托盘挂起期间状态事件
     // 丢失、恢复补发也没送达等极端情况的兜底自愈），主动拉取权威快照纠正。
-    // 正常播放中 pos 250ms 一帧，不会触发；拉取走 invoke 请求-响应，
-    // 不依赖恢复窗口期的事件投递。
-    window.setInterval(() => {
+    const watchdogId = window.setInterval(() => {
       if (!get().playing || Date.now() - lastPosEventAt < 3000) return;
       pullPlayState(set, get);
     }, 5000);
+    unbinds.push(() => window.clearInterval(watchdogId));
 
     // 桌面歌词窗口就绪握手：窗口创建/重开的初期发出的瘦身帧（不带 lines）
     // 可能一条都没被收到（监听尚未注册），握手后强制补推一帧全量状态
@@ -482,7 +507,32 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       })
     );
 
-    // 歌词窗口自己的 ✕ 关闭 / 锁定切换：同步主窗口“词”按钮状态
+    // 歌词窗口开启 / ✕ 关闭 / 锁定切换：同步主窗口“词”按钮状态
+    const syncDesktopLyricsOpen = () => {
+      api
+        .desktopLyricsIsOpen()
+        .then((open) => {
+          const cur = get().desktopLyricsOn;
+          if (!open && cur) {
+            set({ desktopLyricsOn: false, desktopLyricsLock: false });
+          } else if (open && !cur) {
+            set({ desktopLyricsOn: true });
+          }
+        })
+        .catch(() => {});
+    };
+    syncDesktopLyricsOpen();
+    const onDocVis = () => {
+      if (!document.hidden) syncDesktopLyricsOpen();
+    };
+    document.addEventListener("visibilitychange", onDocVis);
+    unbinds.push(() => document.removeEventListener("visibilitychange", onDocVis));
+
+    unbinds.push(
+      await listenEvent("dlyrics://opened", () =>
+        set({ desktopLyricsOn: true, desktopLyricsLock: false })
+      )
+    );
     unbinds.push(
       await listenEvent("dlyrics://closed", () =>
         set({ desktopLyricsOn: false, desktopLyricsLock: false })
@@ -507,7 +557,16 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     // 主窗口隐藏到托盘时 WebView 会被挂起（后端 TrySuspend 回收渲染内存），
     // 挂起期间发往前端的事件全部丢失：恢复后刷新一遍数据收敛状态
     unbinds.push(
-      await listenEvent("webview://resumed", () => {
+      await listenEvent<{ visible?: boolean } | null>("webview://resumed", (payload) => {
+        // 仅因后台媒体键/切歌短暂不可见唤醒时，只同步播放态，不重拉全库/歌单避免内存峰值
+        const visible = payload?.visible ?? !document.hidden;
+        if (get().sleepAt != null && Date.now() >= get().sleepAt!) {
+          set({ sleepAt: null });
+        }
+        pullPlayState(set, get);
+        // 桌面歌词窗口在挂起期间可能被托盘开启或直接关闭：每次唤醒必校准“词”按钮
+        syncDesktopLyricsOpen();
+        if (!visible) return;
         const s = get();
         s.refreshTracks();
         s.refreshFolders();
@@ -517,29 +576,17 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         s.qqRefreshStatus();
         // 扫描进度以快照为准；下载完成事件若丢失则复位下载条
         api.getScanState().then((scan) => {
-          const s = get().scan;
+          const curScan = get().scan;
           // 快照没变化就不动引用，避免恢复时无谓重渲染
           if (
-            s.active !== scan.active ||
-            s.done !== scan.done ||
-            s.total !== scan.total
+            curScan.active !== scan.active ||
+            curScan.done !== scan.done ||
+            curScan.total !== scan.total
           ) {
             set({ scan });
           }
         }).catch(() => {});
         set({ download: null });
-        // 播放状态不依赖后端 250ms 补发推送（恢复窗口期投递不可靠）：
-        // 主动拉取权威快照，播放/暂停/进度一律以后端为准
-        pullPlayState(set, get);
-        // 桌面歌词窗口在挂起期间可能被直接关闭（关闭事件丢失）：校准“词”按钮
-        api
-          .desktopLyricsIsOpen()
-          .then((open) => {
-            if (!open && get().desktopLyricsOn) {
-              set({ desktopLyricsOn: false, desktopLyricsLock: false });
-            }
-          })
-          .catch(() => {});
       })
     );
 
@@ -736,7 +783,9 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   // ---------- 视图 ----------
 
   setView(v, param = 0) {
+    const prev = get().view;
     set({ view: v, viewParam: param, search: "" });
+    if (prev !== v) scheduleMemoryTrim(1000);
   },
 
   openFolderView(key) {
@@ -841,7 +890,9 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   },
 
   setNowPlayingOpen(v) {
+    const prev = get().nowPlayingOpen;
     set({ nowPlayingOpen: v });
+    if (prev && !v) scheduleMemoryTrim(700);
   },
 
   toggleFullscreen(v) {
@@ -936,7 +987,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
                       if (typeof s.x === "number" && typeof s.y === "number") {
                         await win.setPosition(new PhysicalPosition(s.x, s.y)).catch(() => {});
                       }
-                      await win.setMinSize(new LogicalSize(1000, 660)).catch(() => {});
+                      await win.setMinSize(new LogicalSize(1280, 660)).catch(() => {});
                       if (s.isMax) {
                         await win.maximize().catch(() => {});
                       }
@@ -948,7 +999,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
               if (!restored) {
                 await win.setSize(new LogicalSize(1280, 880)).catch(() => {});
                 await win.center().catch(() => {});
-                await win.setMinSize(new LogicalSize(1000, 660)).catch(() => {});
+                await win.setMinSize(new LogicalSize(1280, 660)).catch(() => {});
               }
             } catch (e) {
               console.error("从迷你模式还原主窗口失败:", e);
@@ -959,10 +1010,13 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
           console.error("导入 Tauri window 模块失败:", e);
         });
     });
+    if (on) scheduleMemoryTrim(700);
   },
 
   setQueueOpen(v) {
+    const prev = get().queueOpen;
     set({ queueOpen: v });
+    if (prev && !v) scheduleMemoryTrim(700);
   },
   // ---------- 桌面歌词 ----------
 
@@ -1047,6 +1101,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     saveTheme(t);
     applyTheme(t);
     applyAccent(get().accent); // 强调色需按模式重算
+    scheduleMemoryTrim(800);
   },
 
   setUiTheme(t: UiTheme) {
@@ -1058,6 +1113,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     set({ theme: th });
     applyTheme(th);
     applyAccent(get().accent);
+    scheduleMemoryTrim(900);
   },
 
   setAccent(key) {
@@ -1070,6 +1126,8 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     set({ skin: key });
     saveSkin(key);
     applySkin(key);
+    pruneSkinUriCache(key);
+    scheduleMemoryTrim(900);
   },
 
   setFxAudio(on) {

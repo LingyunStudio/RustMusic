@@ -9,8 +9,8 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 
-use parking_lot::RwLock;
-use rodio::{Decoder, MixerDeviceSink, Player, Source};
+use parking_lot::{Mutex, RwLock};
+use rodio::{Decoder, Player, Source};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -24,6 +24,23 @@ mod exclusive;
 mod output;
 
 pub(crate) use output::default_device_display_name;
+use output::OutputHost;
+
+/// RAII 忙碌计数守卫：用原子引用计数替代布尔标志，避免嵌套/并发重建互相覆盖
+pub(super) struct BusyGuard<'a>(&'a AtomicU32);
+
+impl<'a> BusyGuard<'a> {
+    pub(super) fn new(counter: &'a AtomicU32) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(counter)
+    }
+}
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 #[derive(Clone, Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -82,8 +99,10 @@ pub struct OutputDeviceInfo {
 }
 
 pub struct Engine {
-    /// 当前输出设备句柄（持有 cpal Stream 保活；设备切换时重建）
-    out: RwLock<&'static MixerDeviceSink>,
+    /// 独占持有 `MixerDeviceSink` 的宿主线程（切设备/重建时干净 Drop 旧流，零泄漏）
+    out: OutputHost,
+    /// 串行化状态切换类操作（切歌 / seek 重建 / 切设备 / 独占切换），杜绝并发写坏 sink
+    pub(super) transition_mu: Mutex<()>,
     sink: RwLock<Player>,
     /// 边下边播：当前由流式下载供数的曲目（.part 路径 → 共享下载状态）。
     /// seek/设备切换/重建播放链时据此走阻塞式流读取器而不是直接开文件
@@ -96,10 +115,10 @@ pub struct Engine {
     pub dur_ms: Arc<AtomicU64>,
     pub user_paused: Arc<AtomicBool>,
     pub stopped: Arc<AtomicBool>,
-    /// FLAC seek 重建播放链期间置位，避免 monitor 误判"播完"
-    pub rebuilding: Arc<AtomicBool>,
-    /// start() 换曲瞬间（clear 与 append 之间）置位，避免 monitor 误判"播完"
-    pub switching: Arc<AtomicBool>,
+    /// FLAC/独占 seek 或设备切换重建播放链期间引用计数 > 0，避免 monitor 误判"播完"
+    pub rebuilding: Arc<AtomicU32>,
+    /// start() 换曲瞬间（clear 与 append 之间）引用计数 > 0，避免 monitor 误判"播完"
+    pub switching: Arc<AtomicU32>,
     pub current: Arc<RwLock<Option<TrackInfo>>>,
     /// 自然播完后直接续播的预载下一曲（仅本库曲目可预载；前端规划，
     /// monitor 在播完判定时取出起播，无需唤醒前端做切歌决策）
@@ -138,22 +157,22 @@ impl Engine {
         smtc: Sender<SmtcMsg>,
         preferred_device: Option<String>,
     ) -> Result<Self, String> {
-        // 直接按已保存的设备偏好初始化输出流，避免启动时先开默认设备再二次切换并泄漏首个 Sink
-        let (handle, sink, active_pref) = match preferred_device.as_deref() {
-            Some(name) => match Self::build_output(Some(name), false) {
-                Ok((h, s)) => (h, s, Some(name.to_string())),
+        // 直接按已保存的设备偏好初始化输出流，由专属 OutputHost 线程托管，零泄漏
+        let out = OutputHost::spawn();
+        let (sink, latency_ms, active_pref) = match preferred_device.as_deref() {
+            Some(name) => match out.open(Some(name), false) {
+                Ok((s, lat)) => (s, lat, Some(name.to_string())),
                 Err(e) => {
                     eprintln!("[engine] 启动恢复输出设备「{name}」失败，回落默认: {e}");
-                    let (h, s) = Self::build_output(None, false)?;
-                    (h, s, None)
+                    let (s, lat) = out.open(None, false)?;
+                    (s, lat, None)
                 }
             },
             None => {
-                let (h, s) = Self::build_output(None, false)?;
-                (h, s, None)
+                let (s, lat) = out.open(None, false)?;
+                (s, lat, None)
             }
         };
-        let latency_ms = Self::shared_output_latency_ms(handle);
         // 皮肤律动：分接器常驻，分析线程在开关打开前空转（每 tick 一次原子读）
         let fx_shared = Arc::new(FxShared::new());
         fx::spawn(app.clone(), fx_shared.clone());
@@ -177,7 +196,8 @@ impl Engine {
             }
         });
         Ok(Self {
-            out: RwLock::new(handle),
+            out,
+            transition_mu: Mutex::new(()),
             sink: RwLock::new(sink),
             active_streaming: RwLock::new(None),
             app,
@@ -187,8 +207,8 @@ impl Engine {
             dur_ms: Arc::new(AtomicU64::new(0)),
             user_paused: Arc::new(AtomicBool::new(false)),
             stopped: Arc::new(AtomicBool::new(true)),
-            rebuilding: Arc::new(AtomicBool::new(false)),
-            switching: Arc::new(AtomicBool::new(false)),
+            rebuilding: Arc::new(AtomicU32::new(0)),
+            switching: Arc::new(AtomicU32::new(0)),
             current: Arc::new(RwLock::new(None)),
             preload: RwLock::new(None),
             volume: Arc::new(AtomicU32::new(volume.to_bits())),
@@ -209,6 +229,7 @@ impl Engine {
     // ---------- 播放 ----------
 
     pub fn play_file(&self, info: TrackInfo) -> Result<(), String> {
+        let _tx = self.transition_mu.lock();
         *self.want_url.write() = None;
         // 本地/完整缓存播放：清除流式下载关联（若有）。
         // 边下边播起播也走本函数——此时流式关联正是这首，保留供读取器使用
@@ -298,8 +319,8 @@ impl Engine {
         // 换曲瞬间重新连接 Player 到 mixer，彻底隔离不同曲目/音质（如全景声 44.1k/48k 下混切到超清/母带 96k/192k）
         // 的采样率与声道上下文，避免 rodio 重采样器锁死在旧采样率；
         // 先 pause 并预置音量/倍速再 append & swap，避免新歌以 100% 音量/1.0x 与旧歌瞬间重叠
-        self.switching.store(true, Ordering::Release);
-        let new_sink = Player::connect_new(self.out.read().mixer());
+        let _sw = BusyGuard::new(&self.switching);
+        let new_sink = self.out.new_player()?;
         new_sink.pause();
         new_sink.set_volume(f32::from_bits(self.volume.load(Ordering::Relaxed)));
         new_sink.set_speed(f32::from_bits(self.speed.load(Ordering::Relaxed)));
@@ -315,7 +336,7 @@ impl Engine {
         self.stopped.store(false, Ordering::Relaxed);
         *self.current.write() = Some(info.clone());
         self.sink.read().play();
-        self.switching.store(false, Ordering::Release);
+        drop(_sw);
         #[cfg(debug_assertions)]
         eprintln!(
             "[engine] started: kind={} path={} total_duration={:?} sr={} ch={}",
@@ -414,16 +435,16 @@ impl Engine {
     }
 
     pub fn stop(&self) {
-        // 先置 stopped 再停流：monitor 判定"自然播完"要求 !stopped，
-        // 若先停流（is_active 变 false）后置 stopped，120ms tick 恰好
-        // 采样在两步之间会误发 player://ended → 前端自动切歌
+        // 先置 stopped 并取消流式阻塞读取器，确保即便 play_file 正在等待流式缓冲也能立刻退出
         self.stopped.store(true, Ordering::Relaxed);
         self.user_paused.store(false, Ordering::Relaxed);
-        self.pos_ms.store(0, Ordering::Relaxed);
-        // 停播即解除流式下载关联并唤醒阻塞中的旧读取器（下载本身继续至完成，最终化 .part 缓存）
         if let Some((_, old)) = self.active_streaming.write().take() {
             old.cancel_readers();
         }
+        let _tx = self.transition_mu.lock();
+        self.stopped.store(true, Ordering::Relaxed);
+        self.user_paused.store(false, Ordering::Relaxed);
+        self.pos_ms.store(0, Ordering::Relaxed);
         if self.excl_active() {
             if let Some(ctl) = self.excl.read().as_ref() {
                 ctl.stop.store(true, Ordering::Release);
@@ -443,6 +464,14 @@ impl Engine {
     pub fn seek(&self, ms: u64) -> Result<(), String> {
         // 独占模式：解码器在会话线程内，seek 走会话重建（同 FLAC 策略）
         if self.excl_active() {
+            let _tx = self.transition_mu.lock();
+            if !self.excl_active() {
+                return Err(crate::i18n::pick(
+                    "当前没有正在播放的曲目",
+                    "No track currently playing",
+                )
+                .into());
+            }
             let info = self.current.read().clone().ok_or_else(|| {
                 crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
             })?;
@@ -481,14 +510,13 @@ impl Engine {
             .unwrap_or(false)
             || is_streaming;
         if is_flac {
-            let info = info_opt.ok_or_else(|| {
+            drop(sink);
+            let _tx = self.transition_mu.lock();
+            let info = self.current.read().clone().ok_or_else(|| {
                 crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
             })?;
-            drop(sink);
-            self.rebuilding.store(true, Ordering::Relaxed);
-            let r = self.rebuild_at(&info, ms);
-            self.rebuilding.store(false, Ordering::Relaxed);
-            return r;
+            let _busy = BusyGuard::new(&self.rebuilding);
+            return self.rebuild_at(&info, ms);
         }
         drop(info_opt);
         // 常规 seek；MP3 边界位置偶发失败时回退 300ms 重试
@@ -561,15 +589,18 @@ impl Engine {
         self.speed.store(v.to_bits(), Ordering::Relaxed);
         // 独占模式：倍速通过重建会话（重采样比）应用，从当前进度续播
         if self.excl_active() {
-            let cur_info = self.current.read().clone();
-            if let Some(info) = cur_info {
-                let pos = self.pos_ms.load(Ordering::Relaxed);
-                let was_paused = self.user_paused.load(Ordering::Relaxed);
-                if let Err(e) = self.rebuild_exclusive_at(&info, pos, was_paused) {
-                    eprintln!("[engine] 独占模式切换倍速重建会话失败: {e}");
+            let _tx = self.transition_mu.lock();
+            if self.excl_active() {
+                let cur_info = self.current.read().clone();
+                if let Some(info) = cur_info {
+                    let pos = self.pos_ms.load(Ordering::Relaxed);
+                    let was_paused = self.user_paused.load(Ordering::Relaxed);
+                    if let Err(e) = self.rebuild_exclusive_at(&info, pos, was_paused) {
+                        eprintln!("[engine] 独占模式切换倍速重建会话失败: {e}");
+                    }
                 }
+                return;
             }
-            return;
         }
         self.sink.read().set_speed(v);
     }
@@ -589,6 +620,10 @@ impl Engine {
             self.output_latency_ms.load(Ordering::Relaxed),
             self.speed(),
         )
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.rebuilding.load(Ordering::Acquire) > 0 || self.switching.load(Ordering::Acquire) > 0
     }
 
     pub fn is_active(&self) -> bool {

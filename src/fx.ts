@@ -24,6 +24,7 @@ export const saveFxPref = (on: boolean) =>
 
 let latest: SpectrumFrame = { bands: [], level: 0, beat: false };
 let lastAt = 0;
+const frameListeners = new Set<() => void>();
 const fxOwners = new Set<string>(); // 业务期望（引用计数，多消费方互不覆盖）
 let backendOn = false; // 后端实际状态（fxOwners.size > 0 && 可见）
 let visible = !document.hidden;
@@ -45,6 +46,7 @@ export function initFx() {
   listenEvent<SpectrumFrame>("fx://spectrum", (f) => {
     latest = f;
     lastAt = performance.now();
+    for (const fn of frameListeners) fn();
   });
   document.addEventListener("visibilitychange", () => {
     visible = !document.hidden;
@@ -57,6 +59,12 @@ export function setFxWanted(on: boolean, owner = "default") {
   if (on) fxOwners.add(owner);
   else fxOwners.delete(owner);
   syncBackend();
+}
+
+/** 订阅新频谱帧到达通知（用于在播放中开启律动或切到黑胶皮肤时立即唤醒 rAF） */
+export function onFxFrame(cb: () => void): () => void {
+  frameListeners.add(cb);
+  return () => frameListeners.delete(cb);
 }
 
 /** 最近一帧 + 距今毫秒数（陈旧 = 暂停/无声，消费方按零值回落） */

@@ -219,13 +219,15 @@ impl StreamingFile {
 
 impl Drop for StreamingFile {
     fn drop(&mut self) {
-        // 先显式释放文件句柄，再尝试重命名 .part → dest（Windows 上持有句柄时 rename 必失败）
+        // 先显式释放文件句柄，再尝试重命名或清理 .part（Windows 上持有句柄时 rename/remove 必失败）
         self.file.take();
-        // 下载完成但 .part 因播放器持有句柄而未能及时重命名：此处收尾。
-        // dest 已存在则无需处理（幂等）。
         let (_, _, done, failed) = self.shared.snapshot();
-        if done && !failed && !self.shared.dest.exists() && self.shared.part.exists() {
-            let _ = fs::rename(&self.shared.part, &self.shared.dest);
+        if done && self.shared.part.exists() {
+            if failed {
+                let _ = fs::remove_file(&self.shared.part);
+            } else if !self.shared.dest.exists() {
+                let _ = fs::rename(&self.shared.part, &self.shared.dest);
+            }
         }
     }
 }

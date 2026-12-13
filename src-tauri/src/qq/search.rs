@@ -145,6 +145,100 @@ fn fetch_smartbox(keyword: &str) -> Option<serde_json::Value> {
     serde_json::from_str::<serde_json::Value>(&text).ok()
 }
 
+/// QQ 音乐搜索联想建议（smartbox_new.fcg，3.5s 短超时无重试）
+pub fn search_suggest(keyword: &str) -> Result<crate::models::OnlineSearchSuggest, String> {
+    use crate::models::{OnlineSearchSuggest, OnlineSuggestItem};
+    let kw = keyword.trim();
+    if kw.is_empty() {
+        return Ok(OnlineSearchSuggest {
+            source: "qq".into(),
+            keyword: String::new(),
+            items: vec![],
+        });
+    }
+    let url = format!(
+        "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key={}&format=json&g_tk=5381",
+        form_encode(kw)
+    );
+    let resp = http_agent()
+        .get(&url)
+        .set("Referer", "https://y.qq.com/")
+        .set("User-Agent", UA)
+        .timeout(Duration::from_millis(3500))
+        .call()
+        .map_err(|e| crate::net::sanitize_err(&e))?;
+    let text = resp.into_string().map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+
+    let mut items: Vec<OnlineSuggestItem> = Vec::new();
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    let mut push_item = |kind: &str, text: String, subtitle: String, id: String, cover: String| {
+        let t = text.trim().to_string();
+        if t.is_empty() {
+            return;
+        }
+        if seen.insert((kind.to_string(), t.to_lowercase())) {
+            items.push(OnlineSuggestItem {
+                kind: kind.to_string(),
+                text: t,
+                subtitle: subtitle.trim().to_string(),
+                id,
+                cover: qq_https(&cover),
+            });
+        }
+    };
+
+    if let Some(list) = v.pointer("/data/song/itemlist").and_then(|x| x.as_array()) {
+        for s in list.iter().take(5) {
+            let name = s.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            let singer = s.get("singer").and_then(|x| x.as_str()).unwrap_or("");
+            let mid = s.get("mid").and_then(|x| x.as_str()).unwrap_or("");
+            push_item(
+                "song",
+                name.to_string(),
+                singer.to_string(),
+                mid.to_string(),
+                String::new(),
+            );
+        }
+    }
+    if let Some(list) = v.pointer("/data/singer/itemlist").and_then(|x| x.as_array()) {
+        for a in list.iter().take(3) {
+            let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            let mid = a.get("mid").and_then(|x| x.as_str()).unwrap_or("");
+            let pic = a.get("pic").and_then(|x| x.as_str()).unwrap_or("");
+            push_item(
+                "artist",
+                name.to_string(),
+                String::new(),
+                mid.to_string(),
+                pic.to_string(),
+            );
+        }
+    }
+    if let Some(list) = v.pointer("/data/album/itemlist").and_then(|x| x.as_array()) {
+        for al in list.iter().take(3) {
+            let name = al.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            let singer = al.get("singer").and_then(|x| x.as_str()).unwrap_or("");
+            let mid = al.get("mid").and_then(|x| x.as_str()).unwrap_or("");
+            let pic = al.get("pic").and_then(|x| x.as_str()).unwrap_or("");
+            push_item(
+                "album",
+                name.to_string(),
+                singer.to_string(),
+                mid.to_string(),
+                pic.to_string(),
+            );
+        }
+    }
+
+    Ok(OnlineSearchSuggest {
+        source: "qq".into(),
+        keyword: kw.to_string(),
+        items,
+    })
+}
+
 fn smartbox_songs(keyword: &str) -> Vec<QqSong> {
     let Some(v) = fetch_smartbox(keyword) else {
         return vec![];

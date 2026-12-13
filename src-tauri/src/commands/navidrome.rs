@@ -79,11 +79,18 @@ pub async fn navidrome_connect(server: String, username: String) -> Result<(), S
 }
 
 #[tauri::command]
-pub async fn navidrome_forget(server: String, username: String) -> Result<(), String> {
-    super::blocking(move || {
-        crate::navidrome::delete_password(&crate::navidrome::norm_base(&server), &username)
-    })
-    .await
+pub async fn navidrome_forget(
+    state: State<'_, AppState>,
+    server: String,
+    username: String,
+) -> Result<(), String> {
+    let norm = crate::navidrome::norm_base(&server);
+    let user = username.clone();
+    super::blocking(move || crate::navidrome::delete_password(&norm, &user)).await?;
+    let conn = state.db.lock();
+    db::set_setting(&conn, "navidrome_server", "");
+    db::set_setting(&conn, "navidrome_username", "");
+    Ok(())
 }
 
 #[tauri::command]
@@ -93,11 +100,15 @@ pub async fn navidrome_search(
     username: String,
     query: String,
 ) -> Result<Vec<crate::navidrome::NdSong>, String> {
-    let saved = {
+    let (saved_server, saved_user) = {
         let conn = state.db.lock();
-        db::get_setting(&conn, "navidrome_server").unwrap_or_default()
+        (
+            db::get_setting(&conn, "navidrome_server").unwrap_or_default(),
+            db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
+        )
     };
-    let server = if server.is_empty() { saved } else { server };
+    let server = if server.is_empty() { saved_server } else { server };
+    let username = if username.is_empty() { saved_user } else { username };
     super::blocking(move || crate::navidrome::search_songs(&server, &username, &query)).await
 }
 
@@ -107,11 +118,15 @@ pub async fn navidrome_albums(
     server: String,
     username: String,
 ) -> Result<Vec<crate::navidrome::NdAlbum>, String> {
-    let saved = {
+    let (saved_server, saved_user) = {
         let conn = state.db.lock();
-        db::get_setting(&conn, "navidrome_server").unwrap_or_default()
+        (
+            db::get_setting(&conn, "navidrome_server").unwrap_or_default(),
+            db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
+        )
     };
-    let server = if server.is_empty() { saved } else { server };
+    let server = if server.is_empty() { saved_server } else { server };
+    let username = if username.is_empty() { saved_user } else { username };
     super::blocking(move || crate::navidrome::album_list(&server, &username)).await
 }
 
@@ -122,11 +137,15 @@ pub async fn navidrome_album_songs(
     username: String,
     id: String,
 ) -> Result<serde_json::Value, String> {
-    let saved = {
+    let (saved_server, saved_user) = {
         let conn = state.db.lock();
-        db::get_setting(&conn, "navidrome_server").unwrap_or_default()
+        (
+            db::get_setting(&conn, "navidrome_server").unwrap_or_default(),
+            db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
+        )
     };
-    let server = if server.is_empty() { saved } else { server };
+    let server = if server.is_empty() { saved_server } else { server };
+    let username = if username.is_empty() { saved_user } else { username };
     let (name, artist, songs) =
         super::blocking(move || crate::navidrome::album_songs(&server, &username, &id)).await?;
     Ok(json!({ "name": name, "artist": artist, "songs": songs }))
@@ -139,11 +158,15 @@ pub async fn navidrome_all_songs(
     username: String,
     offset: u64,
 ) -> Result<serde_json::Value, String> {
-    let saved = {
+    let (saved_server, saved_user) = {
         let conn = state.db.lock();
-        db::get_setting(&conn, "navidrome_server").unwrap_or_default()
+        (
+            db::get_setting(&conn, "navidrome_server").unwrap_or_default(),
+            db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
+        )
     };
-    let server = if server.is_empty() { saved } else { server };
+    let server = if server.is_empty() { saved_server } else { server };
+    let username = if username.is_empty() { saved_user } else { username };
     // password（keyring）一并带出：封面 URL 也要用它签名
     let (server2, username2) = (server.clone(), username.clone());
     let (v, password) = super::blocking(move || -> Result<(serde_json::Value, String), String> {
@@ -187,11 +210,15 @@ fn navidrome_play_task(
     track: NdPlayReq,
 ) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let saved = {
+    let (saved_server, saved_user) = {
         let conn = state.db.lock();
-        db::get_setting(&conn, "navidrome_server").unwrap_or_default()
+        (
+            db::get_setting(&conn, "navidrome_server").unwrap_or_default(),
+            db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
+        )
     };
-    let server = if server.is_empty() { saved } else { server };
+    let server = if server.is_empty() { saved_server } else { server };
+    let username = if username.is_empty() { saved_user } else { username };
     let url = crate::navidrome::stream_url(&server, &username, &track.id)?;
     let info = TrackInfo {
         id: None,

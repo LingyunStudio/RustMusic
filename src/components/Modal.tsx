@@ -31,7 +31,7 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
   if (!open) return null;
 
   const backdropClass = isLiquid
-    ? "fixed inset-0 z-[80] flex items-center justify-center bg-black/50 backdrop-blur-md anim-fade"
+    ? "fixed inset-0 z-[80] flex items-center justify-center bg-black/52 anim-fade"
     : isSkeuo
       ? "fixed inset-0 z-[80] flex items-center justify-center bg-black/60 anim-fade"
       : "fixed inset-0 z-[80] flex items-center justify-center bg-black/45 anim-fade";

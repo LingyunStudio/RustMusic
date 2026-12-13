@@ -4,6 +4,7 @@ import {
   Cloud,
   Disc3,
   FileText,
+  Home,
   ListChecks,
   ListMusic,
   ListPlus,
@@ -36,6 +37,7 @@ import type {
   OnlinePlaylistItem,
   OnlineRecState,
   OnlineSearchCategory,
+  OnlineSuggestItem,
   QqSong,
   QueueItem,
 } from "../types";
@@ -53,6 +55,10 @@ import {
   PlaylistSearchGrid,
   type LyricResultRow,
 } from "./online/SearchCategoryResults";
+import {
+  SearchSuggestDropdown,
+  type SearchSuggestHandle,
+} from "./online/SearchSuggestDropdown";
 import ViewShell from "../components/ViewShell";
 import {
   loadSearchHistory,
@@ -66,6 +72,10 @@ import {
 export default function OnlineLibraryView({ source }: { source: Source }) {
   const { tr } = useI18n();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const suggestHandleRef = useRef<SearchSuggestHandle | null>(null);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [composing, setComposing] = useState(false);
   useEffect(() => {
     const onFocusSearch = () => {
       searchInputRef.current?.focus();
@@ -113,6 +123,8 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const setOnlineSearchCategory = useStore((s) => s.setOnlineSearchCategory);
   const restoreOnlineTypedSearch = useStore((s) => s.restoreOnlineTypedSearch);
   const searchOnlineTyped = useStore((s) => s.searchOnlineTyped);
+  const resetOnlineView = useStore((s) => s.resetOnlineView);
+  const storeLastKw = useStore((s) => s.lastKw[source]);
   const category = typed.category;
   const neteaseLoggedIn = useStore((s) => s.neteaseLoggedIn);
   const neteaseNickname = useStore((s) => s.neteaseNickname);
@@ -266,6 +278,11 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source]);
+
+  // 外部（如听歌识曲跳转或重置默认主页）修改 lastKw 时同步输入框
+  useEffect(() => {
+    setKw(storeLastKw ?? "");
+  }, [storeLastKw]);
 
   // 推荐曲目写入 store 缓存：与搜索结果一致，保证“下一首播放/加入队列”
   // 在从未播放过的情况下也能解析出曲目信息
@@ -597,6 +614,37 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     });
   };
 
+  const removeSearchHistory = (text: string) => {
+    setSearchHistory((prev) => {
+      const next = prev.filter((x) => x !== text);
+      try {
+        localStorage.setItem(searchHistoryKeyOf(source), JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const clearSearchHistory = () => {
+    setSearchHistory([]);
+    try {
+      localStorage.removeItem(searchHistoryKeyOf(source));
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handleResetHome = () => {
+    recGenRef.current += 1;
+    setRecLoading(false);
+    setSel(new Set());
+    setBatchMode(false);
+    setKw("");
+    setSuggestOpen(false);
+    resetOnlineView(source);
+  };
+
   // 歌词分类结果行（严格仅取当前 source，禁止跨平台混入）
   const lyricItems: LyricResultRow[] = useMemo(() => {
     if (source === "netease") {
@@ -703,6 +751,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   const submit = (query?: string, targetCategory?: OnlineSearchCategory) => {
     const q = (typeof query === "string" ? query : kw).trim();
     if (!q) return;
+    setSuggestOpen(false);
     const cat = targetCategory ?? category;
     recGenRef.current += 1;
     setRecLoading(false);
@@ -713,6 +762,59 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     rememberSearch(q);
     useStore.getState().setLastKw(source, q);
     void searchOnlineTyped(source, q, cat, false);
+  };
+
+  const handleSelectSuggestItem = (item: OnlineSuggestItem) => {
+    setSuggestOpen(false);
+    if (item.kind === "artist" && item.id) {
+      setKw(item.text);
+      rememberSearch(item.text);
+      void openSearchedArtist({
+        source,
+        id: item.id,
+        name: item.text,
+        alias: "",
+        cover: item.cover ?? "",
+        songCount: 0,
+        albumCount: 0,
+      });
+      return;
+    }
+    if (item.kind === "album" && item.id) {
+      setKw(item.text);
+      rememberSearch(item.text);
+      void openSearchedAlbum({
+        source,
+        id: item.id,
+        name: item.text,
+        artist: item.subtitle ?? "",
+        cover: item.cover ?? "",
+        songCount: 0,
+        publishTime: "",
+      });
+      return;
+    }
+    if (item.kind === "playlist" && item.id) {
+      setKw(item.text);
+      rememberSearch(item.text);
+      void openSearchedPlaylist({
+        source,
+        id: item.id,
+        name: item.text,
+        creator: item.subtitle ?? "",
+        cover: item.cover ?? "",
+        trackCount: 0,
+        playCount: 0,
+        description: "",
+      });
+      return;
+    }
+    const q =
+      item.kind === "song" && item.subtitle
+        ? `${item.text} ${item.subtitle}`
+        : item.text;
+    setKw(q);
+    submit(q, item.kind === "song" ? "song" : category);
   };
 
   /** 手动切换搜索类别：仅作用于当前平台；若已有关键词则立即按新类别搜索当前平台 */
@@ -1266,8 +1368,8 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
             </div>
           </div>
 
-          {/* 搜索（与标题同行）；有导航历史时显示返回按钮 */}
-          <div className="flex items-center gap-2.5 flex-1 max-w-[520px] mb-1">
+          {/* 搜索（与标题同行）；有导航历史时显示返回按钮，处于搜索/推荐态时支持一键回到默认主页 */}
+          <div className="flex items-center gap-2.5 flex-1 max-w-[540px] mb-1">
             {navStack.length > 0 && (
               <button
                 className="btn-ghost w-10 h-10 shrink-0"
@@ -1277,23 +1379,82 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
                 <ArrowLeft size={16} />
               </button>
             )}
-            <div className="relative flex-1">
+            {(searched || rec) && (
+              <button
+                className="btn-ghost w-10 h-10 shrink-0"
+                onClick={handleResetHome}
+                title={tr("回到默认发现页", "Back to Discover Home")}
+              >
+                <Home size={15} />
+              </button>
+            )}
+            <div ref={searchBoxRef} className="relative flex-1">
               <Search
                 size={14}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ink-3)]"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ink-3)] pointer-events-none"
               />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={kw}
-                onChange={(e) => setKw(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && submit()}
+                onFocus={() => setSuggestOpen(true)}
+                onBlur={() => setSuggestOpen(false)}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={(e) => {
+                  setComposing(false);
+                  setKw(e.currentTarget.value);
+                }}
+                onChange={(e) => {
+                  setKw(e.target.value);
+                  if (!suggestOpen) setSuggestOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (composing) return;
+                  if (suggestHandleRef.current?.handleKeyDown(e)) return;
+                  if (e.key === "Enter") submit();
+                }}
                 placeholder={categoryPlaceholder}
                 className={
                   isLiquid
-                    ? "w-full h-10 rounded-2xl liquid-input pl-9 pr-3 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] transition-all outline-none"
-                    : "w-full h-10 rounded-xl bg-[var(--shade)] border border-[var(--line)] pl-9 pr-3 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[rgba(240,162,74,0.45)] transition-colors"
+                    ? "w-full h-10 rounded-2xl liquid-input pl-9 pr-9 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] transition-all outline-none"
+                    : "w-full h-10 rounded-xl bg-[var(--shade)] border border-[var(--line)] pl-9 pr-9 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:border-[rgba(240,162,74,0.45)] transition-colors"
                 }
+              />
+              {(kw || searched || rec) && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (kw) {
+                      setKw("");
+                      if (searched || rec) handleResetHome();
+                      searchInputRef.current?.focus();
+                    } else {
+                      handleResetHome();
+                    }
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)] transition-colors cursor-pointer"
+                  title={tr("清空并返回默认界面", "Clear & Reset to Home")}
+                >
+                  <X size={13} />
+                </button>
+              )}
+              <SearchSuggestDropdown
+                source={source}
+                keyword={kw}
+                open={suggestOpen}
+                composing={composing}
+                anchorRef={searchBoxRef}
+                history={searchHistory}
+                onClose={() => setSuggestOpen(false)}
+                onSelectKeyword={(text) => {
+                  setKw(text);
+                  submit(text);
+                }}
+                onSelectItem={handleSelectSuggestItem}
+                onRemoveHistory={removeSearchHistory}
+                onClearHistory={clearSearchHistory}
+                handleRef={suggestHandleRef}
               />
             </div>
             <button

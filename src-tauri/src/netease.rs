@@ -124,7 +124,8 @@ fn cookie_header(music_u: Option<&str>) -> String {
 fn post_form(url: &str, body: &str, music_u: Option<&str>) -> Result<serde_json::Value, String> {
     // 传输级错误（DNS/连接/TLS）自动重试一次（issue#8-2：网络/代理切换自愈）
     let resp = crate::net::with_retry(|| {
-        ureq::post(url)
+        crate::net::shared_agent()
+            .post(url)
             .set("Content-Type", "application/x-www-form-urlencoded")
             .set("User-Agent", UA)
             .set("Cookie", &cookie_header(music_u))
@@ -154,6 +155,183 @@ fn weapi_post(
     let url = format!("https://music.163.com{path}");
     let body = weapi_body(payload)?;
     post_form(&url, &body, music_u)
+}
+
+/// 快速 weapi 请求（联想建议专用：3.5s 短超时、不重试，避免输入时阻塞）
+fn weapi_post_fast(
+    path: &str,
+    payload: &str,
+    music_u: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let url = format!("https://music.163.com{path}");
+    let body = weapi_body(payload)?;
+    let resp = crate::net::shared_agent()
+        .post(&url)
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .set("User-Agent", UA)
+        .set("Cookie", &cookie_header(music_u))
+        .timeout(Duration::from_millis(3500))
+        .send_string(&body)
+        .map_err(|e| crate::net::sanitize_err(&e))?;
+    let text = resp.into_string().map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// 网易云搜索联想建议（优先 /weapi/search/suggest/web 富建议 + /weapi/search/suggest/keyword 兜底）
+pub fn search_suggest(
+    keyword: &str,
+    music_u: Option<&str>,
+) -> Result<crate::models::OnlineSearchSuggest, String> {
+    use crate::models::{OnlineSearchSuggest, OnlineSuggestItem};
+    let kw = keyword.trim();
+    if kw.is_empty() {
+        return Ok(OnlineSearchSuggest {
+            source: "netease".into(),
+            keyword: String::new(),
+            items: vec![],
+        });
+    }
+    let payload = serde_json::json!({ "s": kw }).to_string();
+    let mut items: Vec<OnlineSuggestItem> = Vec::new();
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    let push_item = |items: &mut Vec<OnlineSuggestItem>,
+                     seen: &mut std::collections::HashSet<(String, String)>,
+                     kind: &str,
+                     text: String,
+                     subtitle: String,
+                     id: String,
+                     cover: String| {
+        let t = text.trim().to_string();
+        if t.is_empty() {
+            return;
+        }
+        let key = (kind.to_string(), t.to_lowercase());
+        if seen.insert(key) {
+            items.push(OnlineSuggestItem {
+                kind: kind.to_string(),
+                text: t,
+                subtitle: subtitle.trim().to_string(),
+                id,
+                cover: cover.replace("http://", "https://"),
+            });
+        }
+    };
+
+    if let Ok(v) = weapi_post_fast("/weapi/search/suggest/web", &payload, music_u) {
+        if let Some(res) = v.get("result") {
+            if let Some(songs) = res.get("songs").and_then(|x| x.as_array()) {
+                for s in songs.iter().take(4) {
+                    let name = s.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    let artists = s
+                        .get("artists")
+                        .and_then(|x| x.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|a| a.get("name").and_then(|n| n.as_str()))
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        })
+                        .unwrap_or_default();
+                    let id = s
+                        .get("id")
+                        .and_then(|x| x.as_i64())
+                        .map(|n| n.to_string())
+                        .unwrap_or_default();
+                    let cover = s
+                        .pointer("/album/picUrl")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    push_item(&mut items, &mut seen, "song", name.to_string(), artists, id, cover);
+                }
+            }
+            if let Some(artists) = res.get("artists").and_then(|x| x.as_array()) {
+                for a in artists.iter().take(3) {
+                    let name = a.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    let id = a
+                        .get("id")
+                        .and_then(|x| x.as_i64())
+                        .map(|n| n.to_string())
+                        .unwrap_or_default();
+                    let cover = a
+                        .get("img1v1Url")
+                        .or_else(|| a.get("picUrl"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    push_item(&mut items, &mut seen, "artist", name.to_string(), String::new(), id, cover);
+                }
+            }
+            if let Some(albums) = res.get("albums").and_then(|x| x.as_array()) {
+                for al in albums.iter().take(3) {
+                    let name = al.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    let sub = al
+                        .pointer("/artist/name")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let id = al
+                        .get("id")
+                        .and_then(|x| x.as_i64())
+                        .map(|n| n.to_string())
+                        .unwrap_or_default();
+                    let cover = al
+                        .get("picUrl")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    push_item(&mut items, &mut seen, "album", name.to_string(), sub, id, cover);
+                }
+            }
+            if let Some(pls) = res.get("playlists").and_then(|x| x.as_array()) {
+                for pl in pls.iter().take(2) {
+                    let name = pl.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                    let id = pl
+                        .get("id")
+                        .and_then(|x| x.as_i64())
+                        .map(|n| n.to_string())
+                        .unwrap_or_default();
+                    let cover = pl
+                        .get("coverImgUrl")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    push_item(&mut items, &mut seen, "playlist", name.to_string(), String::new(), id, cover);
+                }
+            }
+        }
+    }
+
+    // 补充移动端关键词建议（输入半截词/拼音时更灵敏）
+    if items.len() < 8 {
+        let kw_payload = serde_json::json!({ "s": kw, "type": "mobile" }).to_string();
+        if let Ok(v) = weapi_post_fast("/weapi/search/suggest/keyword", &kw_payload, music_u) {
+            if let Some(arr) = v.pointer("/result/allMatch").and_then(|x| x.as_array()) {
+                for entry in arr.iter().take(8) {
+                    if items.len() >= 12 {
+                        break;
+                    }
+                    if let Some(text) = entry.get("keyword").and_then(|x| x.as_str()) {
+                        push_item(
+                            &mut items,
+                            &mut seen,
+                            "keyword",
+                            text.to_string(),
+                            String::new(),
+                            String::new(),
+                            String::new(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(OnlineSearchSuggest {
+        source: "netease".into(),
+        keyword: kw.to_string(),
+        items,
+    })
 }
 
 // ---------- 数据模型 ----------
@@ -1081,13 +1259,16 @@ pub fn lyric_yrc(id: i64, music_u: Option<&str>) -> Result<Option<LyricText>, St
 /// 从 music_u 反查账号 ID（老版本登录时未存 uid 的兜底）
 pub fn resolve_uid(music_u: &str) -> Result<i64, String> {
     let url = "https://music.163.com/api/nuser/account/get?csrf_token=";
-    let resp = ureq::get(url)
-        .set("Cookie", &cookie_header(Some(music_u)))
-        .set("User-Agent", UA)
-        .set("Referer", "https://music.163.com/")
-        .timeout(TIMEOUT)
-        .call()
-        .map_err(|e| format!("{}: {e}", crate::i18n::pick("账号信息请求失败", "Account info request failed")))?;
+    let resp = crate::net::with_retry(|| {
+        crate::net::shared_agent()
+            .get(url)
+            .set("Cookie", &cookie_header(Some(music_u)))
+            .set("User-Agent", UA)
+            .set("Referer", "https://music.163.com/")
+            .timeout(TIMEOUT)
+            .call()
+    })
+    .map_err(|e| format!("{}: {e}", crate::i18n::pick("账号信息请求失败", "Account info request failed")))?;
     let text = resp
         .into_string()
         .map_err(|e| format!("{}: {e}", crate::i18n::pick("账号信息读取失败", "Failed to read account info")))?;
@@ -1217,13 +1398,16 @@ pub fn playlist_tracks_cached(pid: i64, music_u: &str) -> Result<Vec<NetSong>, S
 /// trackIds 顺序输出。
 pub fn playlist_tracks(pid: i64, music_u: &str) -> Result<Vec<NetSong>, String> {
     let url = format!("https://music.163.com/api/v6/playlist/detail?id={pid}&n=1000&csrf_token=");
-    let resp = ureq::get(&url)
-        .set("Cookie", &cookie_header(Some(music_u)))
-        .set("User-Agent", UA)
-        .set("Referer", "https://music.163.com/")
-        .timeout(TIMEOUT)
-        .call()
-        .map_err(|e| format!("{}: {e}", crate::i18n::pick("获取歌单详情失败", "Failed to fetch playlist details")))?;
+    let resp = crate::net::with_retry(|| {
+        crate::net::shared_agent()
+            .get(&url)
+            .set("Cookie", &cookie_header(Some(music_u)))
+            .set("User-Agent", UA)
+            .set("Referer", "https://music.163.com/")
+            .timeout(TIMEOUT)
+            .call()
+    })
+    .map_err(|e| format!("{}: {e}", crate::i18n::pick("获取歌单详情失败", "Failed to fetch playlist details")))?;
     let text = resp
         .into_string()
         .map_err(|e| format!("{}: {e}", crate::i18n::pick("歌单详情读取失败", "Failed to read playlist details")))?;
@@ -1388,18 +1572,22 @@ pub struct QrCheckResult {
 pub fn qr_check(key: &str) -> Result<QrCheckResult, String> {
     let payload = serde_json::json!({ "key": key, "type": "1" }).to_string();
     let url = "https://music.163.com/weapi/login/qrcode/client/login";
-    let resp = ureq::post(url)
-        .set("Content-Type", "application/x-www-form-urlencoded")
-        .set("User-Agent", UA)
-        .set("Cookie", &cookie_header(None))
-        .timeout(TIMEOUT)
-        .send_string(&weapi_body(&payload)?)
-        .map_err(|e| {
-            crate::i18n::pick(
-                format!("登录状态查询失败: {e}"),
-                format!("Failed to check login status: {e}"),
-            )
-        })?;
+    let body = weapi_body(&payload)?;
+    let resp = crate::net::with_retry(|| {
+        crate::net::shared_agent()
+            .post(url)
+            .set("Content-Type", "application/x-www-form-urlencoded")
+            .set("User-Agent", UA)
+            .set("Cookie", &cookie_header(None))
+            .timeout(TIMEOUT)
+            .send_string(&body)
+    })
+    .map_err(|e| {
+        crate::i18n::pick(
+            format!("登录状态查询失败: {e}"),
+            format!("Failed to check login status: {e}"),
+        )
+    })?;
 
     let set_cookies: Vec<String> = resp
         .all("Set-Cookie")
@@ -1576,13 +1764,16 @@ pub fn toplists() -> Result<Vec<NetToplist>, String> {
 /// 个性化推荐歌单（明文 /api/personalized/playlist 匿名可用），随机歌单的素材池
 fn personalized_playlists(limit: i64) -> Result<Vec<NetRandomPlaylist>, String> {
     let url = format!("https://music.163.com/api/personalized/playlist?limit={limit}");
-    let resp = ureq::get(&url)
-        .set("Cookie", &cookie_header(None))
-        .set("User-Agent", UA)
-        .set("Referer", "https://music.163.com/")
-        .timeout(TIMEOUT)
-        .call()
-        .map_err(|e| format!("{}: {e}", crate::i18n::pick("推荐歌单请求失败", "Recommended playlists request failed")))?;
+    let resp = crate::net::with_retry(|| {
+        crate::net::shared_agent()
+            .get(&url)
+            .set("Cookie", &cookie_header(None))
+            .set("User-Agent", UA)
+            .set("Referer", "https://music.163.com/")
+            .timeout(TIMEOUT)
+            .call()
+    })
+    .map_err(|e| format!("{}: {e}", crate::i18n::pick("推荐歌单请求失败", "Recommended playlists request failed")))?;
     let text = resp
         .into_string()
         .map_err(|e| format!("{}: {e}", crate::i18n::pick("推荐歌单响应读取失败", "Failed to read recommended playlists response")))?;

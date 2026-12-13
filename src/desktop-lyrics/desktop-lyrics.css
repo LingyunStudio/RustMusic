@@ -1,0 +1,164 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root {
+  --dl-bar-bg: rgba(24, 21, 18, 0.82);
+  --dl-bar-border: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="light"] {
+  --dl-bar-bg: rgba(34, 30, 26, 0.84);
+  --dl-bar-border: rgba(255, 255, 255, 0.18);
+}
+
+html[data-ui="liquid"] {
+  --dl-bar-bg: rgba(22, 24, 34, 0.72);
+}
+
+html[data-ui="skeuo"] {
+  --dl-bar-bg: rgba(34, 29, 24, 0.88);
+  --dl-bar-border: rgba(255, 232, 194, 0.18);
+}
+
+.dl-root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  position: relative;
+}
+
+.dl-stage {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding-bottom: 6px;
+  pointer-events: none;
+}
+
+.dl-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: center;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.dl-controls {
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 16px;
+  pointer-events: auto;
+  z-index: 10;
+  background: var(--dl-bar-bg);
+  border: 1px solid var(--dl-bar-border);
+}
+
+.dl-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  transition: filter 120ms ease, background-color 120ms ease;
+}
+
+.dl-btn:hover {
+  filter: brightness(1.22);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.dl-btn-lg {
+  font-size: 15px;
+  width: 32px;
+  height: 28px;
+}
+
+.dl-btn-sm {
+  font-size: 13px;
+  width: 28px;
+  height: 28px;
+}
+
+.dl-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.dl-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 20px;
+  border-radius: 16px;
+  pointer-events: none;
+  max-width: 100%;
+  background: transparent;
+}
+
+.dl-line-wrap {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.dl-line-text {
+  white-space: nowrap;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+}
+
+.dl-line-overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.dl-sub-line {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.dl-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 20px;
+  height: 20px;
+  cursor: nwse-resize;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}

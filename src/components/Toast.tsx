@@ -20,7 +20,7 @@ export default function ToastContainer() {
           onClick={() => dismiss(t.id)}
           className={
             isLiquid
-              ? "liquid-dock !rounded-2xl px-4 py-2.5 flex items-center gap-2.5 text-[13px] shadow-2xl anim-toast cursor-pointer max-w-[380px] hover:scale-102 transition-transform"
+              ? "liquid-card !rounded-2xl px-4 py-2.5 flex items-center gap-2.5 text-[13px] shadow-2xl anim-toast cursor-pointer max-w-[380px] hover:scale-102 transition-transform"
               : "glass-strong rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-[13px] shadow-xl anim-toast cursor-pointer max-w-[380px]"
           }
         >

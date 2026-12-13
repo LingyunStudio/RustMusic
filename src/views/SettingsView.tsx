@@ -29,7 +29,7 @@ import {
   uiThemeLabel,
 } from "../theme";
 import { useI18n } from "../i18n";
-import { remoteCoverCache } from "../utils";
+import { clearRemoteCoverCache } from "../utils";
 import { showUpdateDialog } from "../components/UpdateDialog";
 import ShortcutsSection from "../components/ShortcutsSection";
 
@@ -242,7 +242,7 @@ export default function SettingsView() {
       const res = await api.setCacheDir(nextDir);
       setCacheDir(res.dir);
       setCacheDirIsCustom(res.isCustom);
-      remoteCoverCache.clear();
+      clearRemoteCoverCache();
       useStore.getState().refreshCacheBytes();
       const baseMsg =
         res.moved > 0
@@ -1441,7 +1441,8 @@ function VSlider({
     const rect = el.getBoundingClientRect();
     const ratio =
       rect.height > 0 ? Math.min(1, Math.max(0, 1 - (clientY - rect.top) / rect.height)) : 0;
-    onChange(Math.round(min + ratio * (max - min)));
+    const next = Math.round(min + ratio * (max - min));
+    if (next !== value) onChange(next);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {

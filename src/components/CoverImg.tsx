@@ -1,7 +1,13 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Music2 } from "lucide-react";
 import { api, coverSrc } from "../api";
-import { fetchRemoteCover, getCachedRemoteCover, gradientFor } from "../utils";
+import {
+  evictRemoteCover,
+  fetchRemoteCover,
+  getCachedRemoteCover,
+  gradientFor,
+  isRemoteCover,
+} from "../utils";
 
 // 共享单个 IntersectionObserver：未虚拟化网格中的远程封面滚入视口附近（240px）才触发后端下载 IPC
 const coverListeners = new WeakMap<Element, () => void>();
@@ -42,32 +48,36 @@ interface CoverImgProps {
 }
 
 function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: CoverImgProps) {
-  const isRemote = !!src && (src.startsWith("http://") || src.startsWith("https://"));
+  const isRemote = isRemoteCover(src);
   const syncHit = isRemote && src ? getCachedRemoteCover(src) : null;
   const [err, setErr] = useState(false);
   const [smallMissing, setSmallMissing] = useState(false);
-  // 命中进程内同步缓存时首帧直出 <img>，避免虚拟滚动闪烁与二次渲染
-  const [remoteLocal, setRemoteLocal] = useState<string | null>(syncHit);
+  const [retriedRemote, setRetriedRemote] = useState(false);
+  // 绑定 src 一起存，避免 src 切换首帧闪现上一首的本地缓存路径
+  const [remoteState, setRemoteState] = useState<{ src: string; path: string } | null>(
+    syncHit && src ? { src, path: syncHit } : null
+  );
   const hostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setErr(false);
     setSmallMissing(false);
+    setRetriedRemote(false);
     if (!isRemote || !src) {
-      setRemoteLocal(null);
+      setRemoteState(null);
       return;
     }
     const cached = getCachedRemoteCover(src);
     if (cached) {
-      setRemoteLocal(cached);
+      setRemoteState({ src, path: cached });
       return;
     }
-    setRemoteLocal(null);
+    setRemoteState(null);
     let alive = true;
     const startFetch = () => {
       if (!alive) return;
       fetchRemoteCover(src, api.fetchCover).then((path) => {
-        if (alive && path) setRemoteLocal(path);
+        if (alive && path) setRemoteState({ src, path });
       });
     };
     const el = hostRef.current;
@@ -88,14 +98,17 @@ function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: C
   }, [src, isRemote]);
 
   const isLocal = !!src && !isRemote;
-  const useSmall = small && isLocal && !smallMissing && /\.(jpg|jpeg)$/i.test(src);
-  const resolvedRemote = syncHit ?? remoteLocal;
-  const url = src
-    ? isLocal
-      ? coverSrc(useSmall ? src.replace(/\.(jpg|jpeg)$/i, "_s.jpg") : src)
-      : resolvedRemote
-        ? coverSrc(resolvedRemote)
-        : ""
+  const resolvedRemote = syncHit ?? (remoteState && remoteState.src === src ? remoteState.path : null);
+  const effectiveLocalPath = isLocal ? src : resolvedRemote;
+  // 本地封面与已落盘远程封面（fetch_cover_task 同步生成 _s.jpg）均优先走 160px 缩略图
+  const useSmall =
+    small && !!effectiveLocalPath && !smallMissing && /\.(jpg|jpeg|png)$/i.test(effectiveLocalPath);
+  const url = effectiveLocalPath
+    ? coverSrc(
+        useSmall
+          ? effectiveLocalPath.replace(/\.(jpg|jpeg|png)$/i, "_s.jpg")
+          : effectiveLocalPath
+      )
     : "";
   if (url && !err) {
     return (
@@ -103,17 +116,27 @@ function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: C
         src={url}
         alt=""
         draggable={false}
-        // lazy：不在可视区附近的封面不发起加载（长列表滚动时按需解码，
-        // 渲染进程的图片缓存不再随曲库规模线性增长）
         loading="lazy"
         decoding="async"
-        // 不带 Referer：应用来源（tauri.localhost）会被 B 站等图床的
-        // 防盗链拒绝（403），无 Referer 反而放行
         referrerPolicy="no-referrer"
         onError={() => {
-          // 小图不存在（老库迁移完成前）：回退原图重试一次
-          if (useSmall) setSmallMissing(true);
-          else setErr(true);
+          // 1) 小图不存在：回退原图重试一次
+          if (useSmall) {
+            setSmallMissing(true);
+            return;
+          }
+          // 2) 远程缓存文件被清理/LRU 淘汰：驱逐内存缓存并重下一次自愈
+          if (isRemote && src && !retriedRemote) {
+            evictRemoteCover(src);
+            setRetriedRemote(true);
+            setRemoteState(null);
+            fetchRemoteCover(src, api.fetchCover).then((path) => {
+              if (path) setRemoteState({ src, path });
+              else setErr(true);
+            });
+            return;
+          }
+          setErr(true);
         }}
         className={`object-cover object-center bg-[var(--shade)] ${className}`}
       />

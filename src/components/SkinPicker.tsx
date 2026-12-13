@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ImagePlus, RefreshCw, X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import Modal from "./Modal";
@@ -10,19 +10,27 @@ import {
   applySkin,
   CUSTOM_SKIN,
   DEFAULT_SKIN,
+  DEFAULT_SKIN_OPACITY,
   loadCustomImages,
   loadCustomSkinSettings,
+  loadSkinOpacity,
+  loadSkinTextTone,
+  pruneSkinUriCache,
   saveCustomImages,
   saveCustomSkinSettings,
+  saveSkinOpacity,
+  saveSkinTextTone,
   setActiveCustomImage,
   skinDesc,
   skinName,
   SKINS,
   skinSupportsFx,
-  skinUri,
+  skinThumbUri,
   type CustomFill,
   type CustomSkinSettings,
+  type SkinTextTone,
 } from "../skins";
+import { scheduleMemoryTrim } from "../store/util";
 
 /** 皮肤选择弹窗：背景场景缩略卡片网格，即时切换、选中高亮 */
 export default function SkinPicker({
@@ -40,8 +48,20 @@ export default function SkinPicker({
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const [custom, setCustom] = useState<CustomSkinSettings>(loadCustomSkinSettings);
+  const [builtinOpacity, setBuiltinOpacity] = useState<number>(loadSkinOpacity);
+  const [builtinText, setBuiltinText] = useState<SkinTextTone>(loadSkinTextTone);
   const [customImgs, setCustomImgs] = useState<string[]>(loadCustomImages);
   const [activeImg, setActiveImg] = useState<string>(activeCustomImage);
+  const wasOpenRef = useRef(false);
+
+  // 关闭皮肤选择器后立刻清理未选中的 13 套预览 SVG 缓存并回收 WebView2 工作集
+  useEffect(() => {
+    if (wasOpenRef.current && !open) {
+      pruneSkinUriCache(skin);
+      scheduleMemoryTrim(500);
+    }
+    wasOpenRef.current = open;
+  }, [open, skin]);
 
   const update = (next: CustomSkinSettings) => {
     setCustom(next);
@@ -97,6 +117,7 @@ export default function SkinPicker({
     const list = customImgs.filter((p) => p !== path);
     setCustomImgs(list);
     saveCustomImages(list);
+    api.removeSkinImage(path).catch(() => {});
     if (activeImg === path) {
       // 删除的是当前启用的图片：切回默认皮肤
       setActiveCustomImage("");
@@ -157,7 +178,7 @@ export default function SkinPicker({
         )}
         {SKINS.map((s) =>
           card(s.key, skinName(s), skinDesc(s), {
-            backgroundImage: skinUri(s.key) ?? undefined,
+            backgroundImage: skinThumbUri(s.key) ?? undefined,
             backgroundSize: "cover",
             backgroundPosition: "center",
           })
@@ -219,6 +240,83 @@ export default function SkinPicker({
           </div>
         </button>
       </div>
+      {/* 自带皮肤调节区：透明度（默认 60%，柔和↔通透）+ 文字色系（自动/浅/深） */}
+      {skin !== DEFAULT_SKIN && skin !== CUSTOM_SKIN && (
+        <div className={`mt-3 p-4 flex flex-col gap-3 ${isLiquid ? "rounded-2xl liquid-panel" : "rounded-xl bg-[var(--shade)]"}`}>
+          <div className="flex items-center gap-3">
+            <span className="text-[12.5px] text-[var(--ink-2)] min-w-[72px] shrink-0">
+              {tr("透明度", "Transparency")}
+            </span>
+            <span className="text-[11px] text-[var(--ink-3)] shrink-0">
+              {tr("柔和", "Soft")}
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={builtinOpacity}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setBuiltinOpacity(v);
+                saveSkinOpacity(v);
+              }}
+              className="flex-1 accent-[var(--accent)]"
+            />
+            <span className="text-[11px] text-[var(--ink-3)] shrink-0">
+              {tr("通透", "Clear")}
+            </span>
+            <span className="text-[12px] text-[var(--ink-2)] tabular-nums w-9 text-right shrink-0">
+              {builtinOpacity}%
+            </span>
+            {builtinOpacity !== DEFAULT_SKIN_OPACITY && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBuiltinOpacity(DEFAULT_SKIN_OPACITY);
+                  saveSkinOpacity(DEFAULT_SKIN_OPACITY);
+                }}
+                className="btn-secondary !py-1 !px-2.5 !text-[11px] shrink-0 whitespace-nowrap"
+                title={tr(`恢复默认 (${DEFAULT_SKIN_OPACITY}%)`, `Reset to default (${DEFAULT_SKIN_OPACITY}%)`)}
+              >
+                {tr("重置", "Reset")}
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-[12.5px] text-[var(--ink-2)] min-w-[72px] shrink-0">
+              {tr("文字色系", "Text Tone")}
+            </span>
+            <div className="flex gap-1">
+              {(
+                [
+                  ["auto", tr("跟随主题", "Default")],
+                  ["light", tr("浅色文字", "Light Text")],
+                  ["dark", tr("深色文字", "Dark Text")],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setBuiltinText(k);
+                    saveSkinTextTone(k);
+                  }}
+                  className={`px-3 py-1 rounded-full text-[12px] transition-colors ${
+                    builtinText === k
+                      ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
+                      : "text-[var(--ink-2)] hover:bg-[var(--shade-hover)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-[var(--ink-3)] ml-auto truncate">
+              {tr("仅调整文字颜色，不改变深/浅色主题", "Adjusts text tone only; keeps dark/light theme")}
+            </span>
+          </div>
+        </div>
+      )}
       {/* 自定义皮肤设置区 */}
       {skin === CUSTOM_SKIN && activeImg && (
         <div className={`mt-3 p-4 flex flex-col gap-3.5 ${isLiquid ? "rounded-2xl liquid-panel" : "rounded-xl bg-[var(--shade)]"}`}>
@@ -258,7 +356,10 @@ export default function SkinPicker({
           </div>
           <div className="flex items-center gap-3">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[82px] shrink-0">
-              {tr("透明度", "Dimming")}
+              {tr("透明度", "Transparency")}
+            </span>
+            <span className="text-[11px] text-[var(--ink-3)] shrink-0">
+              {tr("柔和", "Soft")}
             </span>
             <input
               type="range"
@@ -268,9 +369,22 @@ export default function SkinPicker({
               onChange={(e) => update({ ...custom, scrim: Number(e.target.value) })}
               className="flex-1 accent-[var(--accent)]"
             />
-            <span className="text-[12px] text-[var(--ink-2)] tabular-nums w-10 text-right">
+            <span className="text-[11px] text-[var(--ink-3)] shrink-0">
+              {tr("通透", "Clear")}
+            </span>
+            <span className="text-[12px] text-[var(--ink-2)] tabular-nums w-10 text-right shrink-0">
               {custom.scrim}%
             </span>
+            {custom.scrim !== DEFAULT_SKIN_OPACITY && (
+              <button
+                type="button"
+                onClick={() => update({ ...custom, scrim: DEFAULT_SKIN_OPACITY })}
+                className="btn-secondary !py-1 !px-2.5 !text-[11px] shrink-0 whitespace-nowrap"
+                title={tr(`恢复默认 (${DEFAULT_SKIN_OPACITY}%)`, `Reset to default (${DEFAULT_SKIN_OPACITY}%)`)}
+              >
+                {tr("重置", "Reset")}
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-3">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[82px] shrink-0">

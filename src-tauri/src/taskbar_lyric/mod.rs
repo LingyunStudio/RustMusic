@@ -95,6 +95,13 @@ pub struct TaskbarLine {
 }
 
 static SPAWNED: AtomicBool = AtomicBool::new(false);
+static ENABLED_FLAG: AtomicBool = AtomicBool::new(false);
+static TIMER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 无锁读取当前是否开启任务栏歌词（供 monitor 循环快速跳过字符串分配）
+pub fn is_enabled() -> bool {
+    ENABLED_FLAG.load(Ordering::Relaxed)
+}
 
 /// 启动渲染线程（进程生命周期一次；setup 阶段调用，重复调用为无操作）
 pub fn spawn() {
@@ -109,6 +116,7 @@ pub fn spawn() {
 
 /// 命令线程入口：更新开关并唤醒渲染线程
 pub fn set_enabled(on: bool) {
+    ENABLED_FLAG.store(on, Ordering::Relaxed);
     SHARED.lock().enabled = on;
     wake_render();
 }
@@ -234,8 +242,8 @@ fn run() {
             }
         };
         CTL_HWND.store(ctl.0 as isize, Ordering::Release);
-        // 锚定定时器：跟随托盘位置变化 / explorer 重启重建 / 显示器热插拔
-        let _ = SetTimer(Some(ctl), TIMER_ANCHOR, 200, None);
+        // 锚定定时器按需启停：仅当用户开启任务栏歌词后才在 apply_state 内启动 200ms SetTimer，
+        // 未启用时零周期唤醒，降低空闲后台 CPU/功耗。
 
         // 歌词窗口类（实际嵌入任务栏的显示窗口）
         let wc = WNDCLASSEXW {
@@ -308,8 +316,16 @@ unsafe fn apply_state() {
     };
 
     if !enabled {
+        let h = CTL_HWND.load(Ordering::Acquire);
+        if h != 0 && TIMER_ACTIVE.swap(false, Ordering::SeqCst) {
+            let _ = KillTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR);
+        }
         destroy_all();
         return;
+    }
+    let h = CTL_HWND.load(Ordering::Acquire);
+    if h != 0 && !TIMER_ACTIVE.swap(true, Ordering::SeqCst) {
+        let _ = SetTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR, 200, None);
     }
     if text.is_empty() {
         // 前奏/间奏/无曲目：隐藏（窗口保留，切回歌词无需重建）
@@ -379,9 +395,11 @@ unsafe fn prune_windows(current: &[HWND]) {
             true
         } else {
             let _ = DestroyWindow(HWND(*lyric as *mut _));
+            render::forget_hwnd(*lyric);
             false
         }
     });
+    zone::prune_dead_zones();
 }
 
 unsafe fn destroy_all() {
@@ -390,7 +408,9 @@ unsafe fn destroy_all() {
         if IsWindow(Some(hwnd)).as_bool() {
             let _ = DestroyWindow(hwnd);
         }
+        render::forget_hwnd(lyric);
     }
+    zone::prune_dead_zones();
 }
 
 /// 延迟创建歌词窗口并嵌入对应任务栏；父子关系失效（explorer 重启）时重嵌

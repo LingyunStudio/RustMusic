@@ -259,3 +259,12 @@ pub fn fx_set_enabled(state: State<'_, AppState>, enabled: bool) {
         if enabled { "enabled" } else { "disabled" }
     );
 }
+
+/// 同步睡眠定时截止时间戳（UTC 毫秒，0 = 取消）：
+/// 交由后端 monitor 线程直接触发停播，确保主窗口隐藏挂起期间睡眠定时依然准时生效
+#[tauri::command]
+pub fn sleep_timer_set(state: State<'_, AppState>, deadline_ms: u64) {
+    state
+        .sleep_deadline_ms
+        .store(deadline_ms, std::sync::atomic::Ordering::SeqCst);
+}

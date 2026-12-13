@@ -18,7 +18,7 @@
         "title": "RustMusic",
         "width": 1280,
         "height": 880,
-        "minWidth": 1000,
+        "minWidth": 1280,
         "minHeight": 660,
         "center": true,
         "decorations": false,

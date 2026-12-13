@@ -1,14 +1,15 @@
 //! 输出设备管理：共享模式输出流构建/重建、设备偏好持久化与热切换、设备枚举。
 #![allow(deprecated)] // cpal name() 已废弃但仍作展示名兜底；设备名持久化以全名匹配
 use std::collections::HashMap;
-use parking_lot::Mutex;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
+use parking_lot::Mutex;
 
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{MixerDeviceSink, Player};
 
-use super::{Engine, OutputDeviceInfo};
+use super::{BusyGuard, Engine, OutputDeviceInfo};
 use crate::eq::EqSource;
 use crate::wasapi_out;
 
@@ -87,79 +88,162 @@ pub(crate) fn default_device_display_name() -> String {
         .unwrap_or_default()
 }
 
-/// 已泄漏的输出流句柄按设备名登记：同一设备再次启用时复用既有流，
-/// 把泄漏量从「切换次数」收敛到「使用过的不同设备数」（rodio 的
-/// Player::connect_new 不借用 Mixer，复用安全； MixerDeviceSink 非 Send
-/// 不能入 Engine 状态，泄漏保活是 API+线程安全约束下的既定做法）
-static LEAKED_SINKS: Mutex<Vec<(String, &'static MixerDeviceSink)>> = Mutex::new(Vec::new());
-
-impl Engine {
-    /// 按设备偏好创建输出流与 Player；None = 系统默认设备。
-    /// `force_reopen = true`：独占会话或设备热拔插导致既有共享流失效时强制重开，
-    /// 绝不复用 LEAKED_SINKS 里已被系统作废的旧句柄。
-    pub(super) fn build_output(
-        pref: Option<&str>,
+enum OutputCmd {
+    Open {
+        pref: Option<String>,
         force_reopen: bool,
-    ) -> Result<(&'static MixerDeviceSink, Player), String> {
-        let host = rodio::cpal::default_host();
-        let names = wasapi_name_map();
-        let device = match pref {
-            Some(name) => host
-                .output_devices()
-                .map_err(|e| {
-                    crate::i18n::pick(
-                        format!("枚举输出设备失败: {e}"),
-                        format!("Failed to enumerate output devices: {e}"),
-                    )
-                })?
-                .find(|d| device_matches(d, &names, name))
-                .ok_or_else(|| {
-                    crate::i18n::pick(
-                        format!("输出设备「{name}」不存在"),
-                        format!("Output device \"{name}\" not found"),
-                    )
-                })?,
-            None => host.default_output_device().ok_or_else(|| {
-                crate::i18n::pick("没有可用的音频输出设备", "No audio output device available")
-            })?,
-        };
-        // 优先用端点唯一 ID 做缓存键（其次完整 FriendlyName），避免多台同名「耳机」串流
-        let device_key = device
-            .id()
-            .ok()
-            .map(|i| i.1)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| display_name(&device, &names));
-        if !force_reopen {
-            if let Some((_, sink)) = LEAKED_SINKS.lock().iter().find(|(k, _)| *k == device_key) {
-                let player = Player::connect_new(sink.mixer());
-                player.pause();
-                return Ok((sink, player));
-            }
-        }
-        let leaked: &'static MixerDeviceSink = Box::leak(Box::new(
-            rodio::DeviceSinkBuilder::from_device(device)
-                .and_then(|b| b.open_stream())
-                .map_err(|e| {
-                    crate::i18n::pick(
-                        format!("打开输出设备失败: {e}"),
-                        format!("Failed to open output device: {e}"),
-                    )
-                })?,
-        ));
-        {
-            let mut sinks = LEAKED_SINKS.lock();
-            if let Some(slot) = sinks.iter_mut().find(|(k, _)| *k == device_key) {
-                slot.1 = leaked;
-            } else {
-                sinks.push((device_key, leaked));
-            }
-        }
-        let sink = Player::connect_new(leaked.mixer());
-        sink.pause();
-        Ok((leaked, sink))
+        reply: Sender<Result<(Player, u64), String>>,
+    },
+    NewPlayer {
+        reply: Sender<Result<Player, String>>,
+    },
+}
+
+/// 独占持有 `MixerDeviceSink` 的单线程宿主：
+/// `MixerDeviceSink` 非 `Send` 不能直接存入 `Engine`，由单一专属线程持有并响应
+/// 开流/切设备/新建 `Player` 请求；切换或重建设备时直接替换并 `Drop` 旧流，
+/// 彻底消除 `Box::leak` 导致的 cpal 音频线程与内核流句柄泄漏。
+pub(super) struct OutputHost {
+    tx: Mutex<Sender<OutputCmd>>,
+}
+
+impl OutputHost {
+    pub(super) fn spawn() -> Self {
+        let (tx, rx) = mpsc::channel::<OutputCmd>();
+        let _ = std::thread::Builder::new()
+            .name("audio-output-host".into())
+            .spawn(move || {
+                let mut current_key: Option<String> = None;
+                let mut current_sink: Option<MixerDeviceSink> = None;
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        OutputCmd::Open {
+                            pref,
+                            force_reopen,
+                            reply,
+                        } => {
+                            let res = open_on_host(
+                                pref.as_deref(),
+                                force_reopen,
+                                &mut current_key,
+                                &mut current_sink,
+                            );
+                            let _ = reply.send(res);
+                        }
+                        OutputCmd::NewPlayer { reply } => {
+                            let res = match current_sink.as_ref() {
+                                Some(sink) => Ok(Player::connect_new(sink.mixer())),
+                                None => Err(crate::i18n::pick(
+                                    "输出设备未就绪",
+                                    "Audio output device not ready",
+                                )
+                                .into()),
+                            };
+                            let _ = reply.send(res);
+                        }
+                    }
+                }
+            });
+        Self { tx: Mutex::new(tx) }
     }
 
+    pub(super) fn open(
+        &self,
+        pref: Option<&str>,
+        force_reopen: bool,
+    ) -> Result<(Player, u64), String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .lock()
+            .send(OutputCmd::Open {
+                pref: pref.map(|s| s.to_string()),
+                force_reopen,
+                reply,
+            })
+            .map_err(|_| {
+                crate::i18n::pick("音频输出宿主线程已退出", "Audio output host thread exited")
+                    .to_string()
+            })?;
+        rx.recv().map_err(|_| {
+            crate::i18n::pick("等待音频输出初始化失败", "Audio output host reply failed")
+                .to_string()
+        })?
+    }
+
+    pub(super) fn new_player(&self) -> Result<Player, String> {
+        let (reply, rx) = mpsc::channel();
+        self.tx
+            .lock()
+            .send(OutputCmd::NewPlayer { reply })
+            .map_err(|_| {
+                crate::i18n::pick("音频输出宿主线程已退出", "Audio output host thread exited")
+                    .to_string()
+            })?;
+        rx.recv().map_err(|_| {
+            crate::i18n::pick("创建播放器实例失败", "Failed to create audio player").to_string()
+        })?
+    }
+}
+
+fn open_on_host(
+    pref: Option<&str>,
+    force_reopen: bool,
+    current_key: &mut Option<String>,
+    current_sink: &mut Option<MixerDeviceSink>,
+) -> Result<(Player, u64), String> {
+    let host = rodio::cpal::default_host();
+    let names = wasapi_name_map();
+    let device = match pref {
+        Some(name) => host
+            .output_devices()
+            .map_err(|e| {
+                crate::i18n::pick(
+                    format!("枚举输出设备失败: {e}"),
+                    format!("Failed to enumerate output devices: {e}"),
+                )
+            })?
+            .find(|d| device_matches(d, &names, name))
+            .ok_or_else(|| {
+                crate::i18n::pick(
+                    format!("输出设备「{name}」不存在"),
+                    format!("Output device \"{name}\" not found"),
+                )
+            })?,
+        None => host.default_output_device().ok_or_else(|| {
+            crate::i18n::pick("没有可用的音频输出设备", "No audio output device available")
+        })?,
+    };
+    let device_key = device
+        .id()
+        .ok()
+        .map(|i| i.1)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| display_name(&device, &names));
+    if !force_reopen && current_key.as_deref() == Some(device_key.as_str()) {
+        if let Some(sink) = current_sink.as_ref() {
+            let player = Player::connect_new(sink.mixer());
+            player.pause();
+            return Ok((player, Engine::shared_output_latency_ms(sink)));
+        }
+    }
+    let new_sink = rodio::DeviceSinkBuilder::from_device(device)
+        .and_then(|b| b.open_stream())
+        .map_err(|e| {
+            crate::i18n::pick(
+                format!("打开输出设备失败: {e}"),
+                format!("Failed to open output device: {e}"),
+            )
+        })?;
+    let latency = Engine::shared_output_latency_ms(&new_sink);
+    let player = Player::connect_new(new_sink.mixer());
+    player.pause();
+    // 替换并立即 Drop 旧 MixerDeviceSink，干净回收旧设备的 cpal 音频线程与缓冲区
+    *current_sink = Some(new_sink);
+    *current_key = Some(device_key);
+    Ok((player, latency))
+}
+
+impl Engine {
     /// 估算共享模式输出链路的总缓冲延迟（ms）：
     /// rodio/cpal 输出环缓冲（44.1/48kHz 下固定约 43~46ms）+ 系统混音器/驱动流水线开销。
     pub(super) fn shared_output_latency_ms(handle: &MixerDeviceSink) -> u64 {
@@ -179,14 +263,12 @@ impl Engine {
     /// 重建共享模式输出流与 Sink（独占会话跑过之后共享流已失效时调用），返回是否重建成功
     pub(super) fn rebuild_shared_output(&self) -> bool {
         let pref = self.device_pref.read().clone();
-        match Self::build_output(pref.as_deref(), true) {
-            Ok((handle, sink)) => {
+        match self.out.open(pref.as_deref(), true) {
+            Ok((sink, latency_ms)) => {
                 let mut old = self.sink.write();
                 old.stop();
                 *old = sink;
-                *self.out.write() = handle;
-                self.output_latency_ms
-                    .store(Self::shared_output_latency_ms(handle), Ordering::Relaxed);
+                self.output_latency_ms.store(latency_ms, Ordering::Relaxed);
                 eprintln!("[engine] 共享输出流已重建");
                 true
             }
@@ -216,77 +298,66 @@ impl Engine {
 
     /// 切换输出设备：重建输出流与 Sink，当前曲目从进度处无缝续播
     pub fn switch_output_device(self: &Arc<Self>, name: Option<&str>) -> Result<(), String> {
+        let _tx = self.transition_mu.lock();
+        let _busy = BusyGuard::new(&self.rebuilding);
         // 独占模式：按新设备重建独占会话
         if self.excl_active() {
             self.set_device_preference(name);
-            self.rebuilding.store(true, Ordering::Relaxed);
-            let result = (|| -> Result<(), String> {
-                let info = self.current.read().clone().ok_or_else(|| {
-                    crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
-                })?;
-                let pos = self.pos_ms.load(Ordering::Relaxed);
-                let was_paused = self.user_paused.load(Ordering::Relaxed);
-                self.rebuild_exclusive_at(&info, pos, was_paused)
-            })();
-            self.rebuilding.store(false, Ordering::Relaxed);
-            return result;
-        }
-        // 重建期间 monitor 会因 sink 短暂为空误判"播完"，借用 rebuilding 标志屏蔽
-        self.rebuilding.store(true, Ordering::Relaxed);
-        let result = (|| -> Result<(), String> {
-            let info = self.current.read().clone();
+            let info = self.current.read().clone().ok_or_else(|| {
+                crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
+            })?;
             let pos = self.pos_ms.load(Ordering::Relaxed);
             let was_paused = self.user_paused.load(Ordering::Relaxed);
-            let was_stopped = self.stopped.load(Ordering::Relaxed);
-            let was_empty = self.sink.read().empty();
-            let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
-            let speed = f32::from_bits(self.speed.load(Ordering::Relaxed));
+            return self.rebuild_exclusive_at(&info, pos, was_paused);
+        }
+        let info = self.current.read().clone();
+        let pos = self.pos_ms.load(Ordering::Relaxed);
+        let was_paused = self.user_paused.load(Ordering::Relaxed);
+        let was_stopped = self.stopped.load(Ordering::Relaxed);
+        let was_empty = self.sink.read().empty();
+        let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
+        let speed = f32::from_bits(self.speed.load(Ordering::Relaxed));
 
-            let (handle, sink) = Self::build_output(name, true)?;
-            {
-                let mut old_sink = self.sink.write();
-                old_sink.stop();
-                *old_sink = sink;
-                *self.out.write() = handle;
-            }
-            self.output_latency_ms
-                .store(Self::shared_output_latency_ms(handle), Ordering::Relaxed);
-            self.set_device_preference(name);
+        let (sink, latency_ms) = self.out.open(name, true)?;
+        {
+            let mut old_sink = self.sink.write();
+            old_sink.stop();
+            *old_sink = sink;
+        }
+        self.output_latency_ms.store(latency_ms, Ordering::Relaxed);
+        self.set_device_preference(name);
 
-            // 已停止或自然播完（sink 为空）时只换输出流，不自发重新起播
-            if let Some(info) = info {
-                if !was_stopped && !was_empty && !info.path.is_empty() {
-                    match self.open_current_source(&info.path, pos) {
-                        Ok(src) => {
-                            let wrapped = EqSource::with_base(
-                                src,
-                                self.eq.clone(),
-                                self.pos_ms.clone(),
-                                pos as f64,
-                            )
-                            .with_fx(self.fx.clone());
-                            let sink = self.sink.read();
-                            sink.clear();
-                            sink.append(wrapped);
-                            sink.set_volume(volume);
-                            sink.set_speed(speed);
-                            if was_paused {
-                                sink.pause();
-                            } else {
-                                sink.play();
-                            }
-                            self.stopped.store(false, Ordering::Relaxed);
+        // 已停止或自然播完（sink 为空）时只换输出流，不自发重新起播
+        if let Some(info) = info {
+            if !was_stopped && !was_empty && !info.path.is_empty() {
+                match self.open_current_source(&info.path, pos) {
+                    Ok(src) => {
+                        let wrapped = EqSource::with_base(
+                            src,
+                            self.eq.clone(),
+                            self.pos_ms.clone(),
+                            pos as f64,
+                        )
+                        .with_fx(self.fx.clone());
+                        let sink = self.sink.read();
+                        sink.clear();
+                        sink.append(wrapped);
+                        sink.set_volume(volume);
+                        sink.set_speed(speed);
+                        if was_paused {
+                            sink.pause();
+                        } else {
+                            sink.play();
                         }
-                        Err(e) => {
-                            eprintln!("[engine] 切换设备后重开音频失败: {e}");
-                        }
+                        self.stopped.store(false, Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        eprintln!("[engine] 切换设备后重开音频失败: {e}");
                     }
                 }
             }
-            Ok(())
-        })();
-        self.rebuilding.store(false, Ordering::Relaxed);
-        result
+        }
+        Ok(())
     }
     /// 走共享路径前收尾：若独占会话还在播放（上一首独占中 / 独占开关刚关），
     /// 必须先终止并等设备交还系统混音器——否则旧会话继续出声、

@@ -429,16 +429,20 @@ pub async fn set_cache_dir(
 pub async fn clear_cache(state: State<'_, AppState>) -> Result<u32, String> {
     let eng = engine_clone(&state);
     let cover_dir = resolve_cache_root(&state).join("cover-cache");
+    let smtc_dir = state.app_data.join("covers").join("smtc");
     super::blocking(move || {
         let mut n = eng.clear_cache();
-        // 同步清理远程封面磁盘缓存（cover-cache）
-        if let Ok(rd) = std::fs::read_dir(&cover_dir) {
-            for e in rd.flatten() {
-                if e.path().is_file() && std::fs::remove_file(e.path()).is_ok() {
-                    n += 1;
+        // 同步清理远程封面磁盘缓存（cover-cache）与 SMTC 封面缓存
+        for dir in [&cover_dir, &smtc_dir] {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    if e.path().is_file() && std::fs::remove_file(e.path()).is_ok() {
+                        n += 1;
+                    }
                 }
             }
         }
+        crate::smtc::clear_cover_cache();
         Ok(n)
     })
     .await

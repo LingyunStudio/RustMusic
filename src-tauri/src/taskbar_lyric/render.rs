@@ -16,6 +16,7 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteTextFormat, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_GRID_FIT_MODE_DEFAULT,
     DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL, DWRITE_TEXT_METRICS,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -82,6 +83,21 @@ unsafe fn init_ctx() -> windows::core::Result<RenderCtx> {
 }
 
 
+static LAST_RENDERED: std::sync::OnceLock<
+    parking_lot::Mutex<std::collections::HashMap<isize, (i32, i32, i32, i32, u32, String)>>,
+> = std::sync::OnceLock::new();
+
+fn last_rendered() -> &'static parking_lot::Mutex<
+    std::collections::HashMap<isize, (i32, i32, i32, i32, u32, String)>,
+> {
+    LAST_RENDERED.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// 销毁歌词窗口时同步移除脏检查缓存项，防止 HWND 重建后遗留陈旧条目
+pub(super) fn forget_hwnd(hwnd: isize) {
+    last_rendered().lock().remove(&hwnd);
+}
+
 /// 渲染一行歌词并更新图层窗口位置/大小。
 /// 主屏：锚定 TrayNotifyWnd（托盘区）左侧；副屏（无托盘区窗口）：
 /// 新版 Win11 副屏右缘是镜像的系统时钟，改为紧跟应用图标区（WorkerW）右侧。
@@ -127,10 +143,7 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLO
     let (x, y) = anchor_point(tray, &tray_r, taskbar_w, taskbar_h, w, h);
 
     // 脏检查：窗口可见且位置、尺寸、文字、颜色均未变化时直接跳过 GDI/D2D 重绘与 UpdateLayeredWindow
-    static LAST_RENDERED: std::sync::OnceLock<
-        parking_lot::Mutex<std::collections::HashMap<isize, (i32, i32, i32, i32, u32, String)>>,
-    > = std::sync::OnceLock::new();
-    let rendered_map = LAST_RENDERED.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+    let rendered_map = last_rendered();
     let key_hwnd = hwnd.0 as isize;
     if IsWindowVisible(hwnd).as_bool() {
         let map = rendered_map.lock();
@@ -272,6 +285,8 @@ unsafe fn ensure_format(ctx: &mut RenderCtx, font_px: i32) -> Option<IDWriteText
             w!(""),
         )
         .ok()?;
+    // 禁止 DirectWrite 自动折行：超宽长歌词严格单行截断并补省略号，防止双行高度把任务栏撑裁
+    let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     ctx.format = Some((f.clone(), font_px));
     Some(f)
 }

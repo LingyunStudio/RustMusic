@@ -38,7 +38,7 @@ import type {
 } from "../types";
 import { fmtTime } from "../utils";
 import { PlaylistPickerModal } from "./online/PlaylistPickerModal";
-import { qqCover, type OnlineRow } from "./online/shared";
+import { loadSearchHistory, qqCover, searchHistoryKeyOf, type OnlineRow } from "./online/shared";
 
 const HISTORY_KEY = "rustmusic.recognizeHistory";
 const SOURCES_PREF_KEY = "rustmusic.recognizeSources";
@@ -140,9 +140,12 @@ export default function RecognizeView() {
 
   const runningRef = useRef(false);
   runningRef.current = running;
+  const mountedRef = useRef(true);
+  const sessionGenRef = useRef(0);
 
   // 订阅后端实时音量电平与阶段事件；离开视图时自动终止监听会话
   useEffect(() => {
+    mountedRef.current = true;
     let unbind: (() => void) | null = null;
     let alive = true;
     void listenEvent<RecognizeTickEvent>("recognize://tick", (ev) => {
@@ -158,6 +161,8 @@ export default function RecognizeView() {
     });
     return () => {
       alive = false;
+      mountedRef.current = false;
+      sessionGenRef.current += 1;
       unbind?.();
       if (runningRef.current) {
         void api.recognizeStop();
@@ -184,6 +189,7 @@ export default function RecognizeView() {
 
   const handleStart = async () => {
     if (running) return;
+    const myGen = ++sessionGenRef.current;
     setRunning(true);
     setPhase("listening");
     setLevel(0);
@@ -193,6 +199,7 @@ export default function RecognizeView() {
     setErrorMsg(null);
     try {
       const res = await api.recognizeStart(mode, selectedSources);
+      if (!mountedRef.current || myGen !== sessionGenRef.current) return;
       // 同步写入各源元数据缓存，保证直接点“下一首播放”也能解析到曲目信息
       useStore.setState((s) => ({
         neteaseCache:
@@ -247,18 +254,22 @@ export default function RecognizeView() {
         return next;
       });
     } catch (e) {
+      if (!mountedRef.current || myGen !== sessionGenRef.current) return;
       const msg = String(e);
       if (!/取消|cancelled/i.test(msg)) {
         setErrorMsg(msg);
       }
     } finally {
-      setRunning(false);
-      setPhase("idle");
-      setLevel(0);
+      if (mountedRef.current && myGen === sessionGenRef.current) {
+        setRunning(false);
+        setPhase("idle");
+        setLevel(0);
+      }
     }
   };
 
   const handleStop = () => {
+    sessionGenRef.current += 1;
     void api.recognizeStop();
     setRunning(false);
     setPhase("idle");
@@ -335,7 +346,35 @@ export default function RecognizeView() {
   }, [result, selectedSources, tr]);
 
   const jumpSearchInSource = (src: OnlineSource, title: string, artist: string) => {
-    const q = artist ? `${title} ${artist}` : title;
+    const q = (artist ? `${title} ${artist}` : title).trim();
+    if (!q) return;
+    const st = useStore.getState();
+    // 跳转前把目标源当前视图快照压入返回栈，确保点击返回能回到跳转前的默认发现页/上一次界面
+    st.pushOnlineNav(src, {
+      rec: st.onlineRec[src],
+      kw: st.lastKw[src] ?? "",
+      category: st.onlineTypedSearch[src].category,
+      typedState: st.onlineTypedSearch[src],
+      neteaseResults: st.neteaseResults,
+      neteaseTotal: st.neteaseTotal,
+      neteaseSearched: st.neteaseSearched,
+      qqResults: st.qqResults,
+      qqSearched: st.qqSearched,
+      qqPage: st.qqPage,
+      kugouResults: st.kugouResults,
+      kugouSearched: st.kugouSearched,
+      kugouPage: st.kugouPage,
+    });
+    // 清空目标源可能停留的榜单/歌单推荐态，避免搜索结果被旧 rec 遮盖
+    st.setOnlineRec(src, null);
+    // 顺手记入该源搜索历史
+    try {
+      const prev = loadSearchHistory(src);
+      const next = [q, ...prev.filter((x) => x !== q)].slice(0, 12);
+      localStorage.setItem(searchHistoryKeyOf(src), JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
     setLastKw(src, q);
     setView(src);
     void searchOnlineTyped(src, q, "song", false);

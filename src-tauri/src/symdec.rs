@@ -52,15 +52,28 @@ impl SymphoniaSource {
     }
 
     /// 打开本地文件并跳到指定位置：按包时间戳跳过（不解码），seek 瞬时完成。
+    /// 若 skip_ms 越过最后一个包导致跳包触达 EOF，自动回退到末尾前 1.5s 重开，避免立刻触发播完切歌。
     pub fn open_at(path: &str, skip_ms: u64) -> Result<Self, String> {
+        let ext = path.rsplit('.').next().unwrap_or("").to_string();
         let file = File::open(path).map_err(|e| {
             crate::i18n::pick(
                 format!("打开音频文件失败: {e}"),
                 format!("Failed to open audio file: {e}"),
             )
         })?;
-        let ext = path.rsplit('.').next().unwrap_or("").to_string();
-        Self::open_source(Box::new(file), &ext, skip_ms)
+        let src = Self::open_source(Box::new(file), &ext, skip_ms)?;
+        if skip_ms > 0 && src.eos && src.frames_out > 0 && src.sample_rate > 0 {
+            let last_ms = src.frames_out.saturating_mul(1000) / src.sample_rate as u64;
+            let fallback_ms = last_ms.saturating_sub(1500);
+            if fallback_ms < skip_ms {
+                if let Ok(f2) = File::open(path) {
+                    if let Ok(src2) = Self::open_source(Box::new(f2), &ext, fallback_ms) {
+                        return Ok(src2);
+                    }
+                }
+            }
+        }
+        Ok(src)
     }
 
     /// 流式打开（边下边播）：数据源是阻塞式"会生长的文件"读取器，
@@ -200,6 +213,9 @@ impl SymphoniaSource {
             }
             // frames_out 按实际落点（首个保留包的时间戳）起算：
             // 引擎报告的播放位置才与真实音频位置对齐（理想 skip_ms 有偏差）
+            if landed_ms.is_none() {
+                src.eos = true;
+            }
             src.frames_out = match landed_ms.or(last_ms) {
                 Some(ms) => ms.saturating_mul(src.sample_rate as u64) / 1000,
                 None => skip_ms.saturating_mul(src.sample_rate as u64) / 1000,

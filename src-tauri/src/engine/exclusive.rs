@@ -6,7 +6,7 @@ use std::time::Duration;
 use rodio::Source;
 use tauri::Emitter;
 
-use super::{Engine, PlayState, TrackInfo};
+use super::{BusyGuard, Engine, PlayState, TrackInfo};
 use crate::eq::EqSource;
 use crate::wasapi_out;
 
@@ -25,7 +25,7 @@ impl Engine {
         initial_paused: bool,
         bump_seq: bool,
     ) -> Result<(), String> {
-        self.rebuilding.store(true, Ordering::Relaxed);
+        let _busy = BusyGuard::new(&self.rebuilding);
         let result = (|| -> Result<(), String> {
             // 终止旧会话并等线程真正退出（设备随音频客户端释放）：
             // 旧会话还占着设备时开新会话，Initialize 会全部撞上 DEVICE_IN_USE
@@ -98,7 +98,7 @@ impl Engine {
             self.stopped.store(false, Ordering::Relaxed);
             Ok(())
         })();
-        self.rebuilding.store(false, Ordering::Relaxed);
+        drop(_busy);
         if result.is_ok() {
             let info = info.clone();
             *self.current.write() = Some(info.clone());
@@ -133,6 +133,7 @@ impl Engine {
     /// 停止独占会话并立即切回共享模式（从当前进度续播，保持暂停状态）。
     /// 用于关闭独占开关时立刻把设备还给系统混音器，恢复其它应用出声。
     pub fn stop_exclusive_resume_shared(self: &Arc<Self>) -> Result<(), String> {
+        let _tx = self.transition_mu.lock();
         // 没有活跃独占会话、共享流也未被破坏时无需动作：
         // 避免反复拨动开关时无故重启共享播放链（当前曲目会跳一下）
         if !self.excl_active() && !self.shared_broken.load(Ordering::Relaxed) {
@@ -153,7 +154,7 @@ impl Engine {
         }
         *self.excl.write() = None;
         self.shared_broken.store(true, Ordering::Relaxed);
-        self.rebuilding.store(true, Ordering::Relaxed);
+        let _busy = BusyGuard::new(&self.rebuilding);
         let result = (|| -> Result<(), String> {
             if self.rebuild_shared_output() {
                 self.shared_broken.store(false, Ordering::Relaxed);
@@ -182,7 +183,7 @@ impl Engine {
             }
             Ok(())
         })();
-        self.rebuilding.store(false, Ordering::Relaxed);
+        drop(_busy);
         self.notify_smtc();
         self.emit_state(!was_paused && info.is_some() && !was_stopped);
         result

@@ -80,9 +80,15 @@ pub async fn exit_mini_mode(app: AppHandle) -> Result<(), String> {
             if p.len() == 5 {
                 let (x, y, width, height, is_max) = (p[0], p[1], p[2], p[3], p[4] > 0.5);
                 if width >= 600.0 && height >= 400.0 {
-                    let _ = w.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
+                    let sf = w.scale_factor().unwrap_or(1.0);
+                    let min_w = (1280.0 * sf).round();
+                    let min_h = (660.0 * sf).round();
+                    let _ = w.set_min_size(Some(tauri::LogicalSize::new(1280.0, 660.0)));
+                    let _ = w.set_size(tauri::PhysicalSize::new(
+                        width.max(min_w) as u32,
+                        height.max(min_h) as u32,
+                    ));
                     let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
-                    let _ = w.set_min_size(Some(tauri::LogicalSize::new(1000.0, 660.0)));
                     if is_max {
                         let _ = w.maximize();
                     }
@@ -91,12 +97,152 @@ pub async fn exit_mini_mode(app: AppHandle) -> Result<(), String> {
             }
         }
         if !restored {
+            let _ = w.set_min_size(Some(tauri::LogicalSize::new(1280.0, 660.0)));
             let _ = w.set_size(tauri::LogicalSize::new(1280.0, 880.0));
             let _ = w.center();
-            let _ = w.set_min_size(Some(tauri::LogicalSize::new(1000.0, 660.0)));
         }
     }
     Ok(())
+}
+
+/// 主动回收应用与 WebView2 工作集内存（前端在皮肤/主题/播放页/视图切换后调用）
+#[tauri::command]
+pub fn trim_memory() {
+    crate::webview_suspend::trim_app_memory();
+}
+
+// ---------- 主窗口位置与尺寸持久化 ----------
+
+static MAIN_GEOM_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> =
+    std::sync::Mutex::new(None);
+
+/// 采集主窗口当前几何（物理像素 "x,y,w,h,max"）。
+/// 最小化、全屏或迷你小窗模式（逻辑宽 < 1200）时返回 None，避免污染主窗口记忆。
+fn capture_main_geom(app: &AppHandle) -> Option<(i32, i32, u32, u32, bool)> {
+    let w = app.get_webview_window("main")?;
+    if !w.is_visible().unwrap_or(false)
+        || w.is_minimized().unwrap_or(false)
+        || w.is_fullscreen().unwrap_or(false)
+    {
+        return None;
+    }
+    let is_max = w.is_maximized().unwrap_or(false);
+    let sf = w.scale_factor().unwrap_or(1.0);
+    let size = w.outer_size().ok()?;
+    let pos = w.outer_position().ok()?;
+    let lw = size.width as f64 / sf;
+    let lh = size.height as f64 / sf;
+    // 迷你模式窗口尺寸远小于主窗最小宽度，绝不覆盖主窗位置记忆
+    if !is_max && (lw < 1200.0 || lh < 600.0) {
+        return None;
+    }
+    Some((pos.x, pos.y, size.width, size.height, is_max))
+}
+
+fn save_main_geom_to_db(app: &AppHandle, captured: (i32, i32, u32, u32, bool)) {
+    let (x, y, width, height, is_max) = captured;
+    let st = app.state::<AppState>();
+    let conn = st.db.lock();
+    let val = if is_max {
+        // 最大化时保留上一次正常态的 x,y,w,h，仅把 max 标志置 1，还原窗口时仍回到原位置
+        if let Some(prev) = db::get_setting(&conn, "main_win_geom") {
+            let p: Vec<i64> = prev.split(',').filter_map(|v| v.parse().ok()).collect();
+            if p.len() == 5 && p[2] >= 600 && p[3] >= 400 {
+                format!("{},{},{},{},1", p[0], p[1], p[2], p[3])
+            } else {
+                format!("{x},{y},{width},{height},1")
+            }
+        } else {
+            format!("{x},{y},{width},{height},1")
+        }
+    } else {
+        format!("{x},{y},{width},{height},0")
+    };
+    let _ = db::set_setting(&conn, "main_win_geom", &val);
+}
+
+/// 在 UI 事件循环线程安全保存主窗位置：主线程仅读几何，SQLite 写丢到后台阻塞池
+pub(crate) fn persist_main_geom_async(app: &AppHandle) {
+    if let Some(cap) = capture_main_geom(app) {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            save_main_geom_to_db(&app, cap);
+        });
+    }
+}
+
+/// 主窗口移动/缩放防抖落盘（静止 400ms 后写库，不拖慢拖拽帧率）
+pub(crate) fn schedule_persist_main_geom(app: &AppHandle) {
+    let mut guard = MAIN_GEOM_TX.lock().unwrap();
+    if guard.is_none() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        *guard = Some(tx);
+        let app = app.clone();
+        std::thread::spawn(move || {
+            while rx.recv().is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                while rx.try_recv().is_ok() {}
+                if let Some(cap) = capture_main_geom(&app) {
+                    save_main_geom_to_db(&app, cap);
+                }
+            }
+        });
+    }
+    let _ = guard.as_ref().unwrap().send(());
+}
+
+/// 启动时恢复主窗口位置与尺寸（校验目标区域至少与一块在线显示器相交，防止拔掉副屏后窗口跑出屏幕外）
+pub(crate) fn restore_main_geom(app: &AppHandle, conn: &rusqlite::Connection) {
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
+    let Some(raw) = db::get_setting(conn, "main_win_geom") else {
+        return;
+    };
+    let p: Vec<i64> = raw.split(',').filter_map(|v| v.parse().ok()).collect();
+    if p.len() != 5 {
+        return;
+    }
+    let (x, y, width, height, is_max) = (p[0] as i32, p[1] as i32, p[2] as u32, p[3] as u32, p[4] != 0);
+    if width < 600 || height < 400 {
+        return;
+    }
+    // 校验目标窗口至少有 120x80 物理像素落在某块当前显示器内
+    let visible_on_any_monitor = app
+        .available_monitors()
+        .ok()
+        .map(|mons| {
+            if mons.is_empty() {
+                return true;
+            }
+            let wx1 = x as i64;
+            let wy1 = y as i64;
+            let wx2 = wx1 + width as i64;
+            let wy2 = wy1 + height as i64;
+            mons.iter().any(|m| {
+                let mp = m.position();
+                let ms = m.size();
+                let mx1 = mp.x as i64;
+                let my1 = mp.y as i64;
+                let mx2 = mx1 + ms.width as i64;
+                let my2 = my1 + ms.height as i64;
+                let ov_w = (wx2.min(mx2) - wx1.max(mx1)).max(0);
+                let ov_h = (wy2.min(my2) - wy1.max(my1)).max(0);
+                ov_w >= 120 && ov_h >= 80
+            })
+        })
+        .unwrap_or(false);
+    if !visible_on_any_monitor {
+        return;
+    }
+    let sf = w.scale_factor().unwrap_or(1.0);
+    let min_w = (1280.0 * sf).round() as u32;
+    let min_h = (660.0 * sf).round() as u32;
+    let _ = w.set_size(tauri::PhysicalSize::new(width.max(min_w), height.max(min_h)));
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    if is_max {
+        let _ = w.maximize();
+    }
 }
 
 /// 运行时放行 asset 协议路径：自定义皮肤图片可能在用户目录任意位置；
@@ -123,9 +269,9 @@ pub async fn asset_scope_allow(app: AppHandle, path: String) -> Result<(), Strin
         .map_err(|e| e.to_string())
 }
 
-/// 自定义皮肤图的展示用压缩副本：整图解码后按屏幕级尺寸（≤1920px）重存，
-/// 避免原始分辨率（4K/8K 壁纸解码可达数十至上百 MB）常驻渲染进程图片缓存。
-/// 动图（gif）与已 ≤1920px 的图原样返回；任何失败都回退原路径，不影响选图
+/// 自定义皮肤图的展示用副本：全部持久化拷贝至 `$APPDATA/skins/` 目录，
+/// 确保软件重启后仍落于 `tauri.conf.json` 的 `$APPDATA/**` asset 放行范围内（杜绝重启 403）。
+/// 超过 1920px 的静态图同步缩放重存，避免 4K/8K 壁纸解码常驻数十至上百 MB；动图与小图直接拷贝。
 #[tauri::command]
 pub async fn prepare_skin_image(
     state: State<'_, AppState>,
@@ -135,13 +281,41 @@ pub async fn prepare_skin_image(
     super::blocking(move || prepare_skin_image_task(app_data, path)).await
 }
 
-/// 同步任务体：整图解码 + 缩放重存是重 IO（4K/8K 图可达上百 MB）
+/// 删除用户从自定义壁纸列表移除的 `$APPDATA/skins/` 副本，防止孤儿文件无限累积
+#[tauri::command]
+pub async fn remove_skin_image(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    let skins_dir = state.app_data.join("skins");
+    let target = std::path::PathBuf::from(&path);
+    super::blocking(move || {
+        if let (Ok(canon_dir), Ok(canon_target)) =
+            (std::fs::canonicalize(&skins_dir), std::fs::canonicalize(&target))
+        {
+            if canon_target.starts_with(&canon_dir) && canon_target.is_file() {
+                let _ = std::fs::remove_file(&canon_target);
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// 同步任务体：整图解码 + 缩放重存或拷贝至 `$APPDATA/skins/`
 fn prepare_skin_image_task(app_data: std::path::PathBuf, path: String) -> Result<String, String> {
-    let lower = path.to_lowercase();
-    if lower.ends_with(".gif") {
-        return Ok(path);
-    }
     let src = std::path::Path::new(&path);
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(
+        ext.as_str(),
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "avif"
+    ) {
+        return Err(crate::i18n::pick("不支持的图片格式", "Unsupported image format").into());
+    }
     let (mtime, size) = {
         let md = std::fs::metadata(src).map_err(|e| e.to_string())?;
         (
@@ -153,7 +327,7 @@ fn prepare_skin_image_task(app_data: std::path::PathBuf, path: String) -> Result
             md.len(),
         )
     };
-    // 目标名绑定来源路径 + 内容版本：换图/改图后不会读到旧压缩副本
+    // 目标名绑定来源路径 + 内容版本：换图/改图后不会读到旧副本
     let mut h = std::collections::hash_map::DefaultHasher::new();
     use std::hash::{Hash, Hasher};
     path.hash(&mut h);
@@ -164,29 +338,40 @@ fn prepare_skin_image_task(app_data: std::path::PathBuf, path: String) -> Result
     let dir = app_data.join("skins");
     let _ = std::fs::create_dir_all(&dir);
 
-    // 已有副本直接复用（重复选同一张图不重复解码）
-    let hit = dir.join(format!("{stem}.png"));
-    if hit.exists() {
-        return Ok(hit.to_string_lossy().into_owned());
-    }
-    let hit_jpg = dir.join(format!("{stem}.jpg"));
-    if hit_jpg.exists() {
-        return Ok(hit_jpg.to_string_lossy().into_owned());
+    // 动图直接拷贝到 $APPDATA/skins/，保留动画且重启后仍在 asset 放行范围内
+    if ext == "gif" {
+        let dest = dir.join(format!("{stem}.gif"));
+        if !dest.exists() {
+            std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
+        }
+        return Ok(dest.to_string_lossy().into_owned());
     }
 
-    // 先廉价读尺寸：≤1920 的图不做整图解码，直接原样返回
+    // 已有副本直接复用（重复选同一张图不重复解码）
+    for candidate_ext in ["png", "jpg", ext.as_str()] {
+        let hit = dir.join(format!("{stem}.{candidate_ext}"));
+        if hit.exists() {
+            return Ok(hit.to_string_lossy().into_owned());
+        }
+    }
+
+    // 先廉价读尺寸：≤1920 的图不做整图解码，直接拷贝到 $APPDATA/skins/
     let (w, h) = image::ImageReader::open(src)
         .ok()
         .and_then(|r| r.with_guessed_format().ok())
         .and_then(|r| r.into_dimensions().ok())
         .ok_or_else(|| crate::i18n::pick("读取图片信息失败", "Failed to read image dimensions").to_string())?;
     if w <= 1920 && h <= 1920 {
-        return Ok(path);
+        let dest = dir.join(format!("{stem}.{ext}"));
+        std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
+        return Ok(dest.to_string_lossy().into_owned());
     }
 
     let img = image::open(src).map_err(|e| e.to_string())?;
     let small = img.thumbnail(1920, 1920);
     // 带透明通道的图存 PNG 保持透明；照片存 JPEG 体积小
+    let hit = dir.join(format!("{stem}.png"));
+    let hit_jpg = dir.join(format!("{stem}.jpg"));
     let dest = if small.color().has_alpha() {
         hit
     } else {
@@ -202,6 +387,9 @@ fn prepare_skin_image_task(app_data: std::path::PathBuf, path: String) -> Result
             },
         )
         .map_err(|e| e.to_string())?;
+    drop(small);
+    drop(img);
+    crate::webview_suspend::trim_app_memory();
     Ok(dest.to_string_lossy().into_owned())
 }
 #[tauri::command]
@@ -220,20 +408,45 @@ pub async fn get_app_info(
 }
 // ---------- 封面取色（服务端，绕过 QQ 封面域无 CORS 的限制） ----------
 
+/// 若封面为逻辑 URI `nd-cover://<id>`，按当前保存的 Navidrome 凭据按需签出真实 URL
+pub(crate) fn resolve_cover_url_if_nd(state: &AppState, url: &str) -> Result<String, String> {
+    if let Some(cover_id) = url.strip_prefix("nd-cover://") {
+        let (server, username) = {
+            let conn = state.db.lock();
+            (
+                db::get_setting(&conn, "navidrome_server").unwrap_or_default(),
+                db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
+            )
+        };
+        if server.is_empty() {
+            return Err(crate::i18n::pick(
+                "尚未连接 Navidrome 服务器",
+                "Not connected to a Navidrome server",
+            )
+            .into());
+        }
+        return crate::navidrome::resolve_cover_url(&server, &username, cover_id);
+    }
+    Ok(url.to_string())
+}
+
 /// 远程封面图经后端拉取：封面 <img> 不直连 CDN，改走本命令落盘后的
-/// asset 协议地址。WebKit 的网络层遵循系统代理设置（GNOME 手动代理指向
-/// 127.0.0.1:xxxx），代理进程未运行时所有远程封面加载全部失败（表现为
-/// 整列表灰色占位）；后端 ureq 不读系统代理、始终直连，且带磁盘缓存
-///（同一封面只下载一次，列表滚动零重复请求）
+/// asset 协议地址。支持 `http(s)://` 与逻辑 Navidrome `nd-cover://` URI；
+/// 落盘时自动裁剪白边、大图缩至 600px 并同步生成 160px `_s.jpg` 列表缩略图，
+/// 且按 200 MB 上限周期执行 LRU 清理，防止缓存目录无限膨胀。
 #[tauri::command]
 pub async fn fetch_cover(state: State<'_, AppState>, url: String) -> Result<String, String> {
     let cache_root = super::settings::resolve_cache_root(&state);
-    super::blocking(move || fetch_cover_task(cache_root, url)).await
+    let resolved = resolve_cover_url_if_nd(&state, url.trim())?;
+    super::blocking(move || fetch_cover_task(cache_root, url, resolved)).await
 }
 
 /// 封面磁盘缓存键归一：Navidrome getCoverArt 携带动态鉴权参数 s/t，
 /// 剥离易变鉴权段后跨重启也能稳定命中同一缓存文件
 fn cover_cache_key(url: &str) -> String {
+    if url.starts_with("nd-cover://") {
+        return url.to_string();
+    }
     if !url.contains("/rest/getCoverArt") {
         return url.to_string();
     }
@@ -248,45 +461,114 @@ fn cover_cache_key(url: &str) -> String {
     format!("{base}?{}", kept.join("&"))
 }
 
-fn fetch_cover_task(app_data: std::path::PathBuf, url: String) -> Result<String, String> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
+/// 封面缓存目录 LRU 上限（200 MB）：每写入 32 次检查一次，超限时删最旧文件
+fn maybe_evict_cover_cache(dir: &std::path::Path) {
+    const COVER_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+    static WRITE_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if WRITE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 32 != 0 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total = 0u64;
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_file() {
+            continue;
+        }
+        if let Ok(meta) = e.metadata() {
+            let len = meta.len();
+            let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            total += len;
+            entries.push((p, len, mtime));
+        }
+    }
+    if total <= COVER_CACHE_MAX_BYTES {
+        return;
+    }
+    entries.sort_by(|a, b| a.2.cmp(&b.2)); // 旧 -> 新
+    let target = (COVER_CACHE_MAX_BYTES * 8) / 10;
+    for (p, len, _) in entries {
+        if total <= target {
+            break;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+fn fetch_cover_task(
+    app_data: std::path::PathBuf,
+    raw_url: String,
+    resolved_url: String,
+) -> Result<String, String> {
+    if !resolved_url.starts_with("http://") && !resolved_url.starts_with("https://") {
         return Err(crate::i18n::pick("不支持的封面地址", "Unsupported cover URL").into());
     }
     // 缓存名 = 版本前缀 + 归一键哈希 + 扩展名（跨重启零重复下载）
-    let cache_key = cover_cache_key(&url);
+    let cache_key = cover_cache_key(raw_url.trim());
     let mut h = std::collections::hash_map::DefaultHasher::new();
     use std::hash::{Hash, Hasher};
     "v2:".hash(&mut h);
     cache_key.hash(&mut h);
     let stem = format!("{:016x}", h.finish());
-    let ext = if url.contains(".png") { "png" } else { "jpg" };
+    let ext = if resolved_url.contains(".png") {
+        "png"
+    } else {
+        "jpg"
+    };
 
     let dir = app_data.join("cover-cache");
     let _ = std::fs::create_dir_all(&dir);
     let dest = dir.join(format!("{stem}.{ext}"));
     if dest.exists() && dest.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+        let _ = filetime::set_file_mtime(
+            &dest,
+            filetime::FileTime::from_system_time(std::time::SystemTime::now()),
+        );
         return Ok(dest.to_string_lossy().into_owned());
     }
 
-    let resp = if url.contains("/rest/getCoverArt") {
-        crate::net::call_direct_then_proxy(&url, std::time::Duration::from_secs(10), |agent| {
+    // 网易云 CDN 原图常为 1500~3000px，自动附带 ?param=500y500 降低传输与解码内存
+    let req_url = if resolved_url.contains("music.126.net") && !resolved_url.contains("param=") {
+        let sep = if resolved_url.contains('?') { '&' } else { '?' };
+        format!("{resolved_url}{sep}param=500y500")
+    } else {
+        resolved_url.clone()
+    };
+    let is_nd =
+        raw_url.trim().starts_with("nd-cover://") || req_url.contains("/rest/getCoverArt");
+
+    let resp = if is_nd {
+        crate::net::call_direct_then_proxy(&req_url, std::time::Duration::from_secs(10), |agent| {
             agent
-                .get(&url)
+                .get(&req_url)
                 .set("User-Agent", "Mozilla/5.0")
                 .timeout(std::time::Duration::from_secs(10))
                 .call()
         })
     } else {
-        crate::net::shared_agent()
-            .get(&url)
+        let mut req = crate::net::shared_agent()
+            .get(&req_url)
             .set("User-Agent", "Mozilla/5.0")
-            .timeout(std::time::Duration::from_secs(10))
-            .call()
+            .timeout(std::time::Duration::from_secs(10));
+        if req_url.contains("hdslb.com") || req_url.contains("bilibili.com") {
+            req = req.set("Referer", "https://www.bilibili.com/");
+        } else if req_url.contains("gtimg.cn") || req_url.contains("qq.com") {
+            req = req.set("Referer", "https://y.qq.com/");
+        }
+        req.call()
     }
     .map_err(|e| {
-            let msg = crate::net::sanitize_err(&e);
-            crate::i18n::pick(format!("封面下载失败: {msg}"), format!("Cover download failed: {msg}"))
-        })?;
+        let msg = crate::net::sanitize_err(&e);
+        crate::i18n::pick(
+            format!("封面下载失败: {msg}"),
+            format!("Cover download failed: {msg}"),
+        )
+    })?;
     let mut buf = Vec::new();
     resp.into_reader()
         .take(8 * 1024 * 1024)
@@ -299,44 +581,81 @@ fn fetch_cover_task(app_data: std::path::PathBuf, url: String) -> Result<String,
     // 叠加单调递增序号避免 Windows 低精度时钟下并发撞名
     static COVER_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = COVER_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(
-        "{stem}.{}.{seq}.tmp",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    // 自动裁剪非正方形补白边/扫描白边；无白边时零损耗直写原字节
+    let now_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!("{stem}.{now_ns}.{seq}.tmp"));
+    let thumb_dest = dir.join(format!("{stem}_s.jpg"));
+    let thumb_tmp = dir.join(format!("{stem}_s.{now_ns}.{seq}.tmp"));
+
+    // 自动裁剪非正方形白边 + 大图缩放到 ≤600px + 生成 160px 列表缩略图 `_s.jpg`
+    let mut wrote_processed = false;
     if let Ok(img) = image::load_from_memory(&buf) {
         let (trimmed, changed) = crate::library::trim_scan_white_border(img);
-        if changed {
+        // 列表专用 160px 缩略图（仅数 KB，大幅降低虚拟列表解码内存）
+        if !thumb_dest.exists() {
+            let small = trimmed.thumbnail(160, 160);
+            if small
+                .to_rgb8()
+                .save_with_format(&thumb_tmp, image::ImageFormat::Jpeg)
+                .is_ok()
+            {
+                if std::fs::rename(&thumb_tmp, &thumb_dest).is_err() {
+                    let _ = std::fs::remove_file(&thumb_tmp);
+                }
+            } else {
+                let _ = std::fs::remove_file(&thumb_tmp);
+            }
+        }
+        let oversized = trimmed.width() > 600 || trimmed.height() > 600;
+        if changed || oversized {
+            let final_img = if oversized {
+                trimmed.thumbnail(600, 600)
+            } else {
+                trimmed
+            };
             let fmt = if ext == "png" {
                 image::ImageFormat::Png
             } else {
                 image::ImageFormat::Jpeg
             };
-            if trimmed.to_rgb8().save_with_format(&tmp, fmt).is_ok() {
+            if final_img.to_rgb8().save_with_format(&tmp, fmt).is_ok() {
                 if std::fs::rename(&tmp, &dest).is_ok() || dest.exists() {
                     let _ = std::fs::remove_file(&tmp);
-                    return Ok(dest.to_string_lossy().into_owned());
+                    wrote_processed = true;
                 }
             }
+            if !wrote_processed {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+    if !wrote_processed {
+        std::fs::write(&tmp, &buf).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::rename(&tmp, &dest) {
             let _ = std::fs::remove_file(&tmp);
+            if !dest.exists() {
+                return Err(e.to_string());
+            }
         }
     }
-    std::fs::write(&tmp, &buf).map_err(|e| e.to_string())?;
-    if let Err(e) = std::fs::rename(&tmp, &dest) {
-        let _ = std::fs::remove_file(&tmp);
-        if !dest.exists() {
-            return Err(e.to_string());
-        }
-    }
+    maybe_evict_cover_cache(&dir);
     Ok(dest.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-pub async fn extract_cover_palette(url: String) -> Result<Vec<String>, String> {
-    super::blocking(move || extract_cover_palette_task(url)).await
+pub async fn extract_cover_palette(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<Vec<String>, String> {
+    let raw = url.trim().to_string();
+    let resolved = if raw.starts_with("nd-cover://") {
+        resolve_cover_url_if_nd(&state, &raw)?
+    } else {
+        raw.clone()
+    };
+    super::blocking(move || extract_cover_palette_task(raw, resolved)).await
 }
 
 /// 从图像字节提取 3~4 个代表色（HSL 字符串）：
@@ -511,9 +830,9 @@ fn extract_palette_from_bytes(buf: &[u8]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// 同步任务体：支持本地封面文件路径与远程 HTTP(S) 封面直链（规避 Windows WebView2 asset.localhost 跨域污染）
-fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
-    let raw = url.trim();
+/// 同步任务体：支持本地封面文件路径、远程 HTTP(S) 封面直链与逻辑 `nd-cover://`
+fn extract_cover_palette_task(raw_url: String, resolved_url: String) -> Result<Vec<String>, String> {
+    let raw = raw_url.trim();
     if raw.is_empty() {
         return Ok(vec![]);
     }
@@ -524,17 +843,19 @@ fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
     > = std::sync::OnceLock::new();
     let cache =
         CACHE.get_or_init(|| std::sync::Mutex::new((std::collections::HashMap::new(), Vec::new())));
-    if let Some(hit) = cache.lock().ok().and_then(|g| g.0.get(raw).cloned()) {
+    let cache_key = cover_cache_key(raw);
+    if let Some(hit) = cache.lock().ok().and_then(|g| g.0.get(&cache_key).cloned()) {
         return Ok(hit);
     }
 
-    let buf: Vec<u8> = if raw.starts_with("http://") || raw.starts_with("https://") {
+    let resolved = resolved_url.trim();
+    let buf: Vec<u8> = if resolved.starts_with("http://") || resolved.starts_with("https://") {
         // 网易云 CDN 支持 ?param=WxH 出缩略图，避免下载数 MB 原图
-        let req_url = if raw.contains("music.126.net") && !raw.contains("param=") {
-            let sep = if raw.contains('?') { '&' } else { '?' };
-            format!("{raw}{sep}param=350y350")
+        let req_url = if resolved.contains("music.126.net") && !resolved.contains("param=") {
+            let sep = if resolved.contains('?') { '&' } else { '?' };
+            format!("{resolved}{sep}param=350y350")
         } else {
-            raw.to_string()
+            resolved.to_string()
         };
         let referer = if req_url.contains("hdslb.com") || req_url.contains("bilibili.com") {
             Some("https://www.bilibili.com/")
@@ -543,7 +864,7 @@ fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
         } else {
             None
         };
-        let is_nd_cover = req_url.contains("/rest/getCoverArt");
+        let is_nd_cover = raw.starts_with("nd-cover://") || req_url.contains("/rest/getCoverArt");
         let mut tmp: Vec<u8> = Vec::new();
         for _ in 0..2 {
             tmp.clear();
@@ -583,9 +904,20 @@ fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
         }
         tmp
     } else {
-        // 本地封面路径（资料库封面缓存、远程封面落盘路径等）直接读盘，毫秒级返回
+        // 本地封面路径（资料库封面缓存、远程封面落盘路径等）：校验图片后缀与 16MB 上限防 OOM
         let p = std::path::Path::new(raw);
-        if !p.is_file() {
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !p.is_file()
+            || !matches!(
+                ext.as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "avif"
+            )
+            || p.metadata().map(|m| m.len() > 16 * 1024 * 1024).unwrap_or(true)
+        {
             return Ok(vec![]);
         }
         std::fs::read(p).unwrap_or_default()
@@ -598,14 +930,14 @@ fn extract_cover_palette_task(url: String) -> Result<Vec<String>, String> {
     if !out.is_empty() {
         if let Ok(mut g) = cache.lock() {
             let (map, order) = &mut *g;
-            if !map.contains_key(raw) {
-                order.push(raw.to_string());
+            if !map.contains_key(&cache_key) {
+                order.push(cache_key.clone());
                 while order.len() > 128 {
                     let old = order.remove(0);
                     map.remove(&old);
                 }
             }
-            map.insert(raw.to_string(), out.clone());
+            map.insert(cache_key, out.clone());
         }
     }
     Ok(out)
@@ -698,6 +1030,7 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
             // 只 show 不解锁的话得到的是一个永远点不着、也没有控制条的窗口
             //（歌词窗口自身的 locked 状态只认 dlyrics://lock 事件）
             let _ = w.set_ignore_cursor_events(false);
+            let _ = app.emit("dlyrics://opened", serde_json::json!({ "locked": false }));
             let _ = app.emit("dlyrics://lock", serde_json::json!({ "locked": false }));
             app.state::<AppState>()
                 .dlyrics_locked
@@ -769,13 +1102,20 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
             let (x, y) = default_pos();
             (x, y, w, h)
         });
+    let want_top = {
+        let st = app.state::<AppState>();
+        let conn = st.db.lock();
+        db::get_setting(&conn, "dlyrics_always_top")
+    }
+    .as_deref()
+        != Some("0");
     let mut builder =
         WebviewWindowBuilder::new(&app, "desktop-lyrics", WebviewUrl::App(url.into()))
             .title(crate::i18n::pick("桌面歌词", "Desktop Lyrics"))
             .inner_size(ww, hh + CTRL_STRIP)
             .position(x, (y - CTRL_STRIP).max(0.0))
             .decorations(false)
-            .always_on_top(true)
+            .always_on_top(want_top)
             .skip_taskbar(true)
             .resizable(true)
             // 拖拽热区铺满全窗（data-tauri-drag-region）：可最大化窗口双击热区
@@ -815,7 +1155,7 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
     {
         builder = builder.transparent(true);
     }
-    builder
+    let win = builder
         .build()
         .map_err(|e| {
             crate::i18n::pick(
@@ -823,27 +1163,133 @@ pub async fn desktop_lyrics_open(app: AppHandle) -> Result<(), String> {
                 format!("Failed to create desktop lyrics window: {e}"),
             )
         })?;
-    app.state::<AppState>()
-        .dlyrics_locked
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    crate::tray::update_dlyrics_tray(&app);
-    Ok(())
-}
-
-/// 关闭桌面歌词窗口 = 隐藏（不销毁）。销毁/创建循环有竞态：GTK 销毁是异步
-/// 的，快速开关时会命中"注册表里还有半死窗口"的窗口期——show 死窗口无声
-/// 失效（歌词再也打不开）、再对它 close 直接段错误崩掉整个进程。
-/// 隐藏/显示语义下窗口全程存活，无任何竞态；真正销毁只随应用退出发生
-#[tauri::command]
-pub async fn desktop_lyrics_close(app: AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("desktop-lyrics") {
-        persist_dlyrics_geom(&app);
-        let _ = w.hide();
+    // Windows 11：关闭透明歌词窗口的 DWM 边框描边与圆角阴影，避免系统给透明浮窗叠一层外框/阴影
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        };
+        let corner = DWMWCP_DONOTROUND;
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                HWND(hwnd.0 as *mut _),
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corner as *const _ as *const std::ffi::c_void,
+                std::mem::size_of_val(&corner) as u32,
+            )
+        };
+        let none = DWMWA_COLOR_NONE;
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                HWND(hwnd.0 as *mut _),
+                DWMWA_BORDER_COLOR,
+                &none as *const _ as *const std::ffi::c_void,
+                std::mem::size_of_val(&none) as u32,
+            )
+        };
     }
     app.state::<AppState>()
         .dlyrics_locked
         .store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = app.emit("dlyrics://opened", serde_json::json!({ "locked": false }));
     crate::tray::update_dlyrics_tray(&app);
+    Ok(())
+}
+
+/// 关闭桌面歌词窗口：
+/// - Windows：直接销毁 WebView2 窗口（立刻回收第二渲染进程与 GPU 合成内存，杜绝关闭后内存不降），
+///   并在主窗口处于托盘隐藏态时立即触发工作集裁剪；
+/// - 非 Windows（Linux/macOS）：保留隐藏语义规避 GTK 异步销毁/重建竞态，并发送 dlyrics://closed 停掉 rAF。
+#[tauri::command]
+pub async fn desktop_lyrics_close(app: AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("desktop-lyrics") {
+        persist_dlyrics_geom(&app);
+        #[cfg(windows)]
+        {
+            let _ = w.destroy();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = w.hide();
+        }
+    }
+    app.state::<AppState>()
+        .dlyrics_locked
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let _ = app.emit("dlyrics://closed", serde_json::json!({}));
+    crate::tray::update_dlyrics_tray(&app);
+    crate::webview_suspend::trim_if_main_hidden(&app);
+    Ok(())
+}
+
+/// 主窗口或后端推送桌面歌词元数据/歌词行/颜色到 Rust 托管状态并转发至桌面歌词窗口。
+/// 进度帧由 monitor 线程直接按引擎位置 250ms 推送（`dlyrics://pos`），
+/// 即使主窗口隐藏并 TrySuspend 挂起，桌面歌词依然丝滑同步。
+#[tauri::command]
+pub fn dlyrics_set_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    let merged = {
+        let mut guard = state.dlyrics_state.lock();
+        if let (Some(dst), Some(src)) = (guard.as_object_mut(), payload.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+        } else {
+            *guard = payload;
+        }
+        guard.clone()
+    };
+    if app.get_webview_window("desktop-lyrics").is_some() {
+        let _ = app.emit_to("desktop-lyrics", "dlyrics://state", merged);
+    }
+    Ok(())
+}
+
+/// 桌面歌词窗口启动/恢复时主动拉取完整状态（歌词行 + 颜色 + 引擎实时播放进度），
+/// 无需唤醒已挂起的主窗口即可立即渲染。
+#[tauri::command]
+pub fn dlyrics_get_state(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let mut out = state.dlyrics_state.lock().clone();
+    let obj = out.as_object_mut();
+    let eng = &state.engine;
+    let snap = eng.snapshot();
+    if let Some(m) = obj {
+        if let Some(s) = snap {
+            m.insert("pos".into(), json!(s.pos));
+            m.insert(
+                "dur".into(),
+                json!(eng.dur_ms.load(std::sync::atomic::Ordering::Relaxed)),
+            );
+            m.insert("playing".into(), json!(s.state.playing));
+            m.insert("speed".into(), json!(eng.speed()));
+            if m.get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .is_empty()
+            {
+                m.insert("title".into(), json!(s.state.info.title));
+                m.insert("artist".into(), json!(s.state.info.artist));
+            }
+        } else {
+            m.insert("pos".into(), json!(0));
+            m.insert("dur".into(), json!(0));
+            m.insert("playing".into(), json!(false));
+            m.insert("speed".into(), json!(eng.speed()));
+        }
+    }
+    Ok(out)
+}
+
+/// 桌面歌词控制栏触发媒体控制（统一经 tray::media_control：
+/// 主窗口挂起时 play/pause/toggle 直接由 Rust 引擎执行，零唤醒主 WebView）
+#[tauri::command]
+pub fn dlyrics_media_control(app: AppHandle, action: String) -> Result<(), String> {
+    crate::tray::media_control(&app, &action, None);
     Ok(())
 }
 

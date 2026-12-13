@@ -281,6 +281,13 @@ pub async fn qq_search(keyword: String, page: Option<i64>) -> Result<serde_json:
 }
 
 #[tauri::command]
+pub async fn qq_search_suggest(
+    keyword: String,
+) -> Result<crate::models::OnlineSearchSuggest, String> {
+    super::blocking(move || crate::qq::search_suggest(&keyword)).await
+}
+
+#[tauri::command]
 pub async fn qq_play(app: AppHandle, track: QqPlayReq) -> Result<(), String> {
     let task_app = app.clone();
     super::blocking(move || qq_play_task(&task_app, track)).await
@@ -609,11 +616,15 @@ fn qq_import_playlist_task(
             title: t.name.clone(),
             artist: t.singer.clone(),
             album: t.album.clone(),
-            // 封面按 album_mid 拼 CDN 规则 URL（导入时即写入完整地址）
-            cover: format!(
-                "https://y.gtimg.cn/music/photo_new/T002R300x300M000{}.jpg",
-                t.album_mid
-            ),
+            // 封面按 album_mid 拼 CDN 规则 URL（空 album_mid 置空避免 404 坏链）
+            cover: if t.album_mid.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "https://y.gtimg.cn/music/photo_new/T002R300x300M000{}.jpg",
+                    t.album_mid
+                )
+            },
             duration_ms: t.duration_ms as i64,
             media_mid: t.media_mid.clone(),
             vip: t.vip,

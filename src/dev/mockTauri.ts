@@ -148,6 +148,12 @@ export function installMockTauri() {
             synced: false,
             lines: [],
           };
+        case "netease_search_suggest":
+        case "qq_search_suggest":
+        case "kugou_search_suggest":
+          return { source: "netease", keyword: "", items: [] };
+        case "dlyrics_get_state":
+          return {};
         default:
           // 其余命令一律安全空返回：预览环境不产生副作用
           return null;

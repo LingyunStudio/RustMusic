@@ -29,13 +29,21 @@ pub(crate) fn show_main(app: &AppHandle) {
         .unwrap_or(false);
     if !was_suspended {
         reveal_main_on_ui_thread(app);
+        // 即使主窗未进入 TrySuspend（如快速关闭后立刻重开，或非 Windows 平台），
+        // 也通知前端同步桌面歌词开关与播放状态，避免按钮状态滞后
+        let _ = app.emit_to(
+            "main",
+            "webview://resumed",
+            serde_json::json!({ "visible": true }),
+        );
         return;
     }
     // 先恢复 WebView（Resume + SetIsVisible(true)），再延迟显示窗口：
     // 恢复后的前几帧合成器/毛玻璃背景/封面图需要重新采样渲染，
     // 直接 show 会看到 1~2 帧过渡画面（闪屏）。等渲染稳定后再显示，
     // 过渡帧发生在窗口不可见期间，用户看不到。
-    resume_main_webview(app, true);
+    // 显式传 for_show=true：避免 250ms 通知时因 500ms 才 reveal 而把 visible 误判为 false！
+    resume_main_webview_inner(app, true, true);
     let app2 = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500));
@@ -43,18 +51,9 @@ pub(crate) fn show_main(app: &AppHandle) {
     });
 }
 /// 挂起主窗口 WebView（WebView2 TrySuspend）：托盘隐藏时冻结并释放渲染进程内存。
-/// 音频由后端 rodio 播放，不依赖 WebView，挂起不影响播放。
-/// 桌面歌词"开启"（显示中）时不挂起：悬浮窗的歌词/暂停状态依赖主 WebView
-/// 的推送。窗口本体常驻（关闭=隐藏），以可见性为准——按存在性判断的话，
-/// 关掉歌词后主窗口会永远无法挂起回收内存
+/// 音频由后端 rodio 播放，桌面歌词进度由后端 monitor 线程直接驱动，
+/// 因此即使桌面歌词正在显示，隐藏主窗口后仍可安全挂起主 WebView 回收内存。
 pub(crate) fn suspend_main_webview(app: &AppHandle) {
-    let dlyrics_visible = app
-        .get_webview_window("desktop-lyrics")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
-    if dlyrics_visible {
-        return;
-    }
     #[cfg(windows)]
     {
         let st = app.state::<AppState>();
@@ -102,6 +101,25 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
                 let handler =
                     webview2_com::TrySuspendCompletedHandler::create(Box::new(move |hr, ok| {
                         eprintln!("[webview] TrySuspend 完成 hr={hr:?} ok={ok:?}");
+                        // 复核在异步 TrySuspend 期间用户是否已恢复窗口（消除快速隐藏→切回白屏竞态）
+                        let still_suspended = app_for_done
+                            .try_state::<AppState>()
+                            .map(|st| st.webview_suspended.load(Ordering::SeqCst))
+                            .unwrap_or(false);
+                        if !still_suspended {
+                            if let Some(win) = app_for_done.get_webview_window("main") {
+                                let _ = win.with_webview(|wv| {
+                                    let c = wv.controller();
+                                    if let Ok(core) = c.CoreWebView2() {
+                                        if let Ok(v3) = core.cast::<ICoreWebView2_3>() {
+                                            let _ = v3.Resume();
+                                        }
+                                    }
+                                    let _ = c.SetIsVisible(true);
+                                });
+                            }
+                            return Ok(());
+                        }
                         if ok {
                             let app_trim = app_for_done.clone();
                             // 冻结后 Windows 仍惰性裁剪工作集（实测半分钟才落到底），
@@ -145,17 +163,48 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
     }
     #[cfg(not(windows))]
     {
-        // WebKitGTK 无 WebView2 TrySuspend 对应机制：Linux 上主 WebView 保持
-        // 后台运行（仅隐藏窗口）。webview_suspended 保持 false，事件推送、
-        // 托盘控制、后台切歌路径全部按未挂起流程走，行为正确
         let _ = app;
     }
 }
-/// 把本应用派生的全部 WebView2 子进程（浏览器/GPU/渲染/实用工具）的工作集
-/// 换出到待命列表。TrySuspend 冻结进程后 Windows 要几十秒才惰性裁剪完物理页，
-/// EmptyWorkingSet 立即完成这一步；恢复时页面从待命列表软错误换回，代价可忽略
+
+/// 关闭桌面歌词后立即回收内存：若主窗口当前隐藏，未挂起则立刻挂起、已挂起则立即裁剪工作集
+pub(crate) fn trim_if_main_hidden(app: &AppHandle) {
+    let main_hidden = app
+        .get_webview_window("main")
+        .map(|w| !w.is_visible().unwrap_or(true))
+        .unwrap_or(false);
+    if !main_hidden {
+        return;
+    }
+    let already_suspended = app
+        .try_state::<AppState>()
+        .map(|st| st.webview_suspended.load(Ordering::SeqCst))
+        .unwrap_or(false);
+    if !already_suspended {
+        suspend_main_webview(app);
+    } else {
+        #[cfg(windows)]
+        {
+            let app2 = app.clone();
+            std::thread::spawn(move || {
+                // 等被销毁的桌面歌词进程退出后再裁剪剩余 WebView2 工作集
+                std::thread::sleep(Duration::from_millis(500));
+                let still_suspended = app2
+                    .try_state::<AppState>()
+                    .map(|st| st.webview_suspended.load(Ordering::SeqCst))
+                    .unwrap_or(false);
+                if still_suspended {
+                    trim_webview_working_sets();
+                }
+            });
+        }
+    }
+}
+/// 把本应用及派生的全部 WebView2 子进程（浏览器/GPU/渲染/实用工具）的工作集
+/// 换出到待命列表。TrySuspend 冻结进程或重场景切回轻场景后，Windows 要几十秒才惰性裁剪完物理页，
+/// EmptyWorkingSet 立即完成这一步；恢复/重用时页面从待命列表软错误换回，代价可忽略
 #[cfg(windows)]
-fn trim_webview_working_sets() {
+pub(crate) fn trim_webview_working_sets() {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -163,8 +212,13 @@ fn trim_webview_working_sets() {
     };
     use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
     use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
     };
+
+    // 先裁剪本 Rust 宿主进程工作集（大图壁纸/封面解码释放后的 allocator 物理页立即归还系统）
+    unsafe {
+        let _ = EmptyWorkingSet(GetCurrentProcess());
+    }
 
     let snapshot = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
         Ok(s) => s,
@@ -227,12 +281,44 @@ fn trim_webview_working_sets() {
     }
     eprintln!("[webview] 工作集裁剪完成，进程数 {trimmed}");
 }
+
+/// 主动裁剪应用及 WebView2 子进程物理工作集（带 1.5s 冷却节流，异步执行不阻塞 UI）：
+/// 用于高内存场景（大壁纸/液态或拟物主题/播放页/皮肤选择器/在线图墙）切回低内存场景后
+/// 立刻回收闲置物理页，避免任务管理器内存长期停留在峰值。
+pub(crate) fn trim_app_memory() {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::AtomicU64;
+        static LAST_TRIM_MS: AtomicU64 = AtomicU64::new(0);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let prev = LAST_TRIM_MS.load(Ordering::Relaxed);
+        if now_ms.saturating_sub(prev) < 1500 {
+            return;
+        }
+        if LAST_TRIM_MS
+            .compare_exchange(prev, now_ms, Ordering::SeqCst, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        std::thread::spawn(|| {
+            trim_webview_working_sets();
+        });
+    }
+}
 /// 延迟重挂起代次：每次唤醒或收到新后台事件自增，旧定时线程到期直接作废
 static RESUSPEND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// 恢复主窗口 WebView。notify=true 时补发播放状态/进度并通知前端
 /// 刷新数据（挂起期间发往前端的事件都会被丢弃）。
 pub(crate) fn resume_main_webview(app: &AppHandle, notify: bool) {
+    resume_main_webview_inner(app, notify, false);
+}
+
+fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
     RESUSPEND_GEN.fetch_add(1, Ordering::SeqCst);
     {
         let st = app.state::<AppState>();
@@ -269,7 +355,16 @@ pub(crate) fn resume_main_webview(app: &AppHandle, notify: bool) {
                 let st = app2.state::<AppState>();
                 st.engine.resync_ui();
             }
-            let _ = app2.emit("webview://resumed", serde_json::json!({}));
+            let visible = for_show
+                || app2
+                    .get_webview_window("main")
+                    .and_then(|w| w.is_visible().ok())
+                    .unwrap_or(false);
+            let _ = app2.emit_to(
+                "main",
+                "webview://resumed",
+                serde_json::json!({ "visible": visible }),
+            );
         });
     }
 }

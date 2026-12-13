@@ -170,6 +170,29 @@ pub struct UserPlaylistMeta {
     pub track_count: i64,
 }
 
+/// 在线搜索联想建议条目（关键词 / 单曲 / 歌手 / 专辑 / 歌单）
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSuggestItem {
+    /// "keyword" | "song" | "artist" | "album" | "playlist"
+    pub kind: String,
+    pub text: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub cover: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSearchSuggest {
+    pub source: String,
+    pub keyword: String,
+    pub items: Vec<OnlineSuggestItem>,
+}
+
 /// 在线搜索：歌手条目（显式携带 source，确保网易云/QQ/酷狗严格隔离不串台）
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]

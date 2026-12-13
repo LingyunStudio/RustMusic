@@ -1,5 +1,8 @@
 //! 本地歌词读取、在线三源自动匹配、内部缓存与可选导出（同目录 .lrc / 内嵌音频标签）
 
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
 use lofty::prelude::*;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -8,6 +11,13 @@ use crate::db;
 use crate::lyrics;
 use crate::models::LyricsPayload;
 use crate::AppState;
+
+/// 会话级负缓存：本次运行中已确认三源均未匹配到歌词的本地曲目 ID，
+/// 避免每次切回纯音乐/器乐时重复起 3 个搜索线程与 7 次 HTTP 请求
+fn unmatched_local_cache() -> &'static Mutex<HashSet<i64>> {
+    static S: OnceLock<Mutex<HashSet<i64>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashSet::new()))
+}
 
 /// 读取文本文件：UTF-8（剥 BOM）优先，非法 UTF-8 时按 GB18030 解码
 /// （GBK 的超集；Windows 记事本时代的中文 .lrc / 外部工具导出的 m3u
@@ -31,6 +41,60 @@ pub(crate) fn read_text_file_decoded(path: &std::path::Path) -> Option<String> {
 
 fn read_lrc_text(path: &std::path::Path) -> Option<String> {
     read_text_file_decoded(path)
+}
+
+/// 同步读取本地曲目的已有歌词（DB 手动/自动缓存 → 同目录 .lrc → 音频内嵌标签，不联网）。
+/// 供 monitor 在托盘挂起期预载续播本地曲目时直接刷新任务栏与桌面歌词。
+pub(crate) fn load_local_lyrics_sync(
+    conn: &rusqlite::Connection,
+    track_id: i64,
+    path: &str,
+) -> Option<LyricsPayload> {
+    let tid = track_id.to_string();
+    if let Some(json) = db::get_lyrics_cache(conn, "local_manual", &tid) {
+        if let Ok(p) = serde_json::from_str::<LyricsPayload>(&json) {
+            if !p.lines.is_empty() {
+                return Some(p);
+            }
+        }
+    }
+    if let Some((_, lrc_opt, _, _, _)) = db::get_track_lyric_info(conn, track_id) {
+        if let Some(lrc_path) = lrc_opt {
+            if let Some(text) = read_lrc_text(std::path::Path::new(&lrc_path)) {
+                let p = lyrics::parse(&text);
+                if !p.lines.is_empty() {
+                    return Some(LyricsPayload::new(p.synced, p.lines));
+                }
+            }
+        }
+    }
+    let sidecar = std::path::Path::new(path).with_extension("lrc");
+    if sidecar.exists() {
+        if let Some(text) = read_lrc_text(&sidecar) {
+            let p = lyrics::parse(&text);
+            if !p.lines.is_empty() {
+                return Some(LyricsPayload::new(p.synced, p.lines));
+            }
+        }
+    }
+    if let Ok(tagged) = lofty::read_from_path(path) {
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            if let Some(text) = tag.get_string(&lofty::tag::ItemKey::Lyrics) {
+                let p = lyrics::parse(text);
+                if !p.lines.is_empty() {
+                    return Some(LyricsPayload::new(p.synced, p.lines));
+                }
+            }
+        }
+    }
+    if let Some(json) = db::get_lyrics_cache(conn, "local_auto", &tid) {
+        if let Ok(p) = serde_json::from_str::<LyricsPayload>(&json) {
+            if !p.lines.is_empty() {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -414,6 +478,15 @@ pub async fn get_lyrics(
         }
     }
 
+    // 5.5 会话负缓存：已确认无匹配歌词的纯音乐跳过重复三源搜索
+    if unmatched_local_cache()
+        .lock()
+        .map(|s| s.contains(&track_id))
+        .unwrap_or(false)
+    {
+        return Ok(LyricsPayload::new(false, vec![]));
+    }
+
     // 6. 本地无任何歌词 → 自动在网易云 / QQ / 酷狗三源匹配最佳同步歌词并缓存
     let clean_title = title.trim().to_string();
     if clean_title.is_empty() {
@@ -464,6 +537,12 @@ pub async fn get_lyrics(
         return Ok(payload);
     }
 
+    if let Ok(mut s) = unmatched_local_cache().lock() {
+        if s.len() >= 1024 {
+            s.clear();
+        }
+        s.insert(track_id);
+    }
     Ok(LyricsPayload::new(false, vec![]))
 }
 
@@ -499,6 +578,9 @@ pub async fn apply_local_lyric_candidate(
     if payload.lines.is_empty() {
         return Err(crate::i18n::pick("该候选暂无歌词", "No lyrics found for this candidate").into());
     }
+    if let Ok(mut s) = unmatched_local_cache().lock() {
+        s.remove(&track_id);
+    }
     if let Ok(json) = serde_json::to_string(&payload) {
         let conn = state.db.lock();
         db::set_lyrics_cache(&conn, "local_manual", &track_id.to_string(), &json);
@@ -511,6 +593,9 @@ pub async fn clear_local_lyric_match(
     state: State<'_, AppState>,
     track_id: i64,
 ) -> Result<(), String> {
+    if let Ok(mut s) = unmatched_local_cache().lock() {
+        s.remove(&track_id);
+    }
     let conn = state.db.lock();
     let tid = track_id.to_string();
     db::delete_lyrics_cache(&conn, "local_manual", &tid);
@@ -567,8 +652,26 @@ pub async fn export_local_lyric(
                     format!(".{ext} does not support embedded lyrics; save as sidecar .lrc instead"),
                 ));
             }
+            // Windows 下若目标音频文件正被引擎打开播放，直接覆盖写入标签会触发共享冲突。
+            // 检测到正在播放该文件时短暂释放句柄，写完标签后从原进度无缝恢复播放态。
+            let eng = state.engine.clone();
+            let resume_ctx = {
+                let cur = eng.current.read().clone();
+                if let Some(info) = cur {
+                    if info.path.eq_ignore_ascii_case(&path) && !eng.stopped.load(std::sync::atomic::Ordering::Relaxed) {
+                        let pos = eng.pos_ms.load(std::sync::atomic::Ordering::Relaxed);
+                        let was_paused = eng.user_paused.load(std::sync::atomic::Ordering::Relaxed);
+                        eng.stop();
+                        Some((info, pos, was_paused))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
             let path_clone = path.clone();
-            super::blocking(move || -> Result<(), String> {
+            let write_res = super::blocking(move || -> Result<(), String> {
                 let mut tagged = lofty::read_from_path(&path_clone).map_err(|e| e.to_string())?;
                 let tag_type = tagged.primary_tag_type();
                 let tag = match tagged.primary_tag_mut() {
@@ -591,7 +694,18 @@ pub async fn export_local_lyric(
                     .map_err(|e| e.to_string())?;
                 Ok(())
             })
-            .await?;
+            .await;
+            if let Some((info, pos, was_paused)) = resume_ctx {
+                if eng.play_file(info).is_ok() {
+                    if pos > 0 {
+                        let _ = eng.seek(pos);
+                    }
+                    if was_paused {
+                        eng.pause();
+                    }
+                }
+            }
+            write_res?;
             Ok(path)
         }
         _ => Err(crate::i18n::pick("未知的导出方式", "Unknown export mode").into()),

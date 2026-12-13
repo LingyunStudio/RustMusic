@@ -332,16 +332,24 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
   },
   async addOnlineToPlaylist(pid, row) {
     try {
+      const rid = String(row.id);
+      let mediaMid = row.mediaMid ?? "";
+      if (!mediaMid && row.kind === "qq") {
+        mediaMid = get().qqCache[rid]?.mediaMid ?? "";
+      } else if (!mediaMid && row.kind === "kugou") {
+        const aa = get().kugouCache[rid]?.albumAudioId;
+        if (aa) mediaMid = String(aa);
+      }
       await api.addOnlineToPlaylist({
         playlistId: pid,
         kind: row.kind,
-        rid: String(row.id),
+        rid,
         title: row.name,
         artist: row.artist,
         album: row.album,
         cover: row.cover,
         durationMs: row.durationMs,
-        mediaMid: row.mediaMid ?? "",
+        mediaMid,
         vip: row.vip ?? false,
       });
       await get().refreshPlaylists();

@@ -2,6 +2,7 @@
 import type { StateCreator } from "zustand";
 import { api } from "../api";
 import { detectSystemLang, setLanguagePref, tr } from "../i18n";
+import { clearRemoteCoverCache } from "../utils";
 import type { Store } from "./contract";
 
 type Fields = Pick<
@@ -37,6 +38,7 @@ export const createSettingsSlice: StateCreator<Store, [], [], Fields> = (set, ge
   async clearCache() {
     try {
       const n = await api.clearCache();
+      clearRemoteCoverCache();
       get().toast(
         tr(`已清理 ${n} 个缓存文件`, `Cleared ${n} cached file${n === 1 ? "" : "s"}`),
         "success"

@@ -140,8 +140,10 @@ fn run_recognize_session(
         },
     )?;
 
-    // 若用户主动取消，立即结束
-    if stop.load(Ordering::Acquire) && matched.lock().unwrap().is_none() {
+    // 若用户主动取消或已启动新会话，立即结束，避免旧会话覆盖新会话或浪费三源请求
+    if SESSION_GEN.load(Ordering::SeqCst) != gen
+        || (stop.load(Ordering::Acquire) && matched.lock().unwrap().is_none())
+    {
         return Err(crate::i18n::pick("已取消识曲", "Recognition cancelled").into());
     }
 
@@ -175,7 +177,11 @@ fn run_recognize_session(
             }
             .into());
         }
-        let _ = app.emit(
+        if SESSION_GEN.load(Ordering::SeqCst) != gen || stop.load(Ordering::Acquire) {
+            return Err(crate::i18n::pick("已取消识曲", "Recognition cancelled").into());
+        }
+        let _ = app.emit_to(
+            "main",
             "recognize://tick",
             json!({
                 "phase": "identifying",
@@ -215,8 +221,13 @@ fn run_recognize_session(
         }
     };
 
+    if SESSION_GEN.load(Ordering::SeqCst) != gen || stop.load(Ordering::Acquire) {
+        return Err(crate::i18n::pick("已取消识曲", "Recognition cancelled").into());
+    }
+
     // 推送“已识别，正在匹配三源”事件，让用户立刻看到歌名/封面，体验丝滑
-    let _ = app.emit(
+    let _ = app.emit_to(
+        "main",
         "recognize://tick",
         json!({
             "phase": "matching",
@@ -235,6 +246,10 @@ fn run_recognize_session(
         sources,
         netease_cookie.as_deref(),
     );
+
+    if SESSION_GEN.load(Ordering::SeqCst) != gen || stop.load(Ordering::Acquire) {
+        return Err(crate::i18n::pick("已取消识曲", "Recognition cancelled").into());
+    }
 
     Ok(RecognizeResult {
         recognized: hit.meta,

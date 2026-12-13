@@ -202,6 +202,28 @@ export default function QueuePanel() {
     currentIndex: qIndex,
   });
 
+  const asideRef = useRef<HTMLElement | null>(null);
+
+  // 点击队列面板外部或按 Esc 自动关闭（不拦截目标点击；忽略点击播放条队列切换按钮本身，由按钮自行切换）
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (asideRef.current?.contains(target)) return;
+      if (target.closest('[data-queue-toggle="1"]')) return;
+      setQueueOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setQueueOpen(false);
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [setQueueOpen]);
+
   const asideClass = isLiquid
     ? "fixed bottom-[86px] right-2 z-[61] w-[340px] max-h-[min(64vh,520px)] flex flex-col liquid-card shadow-2xl anim-menu overflow-hidden"
     : "fixed bottom-[88px] right-6 z-[61] w-[340px] max-h-[min(64vh,520px)] flex flex-col glass-strong rounded-2xl shadow-2xl anim-menu overflow-hidden";
@@ -210,7 +232,7 @@ export default function QueuePanel() {
     // 窗口级浮层（与音量弹出/右键菜单同语言：glass-strong + 圆角 + 浮起阴影）：
     // 悬挂在播放条上方右侧，不挤占内容区布局——侧栏挤位会把窄页面的
     // 标题/搜索框压到竖排换行；bottom 88px = 播放条占位 84px + 4px 空隙
-    <aside className={asideClass}>
+    <aside ref={asideRef} className={asideClass}>
       <div className={`h-14 px-5 flex items-center justify-between shrink-0 ${isLiquid ? "border-b border-[var(--line)]" : ""}`}>
         <span className="text-[13.5px] font-semibold flex items-center gap-2.5 text-[var(--ink)]">
           <ListMusic size={15} className="text-[var(--accent)]" />

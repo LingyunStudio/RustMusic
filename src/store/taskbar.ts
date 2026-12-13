@@ -91,6 +91,7 @@ export function initTaskbarLyrics(): boolean {
   color = localStorage.getItem(LS_KEY_COLOR) ?? "";
   display = localStorage.getItem(LS_KEY_DISPLAY) || "all";
   void api.taskbarLyricsSetDisplay(display).catch(() => {});
+  if (color) void api.dlyricsTaskbarColor(color).catch(() => {});
   const on = localStorage.getItem(LS_KEY) === "1";
   if (on) setTaskbarLyricsEnabled(true);
   return on;

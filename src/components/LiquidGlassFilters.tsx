@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useStore } from "../store";
 
 /**
  * 基于精确 CSS 像素尺寸生成 Apple Liquid Glass 凸透镜折射置换贴图：
@@ -99,6 +100,8 @@ interface DockLensState {
  */
 export default function LiquidGlassFilters() {
   const [dockLens, setDockLens] = useState<DockLensState | null>(null);
+  const miniPlayer = useStore((s) => s.miniPlayer);
+  const fullscreen = useStore((s) => s.fullscreen);
 
   useEffect(() => {
     const isChromium =
@@ -162,7 +165,7 @@ export default function LiquidGlassFilters() {
       ro?.disconnect();
       delete document.documentElement.dataset.lgRefract;
     };
-  }, []);
+  }, [miniPlayer, fullscreen]);
 
   if (!dockLens) return null;
 

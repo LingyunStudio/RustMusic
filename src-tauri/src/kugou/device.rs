@@ -188,16 +188,19 @@ fn register_dev_once() -> Result<Option<String>, String> {
         .map(|(k, v)| format!("{k}={}", form_encode(v)))
         .collect::<Vec<_>>()
         .join("&");
-    let resp = ureq::post(&format!(
-        "https://userservice.kugou.com/risk/v2/r_register_dev?{query}"
-    ))
-    .set("User-Agent", ANDROID_UA)
-    .set("mid", &mid_of())
-    .timeout(TIMEOUT)
-    .send_string(&body_b64)
+    let url = format!("https://userservice.kugou.com/risk/v2/r_register_dev?{query}");
+    let resp = crate::net::with_retry(|| {
+        crate::net::shared_agent()
+            .post(&url)
+            .set("User-Agent", ANDROID_UA)
+            .set("mid", &mid_of())
+            .timeout(TIMEOUT)
+            .send_string(&body_b64)
+    })
     .map_err(|e| format!("{}: {e}", crate::i18n::pick("register_dev 请求失败", "register_dev request failed")))?;
     let mut buf = Vec::new();
     resp.into_reader()
+        .take(2 * 1024 * 1024)
         .read_to_end(&mut buf)
         .map_err(|e| format!("{}: {e}", crate::i18n::pick("register_dev 响应读取失败", "Failed to read register_dev response")))?;
     let v = aes_128_cbc_decrypt(&buf, aes_key, aes_iv)?;

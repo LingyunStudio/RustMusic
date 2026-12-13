@@ -1,4 +1,5 @@
 //! store 内部共享的小工具（无领域归属）。
+import { api } from "../api";
 import { loadDesktopLyricsColors, type DesktopLyricsColors } from "../theme";
 import type { Store } from "./contract";
 import { syncMenubarLyrics } from "./menubar";
@@ -32,13 +33,12 @@ export function jsonEq(a: unknown, b: unknown): boolean {
   return true;
 }
 
-/** 推一帧歌词/进度给桌面歌词窗口（事件式，窗口不存在时 emit 静默无副作用）。
- *  歌词行数组只在变化时随帧携带（逐字歌词可达几十 KB，250ms 一帧全量序列化
- *  是持续的 GC 压力）；歌词窗口对缺失的 lines 字段沿用上一次的值。
- *  菜单栏歌词（Linux）与任务栏歌词（Windows）吃同一批状态帧：
- *  行变化才 IPC，与悬浮窗独立。 */
-let lastPushedLines: unknown = undefined; // undefined = 尚未推过（下次必带 lines）
-let cachedEmit: typeof import("@tauri-apps/api/event").emit | null = null;
+/** 同步歌词/曲目/配色/偏移到 Rust 托管态（dlyrics_set_state）。
+ *  进度帧（250ms）现已交由 Rust monitor 线程直接 emit_to("desktop-lyrics", "dlyrics://pos") 驱动，
+ *  此处仅在歌词行、标题、歌手、偏移或颜色变化时推送一次，零高频序列化压力；
+ *  且即使当前未开启桌面歌词也会写入 Rust 托管态，托盘里随时开启都能立刻显示歌词。 */
+let lastPushedLines: unknown = undefined;
+let lastMetaKey = "";
 export async function pushDesktopLyrics(
   s: Pick<
     Store,
@@ -54,36 +54,44 @@ export async function pushDesktopLyrics(
 ) {
   syncMenubarLyrics(s);
   syncTaskbarLyrics(s);
-  if (!s.desktopLyricsOn) return;
   try {
     const lines = s.lyrics?.lines ?? null;
-    const includeLines = lines !== lastPushedLines;
+    const synced = s.lyrics?.synced ?? false;
+    const title = s.current?.title ?? "";
+    const artist = s.current?.artist ?? "";
+    const lyricOffsetMs = s.lyricOffsetMs ?? 0;
+    const colors = s.dlyricsColors ?? loadDesktopLyricsColors();
+    const linesChanged = lines !== lastPushedLines;
+    const metaKey = `${synced ? 1 : 0}|${title}|${artist}|${lyricOffsetMs}|${colors.sung}|${colors.unsung}|${colors.next}`;
+    if (!linesChanged && metaKey === lastMetaKey) return;
     lastPushedLines = lines;
-    if (!cachedEmit) {
-      const mod = await import("@tauri-apps/api/event");
-      cachedEmit = mod.emit;
-    }
-    cachedEmit(
-      "dlyrics://push",
-      {
-        ...(includeLines ? { lines } : {}),
-        synced: s.lyrics?.synced ?? false,
-        pos: s.pos,
-        dur: s.dur,
-        playing: s.playing,
-        speed: s.speed ?? 1,
-        lyricOffsetMs: s.lyricOffsetMs ?? 0,
-        title: s.current?.title ?? "",
-        artist: s.current?.artist ?? "",
-        colors: s.dlyricsColors ?? loadDesktopLyricsColors(),
-      } as Record<string, unknown>
-    );
+    lastMetaKey = metaKey;
+    await api.dlyricsSetState({
+      ...(linesChanged ? { lines } : {}),
+      synced,
+      lyricOffsetMs,
+      title,
+      artist,
+      colors,
+    });
   } catch {
-    // 桌面歌词窗口未开/已关：忽略
+    // 忽略
   }
 }
 
 /** 桌面歌词窗口就绪/新开后强制下一帧携带完整歌词 */
 export function resetDesktopLyricsFrame() {
   lastPushedLines = undefined;
+  lastMetaKey = "";
+}
+
+/** 场景切换内存回收（防抖）：从高内存场景（大壁纸、皮肤选择器、液态/拟物主题、播放页、大列表）
+ *  切回轻场景后延迟触发一次 Rust/WebView2 工作集裁剪，让任务管理器内存迅速回落而不阻塞动画过渡 */
+let trimTimer: ReturnType<typeof setTimeout> | null = null;
+export function scheduleMemoryTrim(delayMs = 900) {
+  if (trimTimer) clearTimeout(trimTimer);
+  trimTimer = setTimeout(() => {
+    trimTimer = null;
+    void api.trimMemory().catch(() => {});
+  }, delayMs);
 }

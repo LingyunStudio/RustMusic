@@ -44,22 +44,38 @@ export function useLocatePill(opts: {
   }, [containerRef, rowHeight, currentIndex]);
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    update();
+    let attachedEl: HTMLDivElement | null = null;
+    let ro: ResizeObserver | null = null;
     const onScroll = () => {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = requestAnimationFrame(update);
     };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    const ro = new ResizeObserver(onScroll);
-    ro.observe(el);
+    const tryAttach = () => {
+      const el = containerRef.current;
+      if (el === attachedEl) return;
+      if (attachedEl) {
+        attachedEl.removeEventListener("scroll", onScroll);
+        ro?.disconnect();
+        ro = null;
+      }
+      attachedEl = el;
+      if (el) {
+        update();
+        el.addEventListener("scroll", onScroll, { passive: true });
+        ro = new ResizeObserver(onScroll);
+        ro.observe(el);
+      }
+    };
+    tryAttach();
+    // 容器可能随列表异步加载晚于 hook 首次 effect 才挂载：短轮询一次后绑定
+    const retry = !attachedEl ? requestAnimationFrame(tryAttach) : 0;
     return () => {
-      el.removeEventListener("scroll", onScroll);
-      ro.disconnect();
+      cancelAnimationFrame(retry);
+      if (attachedEl) attachedEl.removeEventListener("scroll", onScroll);
+      ro?.disconnect();
       cancelAnimationFrame(rafRef.current);
     };
-  }, [containerRef, update]);
+  }, [containerRef, update, currentIndex]);
 
   const locate = useCallback(() => {
     const el = containerRef.current;

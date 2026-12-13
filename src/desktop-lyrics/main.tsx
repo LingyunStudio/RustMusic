@@ -14,10 +14,8 @@ import { estimateLyricWidth, lyricLineProgress } from "../utils";
 import { initI18n, useI18n } from "../i18n";
 import { initTheme } from "../theme";
 import { PLATFORM } from "../platform";
-import "../index.css";
+import "./desktop-lyrics.css";
 
-// 主题样式作用域在 html[data-ui]/[data-theme] 上（src/themes/*.css），
-// 副窗口需与主窗口一样初始化，否则拿不到任何主题变量
 initI18n();
 initTheme();
 
@@ -75,8 +73,8 @@ const DEBUG_HOVER = (() => {
 })();
 
 async function mediaControl(action: string) {
-  const { emit } = await import("@tauri-apps/api/event");
-  await emit("media://control", { action });
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("dlyrics_media_control", { action });
 }
 
 function DesktopLyrics() {
@@ -109,28 +107,92 @@ function DesktopLyrics() {
 
   useEffect(() => {
     let disposed = false;
-    let un: (() => void) | undefined;
-    import("@tauri-apps/api/event").then(async ({ listen, emit }) => {
+    const unbinds: Array<() => void> = [];
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key.includes("theme") || e.key.includes("ui")) {
+        initTheme();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
+    (async () => {
+      const [{ listen, emit }, { invoke }] = await Promise.all([
+        import("@tauri-apps/api/event"),
+        import("@tauri-apps/api/core"),
+      ]);
       if (disposed) return;
-      return listen<PushPayload>("dlyrics://push", (e) => {
+
+      // 1. 监听后端 250ms 轻量进度帧（主窗口挂起期间仍由 Rust monitor 直接推送）
+      const unPos = await listen<{ pos: number; dur: number; playing: boolean; speed?: number }>(
+        "dlyrics://pos",
+        (e) => {
+          posAtRef.current = performance.now();
+          posRef.current = e.payload.pos;
+          setData((prev) => ({
+            ...prev,
+            pos: e.payload.pos,
+            dur: e.payload.dur,
+            playing: e.payload.playing,
+            speed: e.payload.speed ?? prev.speed,
+          }));
+        }
+      );
+      if (disposed) {
+        unPos();
+        return;
+      }
+      unbinds.push(unPos);
+
+      // 2. 监听歌词/曲目/颜色变更包（仅切歌、歌词加载或改色时推送一次）
+      const unState = await listen<Partial<PushPayload>>("dlyrics://state", (e) => {
+        setData((prev) => ({ ...prev, ...e.payload }));
+      });
+      if (disposed) {
+        unState();
+        return;
+      }
+      unbinds.push(unState);
+
+      // 3. 兼容旧 push 通道
+      const unPush = await listen<PushPayload>("dlyrics://push", (e) => {
         posAtRef.current = performance.now();
         posRef.current = e.payload.pos;
-        // 合并而非替换：lines 缺省时沿用上一帧（主窗口瘦身推送）
         setData((prev) => ({ ...prev, ...e.payload }));
-      }).then((unregister) => {
-        // 监听注册完成后再向主窗口握手：主窗口收到 ready 会立即补推一帧
-        // 全量状态（含歌词）。此前是先 emit ready 再注册 listen——补推的帧
-        // 可能赶在注册完成前到达而丢失，窗口整首歌卡在“纯音乐”
-        void emit("dlyrics://ready");
-        return unregister;
       });
-    }).then((u) => {
-      if (disposed) u?.();
-      else un = u as unknown as (() => void) | undefined;
-    });
+      if (disposed) {
+        unPush();
+        return;
+      }
+      unbinds.push(unPush);
+
+      // 4. 窗口隐藏（非 Windows）时立即清空播放态停掉 rAF，避免后台空转
+      const unClosed = await listen("dlyrics://closed", () => {
+        setData((prev) => ({ ...prev, playing: false }));
+      });
+      if (disposed) {
+        unClosed();
+        return;
+      }
+      unbinds.push(unClosed);
+
+      // 5. 直接向 Rust 拉取当前托管状态 + 引擎实时进度（即使主窗口已挂起也能 0ms 首帧显示）
+      try {
+        const snap = await invoke<Partial<PushPayload>>("dlyrics_get_state");
+        if (!disposed && snap && typeof snap === "object") {
+          posAtRef.current = performance.now();
+          if (typeof snap.pos === "number") posRef.current = snap.pos;
+          setData((prev) => ({ ...prev, ...snap }));
+        }
+      } catch {
+        /* 兜底走主窗口握手 */
+      }
+      void emit("dlyrics://ready");
+    })();
+
     return () => {
       disposed = true;
-      un?.();
+      window.removeEventListener("storage", onStorage);
+      unbinds.forEach((u) => u());
     };
   }, []);
 
@@ -215,7 +277,6 @@ function DesktopLyrics() {
       insideRef.current = false;
       scheduleHide();
     };
-    mark();
     window.addEventListener("mousemove", mark);
     document.documentElement.addEventListener("mouseenter", onEnter);
     document.documentElement.addEventListener("mouseleave", onLeave);
@@ -387,47 +448,33 @@ function DesktopLyrics() {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onMouseMove={() => setHover(true)}
-      className="h-full w-full flex flex-col select-none relative"
+      className="dl-root"
       style={{
         background: TRANSPARENT
           ? "transparent"
           : hover
             ? "#241d15"
             : "#1a1510",
-        borderRadius: TRANSPARENT ? 0 : 0,
         border: TRANSPARENT ? undefined : "1px solid rgba(255, 244, 220, 0.06)",
       }}
     >
-      {/* 右下角缩放手柄 */}      {/* 歌词主体：hover 时只给"歌词内容"包一条紧凑玻璃底，静止时纯悬浮
-          文字。控制条药丸 absolute 锚定在玻璃条正上方 8px——按钮贴着歌词，
-          不再有顶部预留区的遥远距离；absolute 不占布局，歌词零跳动。
-          pointer-events-none 让空白处点击穿透到根层 drag-region 拖动 */}
-      {/* 底部锚定：桌面歌词常规形态。SE 角缩放拖的是底边/右边，内容
-          钉在底边 → 拖动缩放时按钮与歌词纹丝不动（居中布局会整组跟着
-          窗口高度重新居中，看起来像按钮在"缩放"）。
-          不加 overflow-hidden：控制条药丸在布局流内，窗口边界自然裁剪 */}
-      <div className="flex-1 min-h-0 flex flex-col justify-end pb-1.5 pointer-events-none">
-        <div className="relative flex flex-col items-center self-center w-fit">
+      <div className="dl-stage">
+        <div className="dl-group">
         {!locked && (hover || DEBUG_HOVER) && (
           <div
             data-tauri-drag-region
-            className="mb-2 flex items-center gap-0.5 px-2 py-1 rounded-2xl pointer-events-auto z-10 shadow-xl"
-            style={{
-              // 各界面风格自己的播放条材质（standard/skeuo/liquid 三套 CSS 均定义）
-              background: "var(--bar-glass)",
-              border: "1px solid var(--bar-line)",
-            }}
+            className="dl-controls"
           >
           <button
-            className="text-[15px] w-8 h-7 rounded-lg hover:brightness-125 flex items-center justify-center"
-            style={{ color: "rgba(255,255,255,0.85)" }}
+            className="dl-btn dl-btn-lg"
+            style={{ color: "rgba(255,255,255,0.88)" }}
             onClick={() => mediaControl("prev")}
             title={tr("上一首", "Previous")}
           >
             ⏮
           </button>
           <button
-            className="text-[15px] w-8 h-7 rounded-lg hover:brightness-125 flex items-center justify-center"
+            className="dl-btn dl-btn-lg"
             style={{ color: colors.sung }}
             onClick={() => mediaControl("toggle")}
             title={data.playing ? tr("暂停", "Pause") : tr("播放", "Play")}
@@ -435,17 +482,17 @@ function DesktopLyrics() {
             {data.playing ? "⏸" : "▶"}
           </button>
           <button
-            className="text-[15px] w-8 h-7 rounded-lg hover:brightness-125 flex items-center justify-center"
-            style={{ color: "rgba(255,255,255,0.85)" }}
+            className="dl-btn dl-btn-lg"
+            style={{ color: "rgba(255,255,255,0.88)" }}
             onClick={() => mediaControl("next")}
             title={tr("下一首", "Next")}
           >
             ⏭
           </button>
-          <span className="w-px h-4 mx-1" style={{ background: "rgba(255,255,255,0.2)" }} />
+          <span className="dl-sep" />
           <button
-            className="text-[13px] w-7 h-7 rounded-lg flex items-center justify-center transition-colors"
-            style={{ color: "rgba(255,255,255,0.85)" }}
+            className="dl-btn dl-btn-sm"
+            style={{ color: "rgba(255,255,255,0.88)" }}
             onClick={toggleLock}
             title={tr(
               "锁定：鼠标穿透歌词窗口（控制条随之隐藏），主窗口按 L 或托盘菜单解锁",
@@ -455,11 +502,11 @@ function DesktopLyrics() {
             🔓
           </button>
           <button
-            className="text-[13px] w-7 h-7 rounded-lg flex items-center justify-center transition-colors"
+            className="dl-btn dl-btn-sm"
             style={
               alwaysTop
                 ? { background: colors.sung, color: "#1a1206" }
-                : { color: "rgba(255,255,255,0.85)" }
+                : { color: "rgba(255,255,255,0.88)" }
             }
             onClick={toggleTop}
             title={
@@ -471,8 +518,8 @@ function DesktopLyrics() {
             📌
           </button>
           <button
-            className="text-[13px] w-7 h-7 rounded-lg hover:brightness-125 flex items-center justify-center"
-            style={{ color: "rgba(255,255,255,0.85)" }}
+            className="dl-btn dl-btn-sm"
+            style={{ color: "rgba(255,255,255,0.88)" }}
             onClick={close}
             title={tr("关闭", "Close")}
           >
@@ -480,50 +527,32 @@ function DesktopLyrics() {
           </button>
           </div>
         )}
-        <div
-          className="flex flex-col items-center gap-1 px-5 py-2.5 rounded-2xl pointer-events-none transition-all duration-300"
-          style={{
-            background: TRANSPARENT
-              ? hover
-                ? "var(--liquid-glass-bg-subtle, rgba(20, 16, 12, 0.45))"
-                : "transparent"
-              : "transparent",
-            backdropFilter: TRANSPARENT && hover ? "blur(20px) saturate(180%)" : undefined,
-            border: TRANSPARENT && hover ? "1px solid var(--liquid-glass-border, rgba(255,255,255,0.14))" : "1px solid transparent",
-            boxShadow: TRANSPARENT && hover ? "var(--liquid-glass-shadow-sm, 0 8px 32px rgba(0,0,0,0.25))" : undefined,
-          }}
-        >
+        <div className="dl-card">
         {data.synced && active ? (
           <>
             <div
-              className="relative max-w-full overflow-hidden"
-              style={{ textShadow: "0 2px 14px rgba(0,0,0,0.55)" }}
+              className="dl-line-wrap"
+              style={{ textShadow: "0 1px 2px rgba(0,0,0,0.38)" }}
             >
               <div
-                className="whitespace-nowrap"
+                className="dl-line-text"
                 style={{
                   fontSize: mainFont,
-                  fontWeight: 800,
                   color: colors.unsung,
-                  letterSpacing: "0.02em",
-                  lineHeight: 1.25,
                 }}
               >
                 {active.text}
               </div>
               <div
-                className="absolute inset-0"
+                className="dl-line-overlay"
                 style={{ clipPath: `inset(0 ${100 - fillRatio * 100}% 0 0)` }}
                 aria-hidden
               >
                 <div
-                  className="whitespace-nowrap"
+                  className="dl-line-text"
                   style={{
                     fontSize: mainFont,
-                    fontWeight: 800,
                     color: colors.sung,
-                    letterSpacing: "0.02em",
-                    lineHeight: 1.25,
                   }}
                 >
                   {active.text}
@@ -533,22 +562,22 @@ function DesktopLyrics() {
             {/* 副行：有翻译优先显示翻译（三行同屏会超高被裁，翻译比预览下一句更有用） */}
             {active.trans ? (
               <div
-                className="whitespace-nowrap max-w-full overflow-hidden"
+                className="dl-sub-line"
                 style={{
                   fontSize: nextFont,
                   color: colors.next,
-                  textShadow: "0 1px 6px rgba(0,0,0,0.45)",
+                  textShadow: "0 1px 2px rgba(0,0,0,0.35)",
                 }}
               >
                 {active.trans}
               </div>
             ) : next ? (
               <div
-                className="whitespace-nowrap max-w-full overflow-hidden"
+                className="dl-sub-line"
                 style={{
                   fontSize: nextFont,
                   color: colors.next,
-                  textShadow: "0 1px 6px rgba(0,0,0,0.45)",
+                  textShadow: "0 1px 2px rgba(0,0,0,0.35)",
                 }}
               >
                 {next.text}
@@ -557,24 +586,24 @@ function DesktopLyrics() {
           </>
         ) : headerText ? (
           <div
-            className="whitespace-nowrap max-w-full overflow-hidden"
+            className="dl-sub-line"
             style={{
               fontSize: Math.round(26 * scale),
               fontWeight: 700,
               color: "rgba(255,255,255,0.85)",
-              textShadow: "0 2px 12px rgba(0,0,0,0.5)",
+              textShadow: "0 1px 2px rgba(0,0,0,0.38)",
             }}
           >
             {headerText}
           </div>
         ) : (
           <div
-            className="whitespace-nowrap"
+            className="dl-sub-line"
             style={{
               fontSize: Math.round(26 * scale),
               fontWeight: 700,
               color: "rgba(255,255,255,0.85)",
-              textShadow: "0 2px 12px rgba(0,0,0,0.5)",
+              textShadow: "0 1px 2px rgba(0,0,0,0.38)",
             }}
           >
             {idleText}
@@ -586,7 +615,7 @@ function DesktopLyrics() {
         {!locked && PLATFORM !== "macos" && (
           <div
             onMouseDown={startResize}
-            className="absolute right-0 bottom-0 w-[20px] h-[20px] cursor-nwse-resize z-10 flex items-center justify-center pointer-events-auto"
+            className="dl-resize"
             title={tr("拖动缩放", "Drag to resize")}
           >
             <svg width="10" height="10" viewBox="0 0 10 10" style={{ opacity: hover || DEBUG_HOVER ? 0.9 : 0 }}>

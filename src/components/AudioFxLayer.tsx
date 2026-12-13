@@ -14,7 +14,7 @@
  * 盘心光晕（总能量呼吸）。暂停/无声时数据陈旧，柱子自动落回基线。
  */
 import { useEffect, useRef } from "react";
-import { getFxFrame } from "../fx";
+import { getFxFrame, onFxFrame } from "../fx";
 import { useStore } from "../store";
 
 /** 与皮肤静态频谱柱同形的设计包络（"山丘"形态），律动高度按频段值缩放 */
@@ -142,16 +142,18 @@ export default function AudioFxLayer() {
       if (!document.hidden) wake();
     };
     document.addEventListener("visibilitychange", onVis);
-    // 监听播放状态变化：暂停→播放立即唤醒 rAF
+    // 监听播放状态变化 + 频谱帧到达：无论先开播后开律动还是先开律动后开播，均立即唤醒 rAF
     const unsub = useStore.subscribe((s, p) => {
       if (s.playing && !p.playing) wake();
     });
+    const unFrame = onFxFrame(wake);
     wake();
     return () => {
       alive = false;
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onVis);
       unsub();
+      unFrame();
     };
   }, []);
 

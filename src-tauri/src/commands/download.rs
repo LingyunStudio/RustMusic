@@ -392,7 +392,7 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
     })?;
     let artist = sanitize_filename(&req.artist);
     let clean_title = sanitize_filename(&title);
-    let stem = format!(
+    let raw_stem = format!(
         "{} - {}",
         if artist.is_empty() {
             "Unknown"
@@ -405,6 +405,18 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
             &clean_title
         },
     );
+    // 限长 100 字符防止 Windows MAX_PATH (260) 溢出
+    let stem: String = raw_stem
+        .chars()
+        .take(100)
+        .collect::<String>()
+        .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+        .to_string();
+    let stem = if stem.is_empty() {
+        "Untitled".to_string()
+    } else {
+        stem
+    };
     // 扩展名白名单校验：防止上游异常 URL 混入路径分隔符导致目录穿越或写入失败
     let safe_ext = if ext == "auto" {
         "auto".to_string()
@@ -556,7 +568,7 @@ fn download_to_dest(
                     let _ = app.emit_to(
                         "main",
                         "download://progress",
-                        json!({ "url": &title, "received": received, "total": total, "pct": pct.min(99), "done": false }),
+                        json!({ "url": &title, "received": received, "total": total, "pct": pct.min(99), "done": false, "manual": true }),
                     );
                 }
             }
@@ -567,16 +579,21 @@ fn download_to_dest(
     if let Err(e) = dl {
         // 已发过进度则先清掉进度条；错误提示由命令返回值统一 toast，避免重复弹窗
         if emitted {
-            let _ = app.emit(
+            let _ = app.emit_to(
+                "main",
                 "download://progress",
-                json!({ "url": &title, "done": true }),
+                json!({ "url": &title, "done": true, "manual": true }),
             );
         }
         return Err(e);
     }
     let finish_err = |msg: String| -> Result<String, String> {
         if emitted {
-            let _ = app.emit("download://progress", json!({ "url": &title, "done": true }));
+            let _ = app.emit_to(
+                "main",
+                "download://progress",
+                json!({ "url": &title, "done": true, "manual": true }),
+            );
         }
         Err(msg)
     };
@@ -619,9 +636,10 @@ fn download_to_dest(
             format!("Failed to save file: {e}"),
         ));
     }
-    let _ = app.emit(
+    let _ = app.emit_to(
+        "main",
         "download://progress",
-        json!({ "url": &title, "received": received, "total": if total == 0 { received } else { total }, "pct": 100, "done": true }),
+        json!({ "url": &title, "received": received, "total": if total == 0 { received } else { total }, "pct": 100, "done": true, "manual": true }),
     );
 
     // 3) 取歌词并写标签（失败静默）。B 站缓存是 fragmented MP4：
@@ -639,12 +657,17 @@ fn download_to_dest(
         _ => None,
     };
     if req.kind != "bilibili" {
+        let resolved_cover = if req.cover_url.starts_with("nd-cover://") {
+            super::app::resolve_cover_url_if_nd(state, &req.cover_url).unwrap_or_default()
+        } else {
+            req.cover_url.clone()
+        };
         write_tags(
             &final_dest,
             title,
             &req.artist,
             &req.album,
-            &req.cover_url,
+            &resolved_cover,
             lyrics.as_deref(),
         );
     }

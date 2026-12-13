@@ -38,4 +38,9 @@ pub fn set_lines(_lines: Vec<(u64, String)>) {}
 pub fn set_color(_color: Option<String>) {}
 
 #[allow(dead_code)]
+pub fn is_enabled() -> bool {
+    false
+}
+
+#[allow(dead_code)]
 pub fn auto_tick(_pos_ms: u64, _fallback: Option<String>) {}

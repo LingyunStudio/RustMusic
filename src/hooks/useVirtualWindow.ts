@@ -67,23 +67,34 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
     [rowHeight, measure]
   );
 
-  // count 变化时只重测范围，不拆装 ResizeObserver
-  useLayoutEffect(() => {
-    measure();
-  }, [count, measure]);
+  // 追踪当前挂载的实际容器元素：条件渲染的列表（初始 count=0 未挂载，
+  // 异步数据到达后才挂载 DOM）必须在元素从 null → HTMLDivElement 时立刻挂上 ResizeObserver
+  const observedElRef = useRef<HTMLDivElement | null>(null);
+  const roRef = useRef<ResizeObserver | null>(null);
 
   useLayoutEffect(() => {
     measure();
     const el = containerRef.current;
-    if (!el) return;
-    // 容器尺寸变化（窗口缩放/列表显隐）时重算可视范围
-    const ro = new ResizeObserver(() => measure());
-    ro.observe(el);
+    if (el !== observedElRef.current) {
+      roRef.current?.disconnect();
+      roRef.current = null;
+      observedElRef.current = el;
+      if (el) {
+        const ro = new ResizeObserver(() => measure());
+        ro.observe(el);
+        roRef.current = ro;
+      }
+    }
+  }, [count, measure]);
+
+  useLayoutEffect(() => {
     return () => {
-      ro.disconnect();
+      roRef.current?.disconnect();
+      roRef.current = null;
+      observedElRef.current = null;
       cancelAnimationFrame(rafRef.current);
     };
-  }, [measure]);
+  }, []);
 
   return { containerRef, start: range.start, end: range.end, onScroll, scrollToIndex };
 }

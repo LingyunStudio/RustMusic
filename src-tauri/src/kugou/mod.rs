@@ -59,7 +59,7 @@ pub use browse::{
 };
 pub use device::{current_dfid, current_mid, register_dev, set_account, set_device};
 pub use lyrics::lyric;
-pub use search::{enrich_hashes, search, search_typed, KgTypedSearchResult};
+pub use search::{enrich_hashes, search, search_suggest, search_typed, KgTypedSearchResult};
 pub use url::{last_hires_error, song_url};
 pub use user::{KgUserPlaylist, qr_check, qr_create, user_playlists};
 use device::*;

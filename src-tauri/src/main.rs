@@ -39,7 +39,7 @@ mod taskbar_lyric;
 mod taskbar_lyric;
 mod webview_suspend;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -64,6 +64,10 @@ pub struct AppState {
     /// 关闭主窗口行为缓存（true = 最小化到托盘，false = 直接退出）：
     /// 避免 `WindowEvent::CloseRequested` 在 UI 主线程上锁 SQLite
     pub close_to_tray: AtomicBool,
+    /// 睡眠定时截止时间戳（UTC 毫秒，0 = 未开启）；由 monitor 线程直接触发停播
+    pub sleep_deadline_ms: AtomicU64,
+    /// 桌面歌词托管状态（歌词行/标题/颜色/偏移），由 Rust 持有并在主窗挂起期间持续驱动桌面歌词
+    pub dlyrics_state: Mutex<serde_json::Value>,
 }
 
 /// 是否运行在虚拟机里（VMware/VirtualBox/QEMU/Hyper-V 等常见厂商）。
@@ -119,35 +123,42 @@ fn main() {
             // 只拦主窗口——桌面歌词窗口的关闭是正常功能（先存几何再关），
             // 退出路径（托盘退出）走的 app.exit，不触发 CloseRequested。
             if window.label() == "main" {
-                // 安全网：窗口获得焦点时若仍挂起（外部 ShowWindow 等绕过托盘
-                // 的显示路径），恢复 WebView 并补发状态，避免白屏/冻结界面
-                if let tauri::WindowEvent::Focused(true) = event {
-                    let app = window.app_handle();
-                    let suspended = app
-                        .state::<AppState>()
-                        .webview_suspended
-                        .load(Ordering::SeqCst);
-                    if suspended {
-                        resume_main_webview(app, true);
+                match event {
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                        commands::schedule_persist_main_geom(window.app_handle());
                     }
-                }
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    let app = window.app_handle();
-                    let close_to_tray = app
-                        .state::<AppState>()
-                        .close_to_tray
-                        .load(Ordering::Relaxed);
-                    if close_to_tray {
-                        api.prevent_close();
-                        let _ = window.hide();
-                        // 隐藏到托盘：挂起 WebView 回收渲染内存（音频不受影响）
-                        suspend_main_webview(window.app_handle());
-                    } else {
-                        // exit：显式退出——托盘图标存在时默认关闭可能仅移除窗口，
-                        // 进程会以无窗口状态残留在托盘
-                        api.prevent_close();
-                        app.exit(0);
+                    // 安全网：窗口获得焦点时若仍挂起（外部 ShowWindow 等绕过托盘
+                    // 的显示路径），恢复 WebView 并补发状态，避免白屏/冻结界面
+                    tauri::WindowEvent::Focused(true) => {
+                        let app = window.app_handle();
+                        let suspended = app
+                            .state::<AppState>()
+                            .webview_suspended
+                            .load(Ordering::SeqCst);
+                        if suspended {
+                            resume_main_webview(app, true);
+                        }
                     }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        let app = window.app_handle();
+                        commands::persist_main_geom_async(app);
+                        let close_to_tray = app
+                            .state::<AppState>()
+                            .close_to_tray
+                            .load(Ordering::Relaxed);
+                        if close_to_tray {
+                            api.prevent_close();
+                            let _ = window.hide();
+                            // 隐藏到托盘：挂起 WebView 回收渲染内存（音频不受影响）
+                            suspend_main_webview(window.app_handle());
+                        } else {
+                            // exit：显式退出——托盘图标存在时默认关闭可能仅移除窗口，
+                            // 进程会以无窗口状态残留在托盘
+                            api.prevent_close();
+                            app.exit(0);
+                        }
+                    }
+                    _ => {}
                 }
             } else if window.label() == "desktop-lyrics" {
                 match event {
@@ -156,9 +167,9 @@ fn main() {
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                         commands::schedule_persist_dlyrics_geom(window.app_handle());
                     }
-                    // 系统途径关闭（Alt+F4 等）：与"词"按钮同语义——存几何、
-                    // 隐藏窗口、同步主窗口按钮状态与托盘。不真正销毁（销毁
-                    // 与重开的创建循环有僵尸窗口竞态，见 desktop_lyrics_close）
+                    // 系统途径关闭（Alt+F4 等）：存几何、回收桌面歌词并同步主窗口与托盘。
+                    // Windows 上直接销毁窗口立刻释放第二 WebView2 渲染进程并在主窗隐藏时裁剪工作集；
+                    // 非 Windows 保持 hide 规避 GTK 销毁/重建竞态。
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         let app = window.app_handle();
@@ -166,9 +177,17 @@ fn main() {
                         app.state::<AppState>()
                             .dlyrics_locked
                             .store(false, Ordering::SeqCst);
-                        let _ = window.hide();
+                        #[cfg(windows)]
+                        {
+                            let _ = window.destroy();
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = window.hide();
+                        }
                         let _ = app.emit("dlyrics://closed", serde_json::json!({}));
                         tray::update_dlyrics_tray(app);
+                        webview_suspend::trim_if_main_hidden(app);
                     }
                     _ => {}
                 }
@@ -232,6 +251,8 @@ fn main() {
             library::migrate_cover_thumbs(&app_data);
 
             let conn = db::init(&app_data.join("library.db"))?;
+            // 恢复上次记忆的主窗口位置与尺寸（含多屏边界校验）
+            commands::restore_main_geom(&handle, &conn);
 
             // 存量明文凭据迁移：settings 表 → 系统凭据管理器（成功即清库内残留）
             credentials::migrate_legacy(&conn);
@@ -317,6 +338,8 @@ fn main() {
                 ),
                 dlyrics_locked: AtomicBool::new(false),
                 close_to_tray: AtomicBool::new(close_to_tray),
+                sleep_deadline_ms: AtomicU64::new(0),
+                dlyrics_state: Mutex::new(serde_json::json!({})),
             });
 
             let mhandle = handle.clone();
@@ -367,6 +390,7 @@ fn main() {
             commands::reorder_playlists,
             commands::asset_scope_allow,
             commands::prepare_skin_image,
+            commands::remove_skin_image,
             commands::navidrome_save,
             commands::navidrome_connect,
             commands::navidrome_forget,
@@ -379,6 +403,7 @@ fn main() {
             commands::set_language,
             commands::sync_system_lang,
             commands::kugou_search,
+            commands::kugou_search_suggest,
             commands::kugou_search_typed,
             commands::kugou_singer_tracks,
             commands::kugou_album_tracks,
@@ -420,6 +445,7 @@ fn main() {
             commands::bilibili_search,
             commands::play_source,
             commands::netease_search,
+            commands::netease_search_suggest,
             commands::netease_search_typed,
             commands::netease_artist_tracks,
             commands::netease_album_tracks,
@@ -433,6 +459,7 @@ fn main() {
             commands::netease_like,
             commands::netease_logout,
             commands::qq_search,
+            commands::qq_search_suggest,
             commands::qq_search_typed,
             commands::qq_singer_tracks,
             commands::qq_album_tracks,
@@ -481,6 +508,7 @@ fn main() {
             commands::fetch_cover,
             commands::enter_mini_mode,
             commands::exit_mini_mode,
+            commands::trim_memory,
             commands::desktop_lyrics_set_always_top,
             commands::dlyrics_menubar_line,
             commands::menubar_extension_install,
@@ -499,6 +527,7 @@ fn main() {
             commands::seek,
             commands::set_volume,
             commands::fx_set_enabled,
+            commands::sleep_timer_set,
             commands::set_speed,
             commands::set_eq,
             commands::get_settings,
@@ -512,6 +541,9 @@ fn main() {
             commands::desktop_lyrics_close,
             commands::desktop_lyrics_unlock,
             commands::desktop_lyrics_is_open,
+            commands::dlyrics_set_state,
+            commands::dlyrics_get_state,
+            commands::dlyrics_media_control,
             commands::get_scan_state,
             commands::auto_check_update,
             commands::check_update,

@@ -70,7 +70,7 @@ fn sha256_file_hex(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn verify_before_install(setup: &Path) -> Result<PathBuf, String> {
+fn verify_before_install(setup: &Path) -> Result<(PathBuf, String), String> {
     let saved = VERIFIED_INSTALLER.lock().clone().ok_or_else(|| {
         crate::i18n::pick(
             "未找到已验签的安装包，请重新下载更新",
@@ -94,7 +94,7 @@ fn verify_before_install(setup: &Path) -> Result<PathBuf, String> {
         )
         .into());
     }
-    Ok(canon)
+    Ok((canon, actual))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -581,18 +581,14 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// 生成 PowerShell 助手脚本内容：等应用退出 → 静默安装（/DIR 固定当前目录）→
-/// 等安装进程结束（兼容 UAC 提权中转）→ 重启应用 → 清理安装包与脚本自身
+/// 生成 PowerShell 助手脚本内容：等应用退出 → 执行前复核 SHA-256（关闭 %TEMP% TOCTOU）→
+/// 静默安装（/DIR 固定当前目录并 -Wait 等待安装退出）→ 重启应用 → 清理安装包与脚本自身
 #[cfg(windows)]
-fn build_update_script(setup: &str, dir: &str, exe: &str) -> String {
+fn build_update_script(setup: &str, dir: &str, exe: &str, expected_sha256: &str) -> String {
     let setup_q = ps_quote(setup);
     let dir_q = ps_quote(dir);
     let exe_q = ps_quote(exe);
-    let stem = Path::new(setup)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("rustmusic-setup");
-    let stem_q = ps_quote(stem);
+    let hash_q = ps_quote(&expected_sha256.to_ascii_lowercase());
 
     format!(
         "$ErrorActionPreference = 'SilentlyContinue'\n\
@@ -600,8 +596,14 @@ fn build_update_script(setup: &str, dir: &str, exe: &str) -> String {
          $setup = {setup_q}\n\
          $dir = {dir_q}\n\
          $exe = {exe_q}\n\
-         Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR=\"' + $dir + '\"'))\n\
-         while (Get-Process -Name {stem_q} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 500 }}\n\
+         $expectedHash = {hash_q}\n\
+         $actualHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash\n\
+         if (-not $actualHash -or $actualHash.ToLowerInvariant() -ne $expectedHash) {{\n\
+             Remove-Item -LiteralPath $setup -Force\n\
+             Remove-Item -LiteralPath $PSCommandPath -Force\n\
+             exit 1\n\
+         }}\n\
+         Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR=\"' + $dir + '\"')) -Wait\n\
          Start-Sleep -Milliseconds 500\n\
          Start-Process -FilePath $exe\n\
          Start-Sleep -Seconds 2\n\
@@ -625,7 +627,7 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
     let dir = exe.parent().ok_or_else(|| {
         crate::i18n::pick("获取安装目录失败", "Failed to get install directory").to_string()
     })?;
-    let verified_setup = verify_before_install(setup)?;
+    let (verified_setup, verified_sha256) = verify_before_install(setup)?;
     if !verified_setup.is_file() {
         return Err(crate::i18n::pick(
             "安装包不存在，请重新下载",
@@ -639,6 +641,7 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
         &setup_norm,
         &dir.to_string_lossy(),
         &exe.to_string_lossy(),
+        &verified_sha256,
     );
 
     let script_path =
@@ -698,7 +701,7 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
         )
         .into());
     };
-    let verified_setup = verify_before_install(setup)?;
+    let (verified_setup, _) = verify_before_install(setup)?;
     if !verified_setup.is_file() {
         return Err(crate::i18n::pick(
             "安装包不存在，请重新下载",
@@ -919,6 +922,7 @@ mod tests {
             r"C:\Users\张三\AppData\Local\Temp\RustMusic_0.1.2.0_x64-setup.exe",
             r"C:\Program Files\RustMusic",
             r"C:\Program Files\RustMusic\rustmusic.exe",
+            "deadbeef",
         );
         // 落盘供 PowerShell 解析器做语法校验（UTF-8 BOM，与真实写入一致）
         let dump = std::env::temp_dir().join("rustmusic-update-script-test.ps1");
@@ -926,9 +930,15 @@ mod tests {
         assert!(s.contains(r"'C:\Users\张三\AppData\Local\Temp\RustMusic_0.1.2.0_x64-setup.exe'"));
         assert!(s.contains(r#"('/DIR="' + $dir + '"')"#));
         assert!(s.contains("'C:\\Program Files\\RustMusic'"));
-        assert!(s.contains("Get-Process -Name 'RustMusic_0.1.2.0_x64-setup'"));
+        assert!(s.contains("Get-FileHash -LiteralPath $setup -Algorithm SHA256"));
+        assert!(s.contains("-Wait"));
         // 单引号转义：路径里的 ' 必须 doubled，避免破坏 PS 字符串
-        let q = build_update_script("C:\\it's\\setup.exe", "C:\\app", "C:\\app\\rustmusic.exe");
+        let q = build_update_script(
+            "C:\\it's\\setup.exe",
+            "C:\\app",
+            "C:\\app\\rustmusic.exe",
+            "0123",
+        );
         assert!(q.contains("'C:\\it''s\\setup.exe'"));
     }
 }

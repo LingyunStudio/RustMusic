@@ -23,16 +23,9 @@ const AUDIO_PREF: &[i64] = &[30280, 30232, 30216];
 /// 多P视频一次最多加入的分P数（防止超长合集刷爆列表）
 const MAX_PAGES: usize = 100;
 
-fn agent() -> &'static ureq::Agent {
-    // 进程级共享连接池：此前每个请求点各建 Agent，连接零复用、每次 TLS 握手
-    // （打开 UP 主空间一次 3-4 个请求全部各自握手）
-    static A: OnceLock<ureq::Agent> = OnceLock::new();
-    A.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(20))
-            .build()
-    })
+fn agent() -> ureq::Agent {
+    // 复用进程级共享直连连接池（支持网络变化时重建自愈）
+    crate::net::shared_agent()
 }
 
 fn re_bv() -> &'static regex::Regex {
@@ -309,6 +302,9 @@ pub fn parse_rid(rid: &str) -> Result<(String, i64), String> {
             .as_i64()
             .ok_or_else(|| crate::i18n::pick("视频缺少 cid", "Video is missing cid"))?;
         if let Ok(mut m) = cache.lock() {
+            if m.len() >= 512 {
+                m.clear();
+            }
             m.insert(bvid.clone(), cid);
         }
         return Ok((bvid, cid));

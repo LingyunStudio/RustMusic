@@ -209,13 +209,17 @@ fn analyze_loop(app: AppHandle, fx: Arc<FxShared>) {
     let mut idle_ticks = u32::MAX;
 
     loop {
-        std::thread::sleep(Duration::from_millis(TICK_MS));
-        if !fx.enabled() {
-            // 关闭期间写入量仍在涨：重置基准，重开时按"有新数据"处理
+        let suspended = app
+            .try_state::<crate::AppState>()
+            .is_some_and(|s| s.webview_suspended.load(Ordering::Relaxed));
+        if !fx.enabled() || suspended {
+            // 未启用或主窗口已挂起：跳过 2048 点 FFT 计算并降频休眠，降低后台 CPU 唤醒
             last_write = u64::MAX;
             idle_ticks = u32::MAX;
+            std::thread::sleep(Duration::from_millis(200));
             continue;
         }
+        std::thread::sleep(Duration::from_millis(TICK_MS));
         let w = fx.write.load(Ordering::Acquire);
         let fresh = w != last_write;
         if !fresh {

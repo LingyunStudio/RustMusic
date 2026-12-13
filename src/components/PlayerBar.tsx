@@ -200,6 +200,8 @@ function VolumePopover({
   onToggleMute,
   onClose,
   uiTheme,
+  anchorRef,
+  onDraggingChange,
 }: {
   volume: number;
   onSet: (v: number) => void;
@@ -207,6 +209,8 @@ function VolumePopover({
   onToggleMute: () => void;
   onClose: () => void;
   uiTheme: string;
+  anchorRef: React.RefObject<HTMLDivElement | null>;
+  onDraggingChange: (dragging: boolean) => void;
 }) {
   const { tr } = useI18n();
   const H = 140;
@@ -220,17 +224,33 @@ function VolumePopover({
     onSet(Math.min(1, Math.max(0, ratio)));
   };
 
+  // 点击弹层与触发按钮外部或按 Esc 自动关闭（不拦截目标点击，切其它按钮一键直达）
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (target && anchorRef.current?.contains(target)) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [anchorRef, onClose]);
+
   return (
-    <>
-      <div className="fixed inset-0 z-[60]" onClick={onClose} />
-      <div
-        className={`absolute ${
-          isLiquid ? "bottom-[52px]" : "bottom-[48px]"
-        } right-0 z-[61] ${
-          isLiquid || isSkeuo ? "w-14 p-2.5 gap-2" : "w-13 p-2 gap-1.5"
-        } rounded-2xl flex flex-col items-center glass-strong`}
-        style={isLiquid ? undefined : { boxShadow: "var(--bar-shadow)" }}
-      >
+    <div
+      className={`absolute ${
+        isLiquid ? "bottom-[46px]" : "bottom-[44px]"
+      } right-0 z-[61] ${
+        isLiquid || isSkeuo ? "w-14 p-2.5 gap-2" : "w-13 p-2 gap-1.5"
+      } rounded-2xl flex flex-col items-center glass-strong anim-menu`}
+      style={isLiquid ? undefined : { boxShadow: "var(--bar-shadow)" }}
+    >
         {isSkeuo ? (
           <button
             className="btn-ghost !w-auto !min-w-[32px] !h-6 !px-1.5 !text-[10px] !font-bold whitespace-nowrap"
@@ -279,6 +299,7 @@ function VolumePopover({
           }
           onPointerDown={(e) => {
             if (e.button !== 0) return;
+            onDraggingChange(true);
             e.currentTarget.setPointerCapture(e.pointerId);
             onPointer(e);
           }}
@@ -287,11 +308,13 @@ function VolumePopover({
             onPointer(e);
           }}
           onPointerUp={(e) => {
+            onDraggingChange(false);
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
             }
           }}
           onPointerCancel={(e) => {
+            onDraggingChange(false);
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
             }
@@ -335,7 +358,6 @@ function VolumePopover({
           )}
         </div>
       </div>
-    </>
   );
 }
 
@@ -348,6 +370,7 @@ function SleepPopover({
   stopAfterQueue,
   onClose,
   uiTheme,
+  anchorRef,
 }: {
   sleepAt: number | null;
   onSet: (min: number | null) => void;
@@ -356,6 +379,7 @@ function SleepPopover({
   stopAfterQueue: boolean;
   onClose: () => void;
   uiTheme: string;
+  anchorRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const { tr } = useI18n();
   const isLiquid = uiTheme === "liquid";
@@ -369,15 +393,32 @@ function SleepPopover({
     onSet(Math.min(1440, n));
     onClose();
   };
+
+  // 点击弹层与触发按钮外部或按 Esc 自动关闭（不吞掉目标点击）
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (target && anchorRef.current?.contains(target)) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [anchorRef, onClose]);
+
   return (
-    <>
-      <div className="fixed inset-0 z-[60]" onClick={onClose} />
-      <div
-        className={`absolute ${
-          isLiquid ? "bottom-[52px] min-w-[200px] p-2" : "bottom-[48px] min-w-[196px] p-1.5"
-        } right-0 z-[61] rounded-2xl flex flex-col glass-strong`}
-        style={isLiquid ? undefined : { boxShadow: "var(--bar-shadow)" }}
-      >
+    <div
+      className={`absolute ${
+        isLiquid ? "bottom-[46px] min-w-[200px] p-2" : "bottom-[44px] min-w-[196px] p-1.5"
+      } right-0 z-[61] rounded-2xl flex flex-col glass-strong anim-menu`}
+      style={isLiquid ? undefined : { boxShadow: "var(--bar-shadow)" }}
+    >
         {remainMin != null && (
           <div className="px-2.5 py-1 text-[11px] text-[var(--accent-strong)] font-semibold whitespace-nowrap">
             {tr(`剩余约 ${remainMin} 分钟`, `About ${remainMin} min left`)}
@@ -461,7 +502,6 @@ function SleepPopover({
           </button>
         )}
       </div>
-    </>
   );
 }
 
@@ -577,9 +617,55 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
   const VolIcon = volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
 
   const [volOpen, setVolOpen] = useState(false);
-  const volBtnRef = useRef<HTMLButtonElement>(null);
+  const volWrapRef = useRef<HTMLDivElement>(null);
+  const volLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const volDraggingRef = useRef(false);
   const lastVolRef = useRef(0.8);
   const [sleepOpen, setSleepOpen] = useState(false);
+  const sleepWrapRef = useRef<HTMLDivElement>(null);
+  const sleepLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (volLeaveTimerRef.current) clearTimeout(volLeaveTimerRef.current);
+      if (sleepLeaveTimerRef.current) clearTimeout(sleepLeaveTimerRef.current);
+    };
+  }, []);
+
+  const cancelVolLeave = () => {
+    if (volLeaveTimerRef.current) {
+      clearTimeout(volLeaveTimerRef.current);
+      volLeaveTimerRef.current = null;
+    }
+  };
+  const scheduleVolLeave = () => {
+    cancelVolLeave();
+    if (!volOpen || volDraggingRef.current) return;
+    volLeaveTimerRef.current = setTimeout(() => {
+      volLeaveTimerRef.current = null;
+      if (!volDraggingRef.current) setVolOpen(false);
+    }, 420);
+  };
+
+  const cancelSleepLeave = () => {
+    if (sleepLeaveTimerRef.current) {
+      clearTimeout(sleepLeaveTimerRef.current);
+      sleepLeaveTimerRef.current = null;
+    }
+  };
+  const scheduleSleepLeave = () => {
+    cancelSleepLeave();
+    if (!sleepOpen) return;
+    sleepLeaveTimerRef.current = setTimeout(() => {
+      sleepLeaveTimerRef.current = null;
+      // 正在输入自定义分钟数时不自动收起
+      const active = document.activeElement;
+      if (active && sleepWrapRef.current?.contains(active) && active.tagName === "INPUT") {
+        return;
+      }
+      setSleepOpen(false);
+    }, 520);
+  };
 
   return (
     <div
@@ -594,7 +680,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
       <div
         className={
           isSkeuo
-            ? `h-[72px] rounded-[16px] flex items-center px-3.5 gap-3 transition-opacity duration-300 ${
+            ? `skeuo-player-bar h-[72px] rounded-[16px] flex items-center px-3.5 gap-3 transition-opacity duration-300 ${
                 nowPlayingOpen ? "opacity-85 hover:opacity-100" : ""
               }`
             : isLiquid
@@ -678,19 +764,24 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                 {current.kind === "netease" && current.nid != null && (
                   <button
                     className="btn-ghost !w-7 !h-7 shrink-0"
-                    onClick={() =>
-                      toggleLikeOnline({
-                        kind: "netease",
-                        id: current.nid!,
-                        name: current.title,
-                        artist: current.artist,
-                        album: current.album,
-                        cover: current.cover,
-                        durationMs: current.durationMs,
-                        mediaMid: "",
-                        vip: false,
-                      })
-                    }
+                    onClick={() => {
+                      const nid = current.nid!;
+                      if (!savedOnline[`netease-${nid}`] && neteaseLiked[nid]) {
+                        neteaseToggleLike(nid);
+                      } else {
+                        toggleLikeOnline({
+                          kind: "netease",
+                          id: nid,
+                          name: current.title,
+                          artist: current.artist,
+                          album: current.album,
+                          cover: current.cover,
+                          durationMs: current.durationMs,
+                          mediaMid: "",
+                          vip: false,
+                        });
+                      }
+                    }}
                     title={
                       savedOnline[`netease-${current.nid}`] || neteaseLiked[current.nid]
                         ? tr("取消收藏", "Unlike")
@@ -902,19 +993,24 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                 {current.kind === "netease" && current.nid != null && (
                   <button
                     className="btn-ghost w-8 h-8 shrink-0"
-                    onClick={() =>
-                      toggleLikeOnline({
-                        kind: "netease",
-                        id: current.nid!,
-                        name: current.title,
-                        artist: current.artist,
-                        album: current.album,
-                        cover: current.cover,
-                        durationMs: current.durationMs,
-                        mediaMid: "",
-                        vip: false,
-                      })
-                    }
+                    onClick={() => {
+                      const nid = current.nid!;
+                      if (!savedOnline[`netease-${nid}`] && neteaseLiked[nid]) {
+                        neteaseToggleLike(nid);
+                      } else {
+                        toggleLikeOnline({
+                          kind: "netease",
+                          id: nid,
+                          name: current.title,
+                          artist: current.artist,
+                          album: current.album,
+                          cover: current.cover,
+                          durationMs: current.durationMs,
+                          mediaMid: "",
+                          vip: false,
+                        });
+                      }
+                    }}
                     title={
                       savedOnline[`netease-${current.nid}`] || neteaseLiked[current.nid]
                         ? tr("取消收藏", "Unlike")
@@ -1180,9 +1276,14 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
         >
           {/* 桌面歌词开关 */}
           <button
-            className={`btn-ghost ${isSkeuo ? "w-[30px] h-[30px] text-[11.5px]" : "w-9 h-9 text-[13px]"} font-bold ${
-              desktopLyricsOn ? "!text-[var(--accent)]" : ""
+            className={`btn-ghost relative ${isSkeuo ? "w-[30px] h-[30px] text-[11.5px]" : "w-9 h-9 text-[13px]"} font-bold ${
+              desktopLyricsOn
+                ? isSkeuo
+                  ? "!text-[var(--accent-strong)] shadow-[var(--sk-pressed-shadow)]"
+                  : "!text-[var(--accent)]"
+                : ""
             }`}
+            style={!isSkeuo && desktopLyricsOn ? { background: "var(--accent-weak)" } : undefined}
             onClick={() => {
               const s = useStore.getState();
               if (!s.desktopLyricsOn) s.openDesktopLyrics();
@@ -1198,6 +1299,9 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
             }
           >
             {tr("词", "Lyr")}
+            {isSkeuo && desktopLyricsOn && (
+              <span className="skeuo-led-on absolute top-1 right-1 !w-[4px] !h-[4px]" />
+            )}
           </button>
           <button
             className={`btn-ghost relative ${isSkeuo ? "w-[30px] h-[30px] text-[10.5px]" : "w-9 h-9 text-[11.5px]"} font-bold tabular-nums`}
@@ -1219,10 +1323,14 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
             )}
           </button>
 
-          {/* 音量 */}
-          <div className="relative flex items-center">
+          {/* 音量（悬停离开自动收起 + 点击外部/切其它按钮自动关闭） */}
+          <div
+            ref={volWrapRef}
+            className="relative flex items-center"
+            onMouseEnter={cancelVolLeave}
+            onMouseLeave={scheduleVolLeave}
+          >
             <button
-              ref={volBtnRef}
               className={`btn-ghost ${isSkeuo ? "w-[30px] h-[30px]" : "w-9 h-9"} shrink-0 ${
                 volOpen
                   ? isSkeuo
@@ -1230,7 +1338,12 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                     : "!text-[var(--accent)]"
                   : ""
               }`}
-              onClick={() => setVolOpen((v) => !v)}
+              onClick={() => {
+                cancelVolLeave();
+                setSleepOpen(false);
+                if (queueOpen) setQueueOpen(false);
+                setVolOpen((v) => !v);
+              }}
               onWheel={(e) => {
                 setVolume(Math.min(1, Math.max(0, volume + (e.deltaY < 0 ? 0.05 : -0.05))));
               }}
@@ -1251,14 +1364,27 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                     setVolume(lastVolRef.current || 0.8);
                   }
                 }}
-                onClose={() => setVolOpen(false)}
+                onClose={() => {
+                  cancelVolLeave();
+                  setVolOpen(false);
+                }}
                 uiTheme={uiTheme}
+                anchorRef={volWrapRef}
+                onDraggingChange={(d) => {
+                  volDraggingRef.current = d;
+                  if (d) cancelVolLeave();
+                }}
               />
             )}
           </div>
 
-          {/* 定时停止 */}
-          <div className="relative flex items-center">
+          {/* 定时停止（点击外部/选定选项/移开自动收起） */}
+          <div
+            ref={sleepWrapRef}
+            className="relative flex items-center"
+            onMouseEnter={cancelSleepLeave}
+            onMouseLeave={scheduleSleepLeave}
+          >
             <button
               className={`btn-ghost relative ${isSkeuo ? "w-[30px] h-[30px]" : "w-9 h-9"} shrink-0 ${
                 sleepAt != null || sleepStopAfterTrack || sleepStopAfterQueue
@@ -1267,7 +1393,12 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                     : "!text-[var(--accent)]"
                   : ""
               }`}
-              onClick={() => setSleepOpen((v) => !v)}
+              onClick={() => {
+                cancelSleepLeave();
+                setVolOpen(false);
+                if (queueOpen) setQueueOpen(false);
+                setSleepOpen((v) => !v);
+              }}
               title={
                 sleepAt != null
                   ? tr(
@@ -1293,8 +1424,12 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                 onMode={setSleepMode}
                 stopAfterTrack={sleepStopAfterTrack}
                 stopAfterQueue={sleepStopAfterQueue}
-                onClose={() => setSleepOpen(false)}
+                onClose={() => {
+                  cancelSleepLeave();
+                  setSleepOpen(false);
+                }}
                 uiTheme={uiTheme}
+                anchorRef={sleepWrapRef}
               />
             )}
           </div>
@@ -1308,6 +1443,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
           </button>
 
           <button
+            data-queue-toggle="1"
             className={`btn-ghost relative ${isSkeuo ? "w-[30px] h-[30px]" : "w-9 h-9"} ${
               queueOpen
                 ? isSkeuo
@@ -1315,7 +1451,11 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                   : "!text-[var(--accent)]"
                 : ""
             }`}
-            onClick={() => setQueueOpen(!queueOpen)}
+            onClick={() => {
+              setVolOpen(false);
+              setSleepOpen(false);
+              setQueueOpen(!queueOpen);
+            }}
             title={tr("播放队列", "Play Queue")}
           >
             <ListMusic size={16} />

@@ -47,9 +47,9 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
           </linearGradient>
         </defs>
 
-        {/* 固定底座：CNC 万向节外座 + 防滑旋钮 + 唱臂停靠架 */}
+        {/* 固定底座：CNC 万向节外座 + 防滑旋钮 + 唱臂停靠架（用轻量矢量阴影替代 6 处 drop-shadow 滤镜） */}
         <g id="armRestAndBase">
-          <circle cx="66" cy="48" r="28" fill="rgba(0,0,0,0.42)" />
+          <circle cx="66.5" cy="51.5" r="28" fill="rgba(0,0,0,0.46)" />
           <circle
             cx="66"
             cy="48"
@@ -57,7 +57,6 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
             fill="url(#gimbalOuter)"
             stroke="#0e1014"
             strokeWidth="1.4"
-            filter="drop-shadow(0 4px 8px rgba(0,0,0,0.62))"
           />
           <circle cx="66" cy="48" r="21" fill="#181b21" stroke="#08090c" strokeWidth="1.1" />
           <circle
@@ -70,6 +69,7 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
             strokeDasharray="1.8,2.8"
           />
           {/* 防滑偏压微调旋钮 */}
+          <circle cx="91.5" cy="65.8" r="5.4" fill="rgba(0,0,0,0.38)" />
           <circle
             cx="91"
             cy="64"
@@ -77,12 +77,12 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
             fill="url(#gimbalOuter)"
             stroke="#0e1014"
             strokeWidth="1"
-            filter="drop-shadow(0 2px 3px rgba(0,0,0,0.55))"
           />
           <line x1="91" y1="60.5" x2="91" y2="64" stroke="#111" strokeWidth="1" />
 
           {/* 唱臂立体停靠锁扣支座 */}
-          <g filter="drop-shadow(0 2px 3px rgba(0,0,0,0.45))">
+          <g>
+            <circle cx="70.2" cy="110.8" r="5.6" fill="rgba(0,0,0,0.34)" />
             <circle cx="69.5" cy="109" r="5.5" fill="url(#gimbalOuter)" stroke="#0e1014" strokeWidth="0.9" />
             <circle cx="69.5" cy="109" r="2.2" fill="#181b21" />
             <rect
@@ -118,6 +118,7 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
           <rect x="64" y="29" width="4" height="14" fill="url(#armChrome)" />
 
           {/* 滚花金属配重砝码 */}
+          <rect x="54.2" y="12.6" width="26" height="20" rx="3" fill="rgba(0,0,0,0.42)" />
           <rect
             x="53"
             y="10"
@@ -127,7 +128,6 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
             fill="url(#counterWeight)"
             stroke="#0a0c10"
             strokeWidth="1.2"
-            filter="drop-shadow(0 3px 5px rgba(0,0,0,0.62))"
           />
           <g stroke="rgba(0,0,0,0.28)" strokeWidth="0.7">
             <line x1="57" y1="12" x2="57" y2="28" />
@@ -149,6 +149,7 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
             stroke="#0b0d11"
             strokeWidth="0.9"
           />
+          <circle cx="66.6" cy="50" r="10.4" fill="rgba(0,0,0,0.45)" />
           <circle
             cx="66"
             cy="48"
@@ -156,7 +157,6 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
             fill="url(#gimbalOuter)"
             stroke="#090b0f"
             strokeWidth="1.2"
-            filter="drop-shadow(0 2px 4px rgba(0,0,0,0.68))"
           />
           <circle cx="66" cy="48" r="4.8" fill="#181c22" stroke="rgba(255,255,255,0.2)" strokeWidth="0.6" />
           <circle cx="66" cy="48" r="2" fill="url(#brassAccent)" />
@@ -199,7 +199,11 @@ export default function Tonearm({ playing, className = "" }: TonearmProps) {
           />
 
           {/* SME 风格镂空铝唱头壳 */}
-          <g filter="drop-shadow(1px 4px 6px rgba(0,0,0,0.72))">
+          <g>
+            <path
+              d="M 48.2 220.2 L 41.7 239.2 L 33.2 237.2 L 39.7 218.2 Z"
+              fill="rgba(0,0,0,0.46)"
+            />
             <path
               d="M 46.5 217 L 40 236 L 31.5 234 L 38 215 Z"
               fill="#1b1f27"

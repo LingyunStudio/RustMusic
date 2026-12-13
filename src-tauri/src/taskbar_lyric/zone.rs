@@ -20,6 +20,13 @@ fn zone_cache() -> &'static Mutex<HashMap<isize, (Instant, Option<i32>)>> {
     ZONE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 清理已销毁的副屏任务栏 HWND 缓存项（显示器拔出/explorer 重启后防止残留）
+pub(super) unsafe fn prune_dead_zones() {
+    zone_cache()
+        .lock()
+        .retain(|&h, _| IsWindow(Some(HWND(h as *mut _))).as_bool());
+}
+
 static ZONE_WORKER_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// 副屏任务栏右侧"时钟/通知区"的左边界（屏幕坐标）。
