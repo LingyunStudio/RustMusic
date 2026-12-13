@@ -687,7 +687,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
             ? `h-[68px] rounded-[26px] flex items-center pl-5 pr-5 gap-5 transition-all duration-300 liquid-dock relative z-10 ${
                 nowPlayingOpen ? "opacity-92 hover:opacity-100" : ""
               }`
-            : `h-[64px] rounded-[18px] flex items-center pl-5 pr-6 gap-5 transition-opacity duration-300 ${
+            : `std-player-bar h-[64px] rounded-[18px] flex items-center pl-5 pr-6 gap-5 transition-opacity duration-300 ${
                 nowPlayingOpen ? "opacity-80 hover:opacity-100" : ""
               }`
         }

@@ -46,7 +46,9 @@ export default function SkinPicker({
   const fxAudio = useStore((s) => s.fxAudio);
   const setFxAudio = useStore((s) => s.setFxAudio);
   const uiTheme = useStore((s) => s.uiTheme);
+  const theme = useStore((s) => s.theme);
   const isLiquid = uiTheme === "liquid";
+  const isSkeuo = uiTheme === "skeuo";
   const [custom, setCustom] = useState<CustomSkinSettings>(loadCustomSkinSettings);
   const [builtinOpacity, setBuiltinOpacity] = useState<number>(loadSkinOpacity);
   const [builtinText, setBuiltinText] = useState<SkinTextTone>(loadSkinTextTone);
@@ -126,6 +128,25 @@ export default function SkinPicker({
     }
   };
 
+  const defaultCardBg =
+    uiTheme === "liquid"
+      ? theme === "light"
+        ? "radial-gradient(circle at 22% 24%, rgba(37,99,235,0.44) 0%, transparent 56%), radial-gradient(circle at 82% 76%, rgba(236,72,153,0.42) 0%, transparent 56%), radial-gradient(circle at 58% 30%, rgba(6,182,212,0.34) 0%, transparent 52%), linear-gradient(145deg, #d7e4f4 0%, #c3d6ec 100%)"
+        : "radial-gradient(circle at 22% 24%, rgba(59,130,246,0.58) 0%, transparent 56%), radial-gradient(circle at 82% 76%, rgba(236,72,153,0.50) 0%, transparent 56%), radial-gradient(circle at 56% 32%, rgba(6,182,212,0.38) 0%, transparent 52%), linear-gradient(145deg, #0d1326 0%, #050811 100%)"
+      : uiTheme === "skeuo"
+        ? theme === "light"
+          ? "radial-gradient(ellipse 110% 70% at 50% -10%, #ffffff 0%, transparent 62%), linear-gradient(180deg, #f0eee8 0%, #e4e0d7 58%, #d6d1c6 100%)"
+          : "radial-gradient(ellipse 110% 70% at 50% -10%, rgba(217,130,43,0.24) 0%, transparent 62%), linear-gradient(180deg, #252421 0%, #171615 58%, #10100f 100%)"
+        : theme === "light"
+          ? "radial-gradient(ellipse 120% 100% at 50% -20%, #d9e2f2 0%, #ebf0f7 56%, #f4f6fa 100%)"
+          : "radial-gradient(ellipse 120% 100% at 50% -20%, #3a2a18 0%, #1c140c 55%, #0f0c09 100%)";
+
+  const controlDeckClass = isLiquid
+    ? "mt-3 p-4 rounded-2xl liquid-panel"
+    : isSkeuo
+      ? "mt-3 p-4 rounded-xl skeuo-well"
+      : "mt-3 p-4 rounded-xl bg-[var(--shade)] border border-[var(--line)]";
+
   const card = (key: string, name: string, desc: string, bg: React.CSSProperties) => {
     const selected = skin === key;
     return (
@@ -134,25 +155,25 @@ export default function SkinPicker({
         onClick={() => setSkin(key)}
         // pt-[56.25%] 撑出 16:9（aspect-ratio 在 WebKitGTK 的 button 上不可靠，
         // 高度会塌陷成 0 导致卡片内容相互叠压）；百分比 padding 全引擎行为一致
-        className={
-          isLiquid
-            ? `relative w-full pt-[56.25%] rounded-2xl overflow-hidden text-left transition-all duration-200 hover:scale-[1.03] ${
-                selected
-                  ? "ring-2 ring-[var(--accent)] shadow-[0_0_16px_var(--accent-soft)]"
-                  : "border border-white/15"
-              }`
-            : "relative w-full pt-[56.25%] rounded-xl overflow-hidden text-left transition-all duration-200 hover:scale-[1.03] hover:shadow-lg"
-        }
+        className={`relative w-full pt-[56.25%] ${
+          isLiquid ? "rounded-2xl" : "rounded-xl"
+        } overflow-hidden text-left transition-all duration-200 hover:scale-[1.025] ${
+          selected
+            ? "ring-2 ring-[var(--accent)] shadow-[0_6px_20px_-4px_var(--accent-soft)]"
+            : "ring-1 ring-[var(--line)] hover:shadow-lg"
+        }`}
         style={bg}
         title={desc}
       >
-        {/* 底部文字保护渐变 */}
-        <div className="absolute inset-x-0 bottom-0 px-2.5 pb-1.5 pt-6 bg-gradient-to-t from-black/60 to-transparent" />
-        <div className="absolute left-2.5 bottom-1.5 min-w-0">
-          <div className="text-[12.5px] text-white font-semibold leading-tight drop-shadow">
+        {/* 底部文字保护渐变：覆盖下半区，确保亮色/粉彩皮肤（樱雨、水墨、初雪等）白字同样锐利清晰 */}
+        <div className="absolute inset-x-0 bottom-0 h-[58%] bg-gradient-to-t from-black/82 via-black/44 to-transparent pointer-events-none" />
+        <div className="absolute inset-x-2.5 bottom-1.5 min-w-0">
+          <div className="text-[12.5px] text-white font-semibold leading-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
             {name}
           </div>
-          <div className="text-[10px] text-white/75 truncate drop-shadow">{desc}</div>
+          <div className="text-[10px] text-white/85 truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
+            {desc}
+          </div>
         </div>
         {selected && (
           <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[var(--accent)] text-[var(--accent-on)] flex items-center justify-center shadow">
@@ -166,14 +187,13 @@ export default function SkinPicker({
   return (
     <Modal open={open} onClose={onClose} title={tr("皮肤", "Skins")} width={720}>
       <div className="skin-picker-fixed">
-      <div className="grid grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto pr-1">
+      <div className="grid grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto p-0.5 pr-1">
         {card(
           DEFAULT_SKIN,
           tr("默认", "Default"),
           tr("主题氛围 · 无背景图", "Theme Ambience · No Background Image"),
           {
-            background:
-              "radial-gradient(ellipse 120% 100% at 50% -20%, #3a2a18 0%, #1c140c 55%, #0f0c09 100%)",
+            background: defaultCardBg,
           }
         )}
         {SKINS.map((s) =>
@@ -194,8 +214,12 @@ export default function SkinPicker({
                 setActiveImg(img);
                 setSkin(CUSTOM_SKIN);
               }}
-              className={`group relative w-full pt-[56.25%] rounded-xl overflow-hidden cursor-pointer transition-all duration-200 hover:scale-[1.03] hover:shadow-lg ${
-                active ? "" : "opacity-80"
+              className={`group relative w-full pt-[56.25%] ${
+                isLiquid ? "rounded-2xl" : "rounded-xl"
+              } overflow-hidden cursor-pointer transition-all duration-200 hover:scale-[1.025] hover:shadow-lg ${
+                active
+                  ? "ring-2 ring-[var(--accent)] shadow-[0_6px_20px_-4px_var(--accent-soft)]"
+                  : "ring-1 ring-[var(--line)] opacity-85 hover:opacity-100"
               }`}
               style={{
                 backgroundImage: `url("${convertFileSrc(img)}")`,
@@ -219,8 +243,9 @@ export default function SkinPicker({
               >
                 <X size={11} strokeWidth={3} />
               </span>
-              <div className="absolute inset-x-0 bottom-0 px-2.5 pb-1.5 pt-6 bg-gradient-to-t from-black/60 to-transparent">
-                <div className="text-[12.5px] text-white font-semibold leading-tight drop-shadow">
+              <div className="absolute inset-x-0 bottom-0 h-[54%] bg-gradient-to-t from-black/82 via-black/40 to-transparent pointer-events-none" />
+              <div className="absolute inset-x-2.5 bottom-1.5 min-w-0">
+                <div className="text-[12.5px] text-white font-semibold leading-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
                   {tr("自定义图片", "Custom Image")}
                 </div>
               </div>
@@ -230,19 +255,21 @@ export default function SkinPicker({
         {/* 添加图片 */}
         <button
           onClick={pickImage}
-          className="relative w-full pt-[56.25%] rounded-xl overflow-hidden transition-all duration-200 hover:scale-[1.03]"
+          className={`relative w-full pt-[56.25%] ${
+            isLiquid ? "rounded-2xl" : "rounded-xl"
+          } overflow-hidden border border-dashed border-[var(--line)] transition-all duration-200 hover:scale-[1.025] hover:border-[var(--accent)]`}
           style={{ background: "var(--shade)" }}
           title={tr("添加图片", "Add Image")}
         >
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-[var(--ink-3)]">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-[var(--ink-2)]">
             <ImagePlus size={20} />
-            <span className="text-[11.5px]">{tr("添加图片", "Add Image")}</span>
+            <span className="text-[11.5px] font-medium">{tr("添加图片", "Add Image")}</span>
           </div>
         </button>
       </div>
-      {/* 自带皮肤调节区：透明度（默认 60%，柔和↔通透）+ 文字色系（自动/浅/深） */}
+      {/* 自带皮肤调节区：透明度（默认 70%，柔和↔通透）+ 表面与文字色系（跟随主题/浅字/深字） */}
       {skin !== DEFAULT_SKIN && skin !== CUSTOM_SKIN && (
-        <div className={`mt-3 p-4 flex flex-col gap-3 ${isLiquid ? "rounded-2xl liquid-panel" : "rounded-xl bg-[var(--shade)]"}`}>
+        <div className={`${controlDeckClass} flex flex-col gap-3`}>
           <div className="flex items-center gap-3">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[72px] shrink-0">
               {tr("透明度", "Transparency")}
@@ -286,7 +313,7 @@ export default function SkinPicker({
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[72px] shrink-0">
               {tr("文字色系", "Text Tone")}
             </span>
-            <div className="flex gap-1">
+            <div className={isSkeuo ? "skeuo-segmented" : "flex gap-1"}>
               {(
                 [
                   ["auto", tr("跟随主题", "Default")],
@@ -301,11 +328,15 @@ export default function SkinPicker({
                     setBuiltinText(k);
                     saveSkinTextTone(k);
                   }}
-                  className={`px-3 py-1 rounded-full text-[12px] transition-colors ${
-                    builtinText === k
-                      ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
-                      : "text-[var(--ink-2)] hover:bg-[var(--shade-hover)]"
-                  }`}
+                  className={
+                    isSkeuo
+                      ? `skeuo-segmented-btn ${builtinText === k ? "active" : ""}`
+                      : `px-3 py-1 rounded-full text-[12px] transition-colors ${
+                          builtinText === k
+                            ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-semibold"
+                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                        }`
+                  }
                 >
                   {label}
                 </button>
@@ -319,12 +350,12 @@ export default function SkinPicker({
       )}
       {/* 自定义皮肤设置区 */}
       {skin === CUSTOM_SKIN && activeImg && (
-        <div className={`mt-3 p-4 flex flex-col gap-3.5 ${isLiquid ? "rounded-2xl liquid-panel" : "rounded-xl bg-[var(--shade)]"}`}>
+        <div className={`${controlDeckClass} flex flex-col gap-3.5`}>
           <div className="flex items-center gap-3">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[82px] shrink-0">
               {tr("填充方式", "Fill Mode")}
             </span>
-            <div className="flex gap-1">
+            <div className={isSkeuo ? "skeuo-segmented" : "flex gap-1"}>
               {(
                 [
                   ["cover", tr("封面", "Cover")],
@@ -336,11 +367,15 @@ export default function SkinPicker({
                 <button
                   key={k}
                   onClick={() => update({ ...custom, fill: k as CustomFill })}
-                  className={`px-3 py-1 rounded-full text-[12px] transition-colors ${
-                    custom.fill === k
-                      ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
-                      : "text-[var(--ink-2)] hover:bg-[var(--shade-hover)]"
-                  }`}
+                  className={
+                    isSkeuo
+                      ? `skeuo-segmented-btn ${custom.fill === k ? "active" : ""}`
+                      : `px-3 py-1 rounded-full text-[12px] transition-colors ${
+                          custom.fill === k
+                            ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-semibold"
+                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                        }`
+                  }
                 >
                   {label}
                 </button>
@@ -390,10 +425,10 @@ export default function SkinPicker({
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[82px] shrink-0">
               {tr("文字色系", "Text Tone")}
             </span>
-            <div className="flex gap-1">
+            <div className={isSkeuo ? "skeuo-segmented" : "flex gap-1"}>
               {(
                 [
-                  ["auto", tr("自动", "Auto")],
+                  ["auto", tr("跟随主题", "Default")],
                   ["light", tr("浅色文字", "Light Text")],
                   ["dark", tr("深色文字", "Dark Text")],
                 ] as const
@@ -401,11 +436,15 @@ export default function SkinPicker({
                 <button
                   key={k}
                   onClick={() => update({ ...custom, text: k })}
-                  className={`px-3 py-1 rounded-full text-[12px] transition-colors ${
-                    custom.text === k
-                      ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
-                      : "text-[var(--ink-2)] hover:bg-[var(--shade-hover)]"
-                  }`}
+                  className={
+                    isSkeuo
+                      ? `skeuo-segmented-btn ${custom.text === k ? "active" : ""}`
+                      : `px-3 py-1 rounded-full text-[12px] transition-colors ${
+                          custom.text === k
+                            ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-semibold"
+                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                        }`
+                  }
                 >
                   {label}
                 </button>
@@ -416,7 +455,7 @@ export default function SkinPicker({
       )}
       {/* 音频律动开关：仅支持律动的皮肤（带基座版）显示 */}
       {skinSupportsFx(skin) && (
-        <div className="mt-3 p-4 rounded-xl bg-[var(--shade)] flex items-center gap-3">
+        <div className={`${controlDeckClass} flex items-center gap-3`}>
           <span className="text-[12.5px] text-[var(--ink-2)] shrink-0">
             {tr("音频律动", "Audio FX")}
           </span>
@@ -426,19 +465,29 @@ export default function SkinPicker({
               "Spectrum bars, ripples, and glow pulse to the playing track in real time (engine FFT, both output modes)"
             )}
           </span>
-          <button
-            className={`relative w-10 h-[22px] rounded-full transition-colors shrink-0 ${
-              fxAudio ? "bg-[var(--accent)]" : "bg-[var(--shade-strong)]"
-            }`}
-            onClick={() => setFxAudio(!fxAudio)}
-            title={fxAudio ? tr("关闭音频律动", "Disable Audio FX") : tr("开启音频律动", "Enable Audio FX")}
-          >
-            <span
-              className={`absolute top-[3px] w-4 h-4 rounded-full bg-white shadow transition-all ${
-                fxAudio ? "left-[21px]" : "left-[3px]"
+          {isSkeuo ? (
+            <button
+              className={`skeuo-switch ${fxAudio ? "active" : ""}`}
+              onClick={() => setFxAudio(!fxAudio)}
+              title={fxAudio ? tr("关闭音频律动", "Disable Audio FX") : tr("开启音频律动", "Enable Audio FX")}
+            >
+              <span className="skeuo-switch-thumb" />
+            </button>
+          ) : (
+            <button
+              className={`relative w-10 h-[22px] rounded-full transition-colors shrink-0 ${
+                fxAudio ? "bg-[var(--accent)]" : "bg-[var(--shade-strong)]"
               }`}
-            />
-          </button>
+              onClick={() => setFxAudio(!fxAudio)}
+              title={fxAudio ? tr("关闭音频律动", "Disable Audio FX") : tr("开启音频律动", "Enable Audio FX")}
+            >
+              <span
+                className={`absolute top-[3px] w-4 h-4 rounded-full bg-white shadow transition-all ${
+                  fxAudio ? "left-[21px]" : "left-[3px]"
+                }`}
+              />
+            </button>
+          )}
         </div>
       )}
       </div>

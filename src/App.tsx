@@ -126,16 +126,18 @@ function DynamicBackdrop() {
           }}
         />
       )}
-{/* 光池：用预柔化多段径向渐变替代大尺寸 CSS filter: blur(70~100px)，
-    消除 4 张超大离屏模糊纹理（约 40~80MB GPU/进程内存），同时保持柔和氛围折射源 */}
+{/* 光池：默认无皮肤时提供柔和氛围与液态玻璃折射源；
+    启用皮肤后，壁纸本身即是视觉与折射主体——液态玻璃关闭无关霓虹色块以免串色污染壁纸，
+    标准/拟物仅保留极微弱封面氛围光 */}
 {uiTheme === "liquid" ? (
+        !skinUrl && (
         <>
       <div
         className="anim-liquid-1 absolute -top-48 left-[2%] w-[860px] h-[680px] transition-colors duration-1000"
         style={{
           background:
             "radial-gradient(ellipse 52% 52% at 50% 50%, var(--glow) 0%, color-mix(in srgb, var(--glow) 42%, transparent) 38%, transparent 74%)",
-          opacity: skinUrl ? 0.14 : "var(--blob-o1)",
+          opacity: "var(--blob-o1)",
         }}
       />
       <div
@@ -143,7 +145,7 @@ function DynamicBackdrop() {
         style={{
           background:
             "radial-gradient(ellipse 52% 52% at 50% 50%, var(--blob-warm) 0%, var(--accent-soft) 36%, transparent 74%)",
-          opacity: skinUrl ? 0.14 : "var(--blob-o2)",
+          opacity: "var(--blob-o2)",
         }}
       />
       {/* 辅助色散液态光斑：增添色阶折射感 */}
@@ -152,7 +154,7 @@ function DynamicBackdrop() {
         style={{
           background:
             "radial-gradient(circle at 50% 50%, var(--blob-cyan) 0%, rgba(60, 180, 230, 0.22) 38%, transparent 72%)",
-          opacity: skinUrl ? 0.12 : "var(--blob-o3)",
+          opacity: "var(--blob-o3)",
         }}
       />
       {/* 极简柔和氛围层（替代 -inset-[20%] + blur(70px) 的超大离屏缓存） */}
@@ -161,10 +163,11 @@ function DynamicBackdrop() {
         style={{
           background:
             "radial-gradient(ellipse 55% 45% at 50% 50%, var(--blob-amber) 0%, color-mix(in srgb, var(--blob-amber) 30%, transparent) 38%, transparent 74%)",
-          opacity: skinUrl ? 0.1 : "var(--blob-o4)",
+          opacity: "var(--blob-o4)",
         }}
       />
         </>
+        )
       ) : (
         <>
       {/* 封面主色微光（预柔化渐变，零 filter: blur 离屏纹理分配） */}
@@ -173,7 +176,7 @@ function DynamicBackdrop() {
         style={{
           background:
             "radial-gradient(ellipse 50% 50% at 50% 50%, var(--glow) 0%, color-mix(in srgb, var(--glow) 38%, transparent) 36%, transparent 72%)",
-          opacity: skinUrl ? 0.09 : 0.16,
+          opacity: skinUrl ? 0.045 : 0.16,
         }}
       />
       <div
@@ -181,7 +184,7 @@ function DynamicBackdrop() {
         style={{
           background:
             "radial-gradient(ellipse 50% 50% at 50% 50%, var(--blob-warm) 0%, color-mix(in srgb, var(--blob-warm) 35%, transparent) 36%, transparent 72%)",
-          opacity: skinUrl ? 0.1 : 0.18,
+          opacity: skinUrl ? 0.045 : 0.18,
         }}
       />
         </>

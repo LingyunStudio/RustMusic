@@ -18,6 +18,7 @@ import {
   lyricLineProgress,
 } from "../utils";
 import { setFxWanted } from "../fx";
+import { skinUri } from "../skins";
 
 export default function NowPlaying() {
   const { tr } = useI18n();
@@ -44,6 +45,8 @@ export default function NowPlaying() {
   const lyricsFontScale = useStore((s) => s.lyricsFontScale);
   const setLyricsFontScale = useStore((s) => s.setLyricsFontScale);
   const theme = useStore((s) => s.theme);
+  const skin = useStore((s) => s.skin);
+  const skinUrl = skinUri(skin);
   const [matchOpen, setMatchOpen] = useState(false);
 
   // 仅在播放态开启后端音频频谱分析（驱动 VU 表和电平指示），暂停或卸载时关闭省电省 CPU
@@ -423,8 +426,30 @@ export default function NowPlaying() {
       className="absolute inset-0 z-40 anim-np overflow-hidden select-none flex flex-col"
       style={{ background: "var(--bg)" }}
     >
-      {/* 拟物机架拉丝金属底板 */}
-      <div className="absolute inset-0 skeuo-chassis-bg pointer-events-none" />
+      {/* 拟物底板：默认拉丝阳极底板；启用皮肤时无缝透出当前皮肤氛围 */}
+      {skinUrl ? (
+        <>
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              backgroundImage: "var(--skin-url)",
+              backgroundSize: "var(--skin-fill, cover)",
+              backgroundPosition: "center",
+              backgroundRepeat: "var(--skin-repeat, no-repeat)",
+              opacity: "var(--skin-img-opacity, 0.85)",
+            }}
+          />
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: "var(--skin-scrim)",
+              opacity: "var(--skin-scrim-opacity, 1)",
+            }}
+          />
+        </>
+      ) : (
+        <div className="absolute inset-0 skeuo-chassis-bg pointer-events-none" />
+      )}
 
       {/* 胆机/仪表发光氛围衬底：由封面主色温润晕染 */}
       {palette.length >= 2 && (

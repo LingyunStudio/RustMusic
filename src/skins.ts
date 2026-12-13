@@ -17,6 +17,7 @@ import xmasHearthImg from "./assets/skins/xmas-hearth.jpg";
 import xmasHearthThumb from "./assets/skins/xmas-hearth-thumb.jpg";
 
 export type SkinTextTone = "auto" | "light" | "dark";
+export type SkinTone = "dark" | "mid" | "light";
 
 export interface Skin {
   key: string;
@@ -24,6 +25,8 @@ export interface Skin {
   nameEn: string;
   desc: string;
   descEn: string;
+  /** 皮肤固有视觉明暗：用于跨极性磨砂面板自适应（深图配浅主题 / 浅图配深主题均清晰通透） */
+  tone: SkinTone;
   /** 完整 SVG 源码（单引号属性，无文字，纯矢量场景） */
   svg?: string;
   /** 高清插画位图 URL（用于精细写实/手绘壁纸皮肤） */
@@ -33,9 +36,9 @@ export interface Skin {
   /** 音频律动基座版（可选）：律动层接管动态元素后背景退化的静态底座。
    *  无此字段的皮肤不支持音频律动 */
   svgCalm?: string;
-  /** 深色主题的纱：压暗背景保证浅色文字可读（按场景明暗单独调） */
+  /** 深色表面下的氛围纱：按皮肤色相微调，保留壁纸层次不发灰 */
   scrimDark: string;
-  /** 浅色主题的纱：提亮背景保证深色文字可读（按场景明暗单独调） */
+  /** 浅色表面下的氛围纱：轻透柔和，配合浅色磨砂面板呈现壁纸色彩 */
   scrimLight: string;
 }
 
@@ -99,68 +102,64 @@ const AURORA = `${SVG_HEAD}
 <ellipse cx='800' cy='900' rx='720' ry='60' fill='#39c9b0' opacity='.05'/>
 </svg>`;
 
-/* ---------- 晚霞：海面落日、云霞与归鸟 ---------- */
+/* ---------- 晚霞：海面落日、柔雾海天与归鸟 ---------- */
 const SUNSET = `${SVG_HEAD}
 <defs>
-<linearGradient id='sky' x1='0' y1='0' x2='0' y2='1'>
-<stop offset='0' stop-color='#33194e'/><stop offset='.34' stop-color='#7c2f63'/><stop offset='.58' stop-color='#d15c74'/><stop offset='.8' stop-color='#ff9d6a'/><stop offset='1' stop-color='#ffd8a4'/>
-</linearGradient>
-<linearGradient id='sea' x1='0' y1='0' x2='0' y2='1'>
-<stop offset='0' stop-color='#83325f'/><stop offset='.45' stop-color='#3a1748'/><stop offset='1' stop-color='#1c0c32'/>
+<linearGradient id='skysea' x1='0' y1='0' x2='0' y2='1'>
+<stop offset='0' stop-color='#2a1545'/><stop offset='.20' stop-color='#6c2b5d'/><stop offset='.38' stop-color='#c65672'/><stop offset='.52' stop-color='#ef926e'/><stop offset='.59' stop-color='#f3aa84'/><stop offset='.65' stop-color='#b75974'/><stop offset='.74' stop-color='#682957'/><stop offset='.87' stop-color='#331542'/><stop offset='1' stop-color='#180a2c'/>
 </linearGradient>
 <radialGradient id='sun' cx='.5' cy='.5' r='.5'>
-<stop offset='0' stop-color='#fff6dd' stop-opacity='.95'/><stop offset='.4' stop-color='#ffdf9e' stop-opacity='.5'/><stop offset='1' stop-color='#ffdf9e' stop-opacity='0'/>
+<stop offset='0' stop-color='#fff7e0' stop-opacity='.95'/><stop offset='.36' stop-color='#ffdc9d' stop-opacity='.52'/><stop offset='.72' stop-color='#ff9c78' stop-opacity='.18'/><stop offset='1' stop-color='#ff9c78' stop-opacity='0'/>
 </radialGradient>
 <linearGradient id='cl' x1='0' y1='0' x2='0' y2='1'>
-<stop offset='0' stop-color='#ffb08c' stop-opacity='.85'/><stop offset='1' stop-color='#e2688a' stop-opacity='.35'/>
+<stop offset='0' stop-color='#ffb896' stop-opacity='.68'/><stop offset='1' stop-color='#dc6588' stop-opacity='.22'/>
 </linearGradient>
+<filter id='mist' x='-20%' y='-40%' width='140%' height='180%'><feGaussianBlur stdDeviation='18'/></filter>
 </defs>
-<rect width='1600' height='620' fill='url(#sky)'/>
-<circle cx='820' cy='548' r='200' fill='url(#sun)'/>
-<circle cx='820' cy='548' r='74' fill='#fff3d2'/>
-<g fill='url(#cl)'>
-<ellipse cx='330' cy='250' rx='240' ry='22' opacity='.7'/><ellipse cx='520' cy='300' rx='170' ry='14' opacity='.55'/><ellipse cx='1180' cy='210' rx='290' ry='24' opacity='.75'/><ellipse cx='1010' cy='300' rx='190' ry='15' opacity='.6'/><ellipse cx='1400' cy='330' rx='210' ry='16' opacity='.5'/><ellipse cx='240' cy='380' rx='190' ry='13' opacity='.45'/>
+<rect width='1600' height='1000' fill='url(#skysea)'/>
+<circle cx='880' cy='568' r='260' fill='url(#sun)'/>
+<circle cx='880' cy='568' r='68' fill='#fff4d6' opacity='.95'/>
+<g fill='url(#cl)' filter='url(#mist)'>
+<ellipse cx='320' cy='250' rx='260' ry='24' opacity='.65'/><ellipse cx='540' cy='310' rx='190' ry='15' opacity='.5'/><ellipse cx='1200' cy='220' rx='300' ry='24' opacity='.68'/><ellipse cx='1030' cy='312' rx='200' ry='16' opacity='.52'/><ellipse cx='1410' cy='350' rx='220' ry='16' opacity='.42'/>
 </g>
-<g stroke='#33203f' stroke-width='5' fill='none' stroke-linecap='round' opacity='.8'>
-<path d='M600 180 q 14 -14 28 0'/><path d='M646 158 q 12 -12 24 0'/><path d='M1262 140 q 13 -13 26 0'/>
+<g stroke='#3a1e44' stroke-width='3.5' fill='none' stroke-linecap='round' opacity='.52'>
+<path d='M1140 285 q 12 -11 24 0'/><path d='M1180 268 q 10 -9 20 0'/><path d='M1238 296 q 11 -10 22 0'/>
 </g>
-<rect y='620' width='1600' height='380' fill='url(#sea)'/>
-<g fill='#ffc894'>
-<ellipse cx='820' cy='648' rx='150' ry='7' opacity='.5'/><ellipse cx='820' cy='676' rx='110' ry='6' opacity='.4'/><ellipse cx='820' cy='712' rx='160' ry='7' opacity='.28'/><ellipse cx='820' cy='756' rx='90' ry='5' opacity='.24'/><ellipse cx='820' cy='812' rx='140' ry='7' opacity='.16'/><ellipse cx='820' cy='880' rx='70' ry='5' opacity='.12'/>
+<g fill='#ffd0a2'>
+<ellipse cx='880' cy='656' rx='170' ry='8' opacity='.42'/><ellipse cx='880' cy='688' rx='125' ry='6' opacity='.32'/><ellipse cx='880' cy='728' rx='155' ry='7' opacity='.22'/><ellipse cx='880' cy='776' rx='95' ry='5' opacity='.18'/><ellipse cx='880' cy='834' rx='135' ry='6' opacity='.12'/><ellipse cx='880' cy='896' rx='75' ry='4' opacity='.09'/>
 </g>
-<path d='M0 912 Q 400 884 800 910 T 1600 902 V1000 H0 Z' fill='#170a2b' opacity='.9'/>
-<path d='M0 956 Q 420 934 860 954 T 1600 948 V1000 H0 Z' fill='#10061f'/>
-<path d='M60 700 q 120 26 240 6' stroke='#ff9d8a' stroke-width='3' fill='none' opacity='.3'/>
-<path d='M1180 730 q 130 22 250 2' stroke='#ff9d8a' stroke-width='3' fill='none' opacity='.25'/>
+<path d='M0 912 Q 400 886 800 910 T 1600 902 V1000 H0 Z' fill='#170a2b' opacity='.85'/>
+<path d='M0 956 Q 420 936 860 954 T 1600 948 V1000 H0 Z' fill='#10061f'/>
 </svg>`;
 
-/* ---------- 水墨：远山淡影、留白与朱砂 ---------- */
+/* ---------- 水墨：宣纸留白、烟岚远山与淡朱印 ---------- */
 const INK = `${SVG_HEAD}
 <defs>
 <linearGradient id='paper' x1='0' y1='0' x2='0' y2='1'>
-<stop offset='0' stop-color='#f4efe2'/><stop offset='1' stop-color='#e6dec9'/>
+<stop offset='0' stop-color='#f5f1e6'/><stop offset='.55' stop-color='#eee8d8'/><stop offset='1' stop-color='#e2dac5'/>
 </linearGradient>
-<filter id='wash' x='-20%' y='-20%' width='140%' height='140%'><feGaussianBlur stdDeviation='7'/></filter>
-<filter id='wash2' x='-20%' y='-20%' width='140%' height='140%'><feGaussianBlur stdDeviation='14'/></filter>
+<radialGradient id='sun' cx='.5' cy='.5' r='.5'>
+<stop offset='0' stop-color='#c64b3c' stop-opacity='.52'/><stop offset='.65' stop-color='#c64b3c' stop-opacity='.34'/><stop offset='1' stop-color='#c64b3c' stop-opacity='0'/>
+</radialGradient>
+<filter id='wash' x='-20%' y='-20%' width='140%' height='140%'><feGaussianBlur stdDeviation='8'/></filter>
+<filter id='wash2' x='-20%' y='-20%' width='140%' height='140%'><feGaussianBlur stdDeviation='18'/></filter>
 </defs>
 <rect width='1600' height='1000' fill='url(#paper)'/>
-<circle cx='1300' cy='185' r='46' fill='#bf4034' opacity='.78'/>
+<circle cx='1415' cy='435' r='82' fill='url(#sun)'/>
+<circle cx='1415' cy='435' r='34' fill='#c44a3b' opacity='.58'/>
 <g filter='url(#wash2)'>
-<path d='M-40 470 Q 210 300 430 440 Q 600 340 820 430 Q 1010 330 1220 430 Q 1400 350 1640 440 V 620 H -40 Z' fill='#8b8d99' opacity='.2'/>
+<path d='M-40 475 Q 220 335 450 450 Q 640 365 860 448 Q 1060 355 1270 448 Q 1440 375 1640 452 V 640 H -40 Z' fill='#878b98' opacity='.18'/>
 </g>
 <g filter='url(#wash)'>
-<path d='M-40 560 Q 170 420 380 530 Q 560 440 760 540 Q 950 450 1160 550 Q 1360 470 1640 560 V 720 H -40 Z' fill='#6f7280' opacity='.26'/>
+<path d='M-40 572 Q 190 450 400 546 Q 590 468 790 558 Q 980 476 1190 564 Q 1380 492 1640 574 V 740 H -40 Z' fill='#6d717f' opacity='.24'/>
 </g>
-<ellipse cx='420' cy='600' rx='500' ry='46' fill='#f6f1e4' opacity='.85' filter='url(#wash2)'/>
-<ellipse cx='1240' cy='640' rx='480' ry='42' fill='#f6f1e4' opacity='.8' filter='url(#wash2)'/>
-<path d='M-40 690 Q 240 560 480 670 Q 700 580 920 690 Q 1150 600 1380 700 Q 1520 650 1640 690 V 900 H -40 Z' fill='#4c4e5c' opacity='.34' filter='url(#wash)'/>
-<ellipse cx='820' cy='760' rx='620' ry='52' fill='#f4efe2' opacity='.7' filter='url(#wash2)'/>
-<path d='M-40 880 Q 300 800 640 866 Q 980 812 1300 876 Q 1480 842 1640 868 V 1000 H -40 Z' fill='#3a3c49' opacity='.5'/>
-<g stroke='#3f414d' stroke-width='7' fill='none' stroke-linecap='round' opacity='.8'>
-<path d='M60 120 Q 300 220 560 190'/><path d='M300 172 Q 360 130 428 140'/><path d='M430 186 Q 500 160 540 172'/>
-</g>
-<g stroke='#3f414d' stroke-width='4.5' fill='none' stroke-linecap='round' opacity='.75'>
-<path d='M760 240 q 16 -18 32 0'/><path d='M812 216 q 14 -16 28 0'/><path d='M868 244 q 15 -17 30 0'/>
+<ellipse cx='460' cy='612' rx='540' ry='54' fill='#f6f2e7' opacity='.86' filter='url(#wash2)'/>
+<ellipse cx='1220' cy='652' rx='520' ry='48' fill='#f5f1e6' opacity='.82' filter='url(#wash2)'/>
+<path d='M-40 704 Q 250 584 490 684 Q 720 604 940 704 Q 1170 622 1400 712 Q 1530 668 1640 704 V 910 H -40 Z' fill='#4e5260' opacity='.30' filter='url(#wash)'/>
+<ellipse cx='820' cy='774' rx='660' ry='58' fill='#f2ecdd' opacity='.72' filter='url(#wash2)'/>
+<path d='M-40 886 Q 310 818 660 874 Q 1000 824 1320 882 Q 1490 850 1640 874 V 1000 H -40 Z' fill='#3e4250' opacity='.42'/>
+<g stroke='#565a68' stroke-width='3' fill='none' stroke-linecap='round' opacity='.36'>
+<path d='M1135 375 q 11 -11 22 0'/><path d='M1175 358 q 9 -9 18 0'/><path d='M1214 378 q 10 -10 20 0'/>
 </g>
 </svg>`;
 
@@ -299,46 +298,48 @@ const DESERT = `${SVG_HEAD}
 <path d='M0 930 Q 560 856 1120 922 Q 1400 890 1600 906 V1000 H0 Z' fill='#8f3f26'/>
 </svg>`;
 
-/* ---------- 樱雨：春山樱树、落英缤纷 ---------- */
+/* ---------- 樱雨：春山雾樱、柔云落英 ---------- */
 const SAKURA = `${SVG_HEAD}
 <defs>
 <linearGradient id='sky' x1='0' y1='0' x2='0' y2='1'>
-<stop offset='0' stop-color='#fce7f0'/><stop offset='.5' stop-color='#f8cfe2'/><stop offset='1' stop-color='#d5e2ee'/>
+<stop offset='0' stop-color='#fdf0f6'/><stop offset='.48' stop-color='#f7d8e8'/><stop offset='1' stop-color='#dce5f1'/>
 </linearGradient>
-<filter id='soft' x='-30%' y='-30%' width='160%' height='160%'><feGaussianBlur stdDeviation='10'/></filter>
+<radialGradient id='sun' cx='.5' cy='.5' r='.5'>
+<stop offset='0' stop-color='#fffafc' stop-opacity='.9'/><stop offset='.6' stop-color='#fde4f0' stop-opacity='.35'/><stop offset='1' stop-color='#fde4f0' stop-opacity='0'/>
+</radialGradient>
+<radialGradient id='blossom' cx='.45' cy='.42' r='.55'>
+<stop offset='0' stop-color='#ffe8f2'/><stop offset='.55' stop-color='#f6bed8'/><stop offset='1' stop-color='#ea9cc0' stop-opacity='.85'/>
+</radialGradient>
+<filter id='soft' x='-30%' y='-30%' width='160%' height='160%'><feGaussianBlur stdDeviation='14'/></filter>
+<filter id='bloom' x='-25%' y='-25%' width='150%' height='150%'><feGaussianBlur stdDeviation='6'/></filter>
 </defs>
 <rect width='1600' height='1000' fill='url(#sky)'/>
-<path d='M160 580 Q 470 300 790 580 Z' fill='#8494c8' opacity='.85'/>
-<path d='M430 398 Q 470 366 512 396 Q 470 344 430 398' fill='#f6f8ff'/>
-<path d='M368 470 Q 470 380 574 470 Q 470 424 368 470 Z' fill='#f6f8ff' opacity='.9'/>
-<ellipse cx='480' cy='596' rx='430' ry='46' fill='#fce7f0' opacity='.8' filter='url(#soft)'/>
-<path d='M0 700 Q 400 650 800 688 Q 1220 646 1600 680 V1000 H0 Z' fill='#f0cbde'/>
-<path d='M0 820 Q 500 772 1000 812 Q 1330 782 1600 806 V1000 H0 Z' fill='#eab4cf'/>
-<g>
-<path d='M235 1000 C 244 892 238 806 268 726 C 276 706 288 690 304 678' stroke='#5f4348' stroke-width='17' fill='none' stroke-linecap='round'/>
-<path d='M258 800 C 300 780 330 754 344 722' stroke='#5f4348' stroke-width='9' fill='none' stroke-linecap='round'/>
-<path d='M266 754 C 240 730 226 706 222 680' stroke='#5f4348' stroke-width='8' fill='none' stroke-linecap='round'/>
-<g fill='#f6b9d3'>
-<circle cx='320' cy='650' r='86'/><circle cx='420' cy='606' r='70'/><circle cx='250' cy='600' r='64'/><circle cx='380' cy='688' r='58'/>
+<circle cx='1160' cy='250' r='300' fill='url(#sun)'/>
+<path d='M240 620 Q 560 350 890 620 Z' fill='#8e9dcd' opacity='.58'/>
+<path d='M512 430 Q 560 398 608 428 Q 560 378 512 430' fill='#f9fbff' opacity='.92'/>
+<path d='M448 504 Q 560 412 674 504 Q 560 462 448 504 Z' fill='#f8faff' opacity='.84'/>
+<ellipse cx='560' cy='626' rx='540' ry='56' fill='#fcebf3' opacity='.85' filter='url(#soft)'/>
+<path d='M0 712 Q 400 662 820 698 Q 1240 658 1600 692 V1000 H0 Z' fill='#f0d0e0' opacity='.82'/>
+<path d='M0 832 Q 500 784 1020 822 Q 1340 792 1600 816 V1000 H0 Z' fill='#e8bad0' opacity='.85'/>
+<g opacity='.88'>
+<path d='M165 1000 C 178 900 186 815 232 742 C 254 708 282 686 318 672' stroke='#6b4d55' stroke-width='11' fill='none' stroke-linecap='round' opacity='.75'/>
+<path d='M214 812 C 266 786 304 756 334 724' stroke='#6b4d55' stroke-width='6.5' fill='none' stroke-linecap='round' opacity='.7'/>
+<path d='M226 766 C 194 742 174 714 166 684' stroke='#6b4d55' stroke-width='5.5' fill='none' stroke-linecap='round' opacity='.65'/>
+<g fill='url(#blossom)' filter='url(#bloom)'>
+<ellipse cx='260' cy='656' rx='118' ry='78'/><ellipse cx='378' cy='634' rx='92' ry='62'/><ellipse cx='168' cy='622' rx='84' ry='58'/><ellipse cx='316' cy='702' rx='86' ry='52'/>
 </g>
-<g fill='#f19fbf' opacity='.85'>
-<circle cx='360' cy='640' r='52'/><circle cx='282' cy='668' r='46'/><circle cx='452' cy='650' r='40'/>
-</g>
-<g fill='#fbd7e6' opacity='.9'>
-<circle cx='340' cy='596' r='40'/><circle cx='300' cy='708' r='34'/>
+<g fill='#fce3ef' opacity='.65' filter='url(#bloom)'>
+<ellipse cx='286' cy='618' rx='66' ry='40'/><ellipse cx='392' cy='612' rx='52' ry='32'/>
 </g>
 </g>
-<g>
-<path d='M1420 1000 C 1412 912 1418 848 1394 786' stroke='#5f4348' stroke-width='14' fill='none' stroke-linecap='round'/>
-<g fill='#f6b9d3'>
-<circle cx='1370' cy='742' r='66'/><circle cx='1444' cy='706' r='54'/><circle cx='1320' cy='688' r='46'/>
-</g>
-<g fill='#f19fbf' opacity='.85'>
-<circle cx='1408' cy='748' r='40'/><circle cx='1348' cy='726' r='36'/>
+<g opacity='.82'>
+<path d='M1475 1000 C 1464 912 1456 842 1420 778' stroke='#6b4d55' stroke-width='9' fill='none' stroke-linecap='round' opacity='.7'/>
+<g fill='url(#blossom)' filter='url(#bloom)'>
+<ellipse cx='1410' cy='726' rx='96' ry='62'/><ellipse cx='1502' cy='694' rx='78' ry='54'/><ellipse cx='1348' cy='748' rx='64' ry='42'/>
 </g>
 </g>
-<g fill='#f5aacd'>
-<ellipse cx='620' cy='420' rx='8' ry='4.5' opacity='.8' transform='rotate(28 620 420)'/><ellipse cx='760' cy='330' rx='7' ry='4' opacity='.6' transform='rotate(-20 760 330)'/><ellipse cx='900' cy='470' rx='8' ry='4.5' opacity='.75' transform='rotate(40 900 470)'/><ellipse cx='1040' cy='380' rx='7' ry='4' opacity='.65' transform='rotate(-30 1040 380)'/><ellipse cx='1150' cy='520' rx='8' ry='4.5' opacity='.8' transform='rotate(18 1150 520)'/><ellipse cx='540' cy='560' rx='7' ry='4' opacity='.7' transform='rotate(-42 540 560)'/><ellipse cx='980' cy='610' rx='8' ry='4.5' opacity='.7' transform='rotate(24 980 610)'/><ellipse cx='1230' cy='440' rx='7' ry='4' opacity='.6' transform='rotate(-16 1230 440)'/><ellipse cx='700' cy='700' rx='8' ry='4.5' opacity='.75' transform='rotate(32 700 700)'/><ellipse cx='1330' cy='560' rx='7' ry='4' opacity='.7' transform='rotate(-24 1330 560)'/><ellipse cx='440' cy='470' rx='7' ry='4' opacity='.6' transform='rotate(12 440 470)'/><ellipse cx='1090' cy='700' rx='8' ry='4.5' opacity='.7' transform='rotate(-36 1090 700)'/><ellipse cx='820' cy='240' rx='7' ry='4' opacity='.55' transform='rotate(22 820 240)'/><ellipse cx='1460' cy='640' rx='7' ry='4' opacity='.65' transform='rotate(-12 1460 640)'/>
+<g fill='#f29ec4'>
+<ellipse cx='620' cy='420' rx='7' ry='3.8' opacity='.65' transform='rotate(28 620 420)'/><ellipse cx='760' cy='330' rx='6' ry='3.4' opacity='.5' transform='rotate(-20 760 330)'/><ellipse cx='900' cy='470' rx='7' ry='3.8' opacity='.6' transform='rotate(40 900 470)'/><ellipse cx='1040' cy='380' rx='6' ry='3.4' opacity='.55' transform='rotate(-30 1040 380)'/><ellipse cx='1150' cy='520' rx='7' ry='3.8' opacity='.65' transform='rotate(18 1150 520)'/><ellipse cx='540' cy='560' rx='6' ry='3.4' opacity='.55' transform='rotate(-42 540 560)'/><ellipse cx='980' cy='610' rx='7' ry='3.8' opacity='.58' transform='rotate(24 980 610)'/><ellipse cx='1230' cy='440' rx='6' ry='3.4' opacity='.5' transform='rotate(-16 1230 440)'/><ellipse cx='700' cy='700' rx='7' ry='3.8' opacity='.6' transform='rotate(32 700 700)'/><ellipse cx='1330' cy='560' rx='6' ry='3.4' opacity='.55' transform='rotate(-24 1330 560)'/><ellipse cx='820' cy='240' rx='6' ry='3.4' opacity='.45' transform='rotate(22 820 240)'/>
 </g>
 </svg>`;
 
@@ -427,50 +428,56 @@ const WHEAT = `${SVG_HEAD}
 </g>
 </svg>`;
 
-/* ---------- 萤火：夏夜塘畔、流萤与月 ---------- */
+/* ---------- 萤火：夏夜塘畔、暮岚流萤与月 ---------- */
 const FIREFLY = `${SVG_HEAD}
 <defs>
 <linearGradient id='sky' x1='0' y1='0' x2='0' y2='1'>
-<stop offset='0' stop-color='#152f3e'/><stop offset='.42' stop-color='#2e4f55'/><stop offset='.72' stop-color='#b5714a'/><stop offset='1' stop-color='#e2a96b'/>
+<stop offset='0' stop-color='#0d1f2d'/><stop offset='.42' stop-color='#193944'/><stop offset='.72' stop-color='#305256'/><stop offset='1' stop-color='#162f33'/>
 </linearGradient>
-<radialGradient id='glow' cx='.5' cy='.5' r='.5'>
-<stop offset='0' stop-color='#ffe89a' stop-opacity='.9'/><stop offset='.4' stop-color='#ffe89a' stop-opacity='.25'/><stop offset='1' stop-color='#ffe89a' stop-opacity='0'/>
+<radialGradient id='dusk' cx='.5' cy='.62' r='.55'>
+<stop offset='0' stop-color='#d28c56' stop-opacity='.34'/><stop offset='.55' stop-color='#7a5744' stop-opacity='.14'/><stop offset='1' stop-color='#193944' stop-opacity='0'/>
 </radialGradient>
+<radialGradient id='glow' cx='.5' cy='.5' r='.5'>
+<stop offset='0' stop-color='#ffeb9f' stop-opacity='.92'/><stop offset='.38' stop-color='#ffe48d' stop-opacity='.32'/><stop offset='1' stop-color='#ffe48d' stop-opacity='0'/>
+</radialGradient>
+<filter id='mist' x='-20%' y='-40%' width='140%' height='180%'><feGaussianBlur stdDeviation='18'/></filter>
 </defs>
 <rect width='1600' height='1000' fill='url(#sky)'/>
-<circle cx='1270' cy='170' r='40' fill='url(#glow)'/>
-<circle cx='1270' cy='170' r='26' fill='#ffedbe' opacity='.95'/>
+<rect width='1600' height='1000' fill='url(#dusk)'/>
+<circle cx='1270' cy='180' r='82' fill='url(#glow)'/>
+<circle cx='1270' cy='180' r='26' fill='#fff0c4' opacity='.94'/>
 <g fill='#fff3d2'>
 <circle cx='150' cy='110' r='1.4' opacity='.6'/><circle cx='330' cy='70' r='1.1' opacity='.45'/><circle cx='520' cy='150' r='1.2' opacity='.5'/><circle cx='760' cy='90' r='1.3' opacity='.55'/><circle cx='960' cy='150' r='1' opacity='.4'/><circle cx='1450' cy='90' r='1.2' opacity='.5'/><circle cx='1560' cy='190' r='1' opacity='.4'/><circle cx='420' cy='220' r='1' opacity='.4'/>
 </g>
-<path d='M0 640 L90 608 180 634 280 596 380 632 480 600 580 636 680 602 780 638 880 604 980 638 1080 606 1180 640 1280 606 1380 636 1480 608 1600 634 V1000 H0 Z' fill='#122b2e'/>
-<path d='M0 730 Q 400 700 800 724 Q 1220 696 1600 720 V1000 H0 Z' fill='#0e2428'/>
-<rect y='790' width='1600' height='210' fill='#0a1d22'/>
-<g stroke='#3f6a68' stroke-width='2.5' opacity='.45'>
+<path d='M0 645 Q 240 598 480 632 Q 760 590 1040 634 Q 1340 596 1600 628 V1000 H0 Z' fill='#11292d' opacity='.92'/>
+<ellipse cx='800' cy='655' rx='760' ry='54' fill='#5c8780' opacity='.18' filter='url(#mist)'/>
+<path d='M0 732 Q 400 704 800 726 Q 1220 698 1600 722 V1000 H0 Z' fill='#0d2226'/>
+<rect y='790' width='1600' height='210' fill='#08181d'/>
+<g stroke='#3f6a68' stroke-width='2.5' opacity='.42'>
 <line x1='240' y1='828' x2='560' y2='828'/><line x1='320' y1='862' x2='700' y2='862'/><line x1='180' y1='900' x2='480' y2='900'/><line x1='900' y1='840' x2='1240' y2='840'/><line x1='980' y1='880' x2='1420' y2='880'/><line x1='860' y1='922' x2='1160' y2='922'/>
 </g>
-<g stroke='#ffedbe' opacity='.3' stroke-width='3' stroke-linecap='round'>
+<g stroke='#ffedbe' opacity='.28' stroke-width='3' stroke-linecap='round'>
 <line x1='1266' y1='812' x2='1266' y2='836'/><line x1='1266' y1='856' x2='1266' y2='884'/><line x1='1270' y1='906' x2='1270' y2='940'/>
 </g>
-<g stroke='#081518' stroke-width='4' fill='none' stroke-linecap='round'>
+<g stroke='#071418' stroke-width='4' fill='none' stroke-linecap='round'>
 <path d='M100 1000 C 106 930 100 870 112 810 C 118 778 114 750 118 724'/><path d='M150 1000 C 152 940 148 896 158 848'/><path d='M70 1000 C 72 950 68 912 76 868'/><path d='M1460 1000 C 1454 926 1462 862 1450 800 C 1444 768 1450 740 1446 714'/><path d='M1512 1000 C 1516 944 1510 900 1520 852'/><path d='M1408 1000 C 1406 952 1410 914 1402 872'/>
 </g>
 <g fill='#ffe89a'>
-<circle cx='300' cy='690' r='11' opacity='.16'/><circle cx='300' cy='690' r='2.8'/>
-<circle cx='480' cy='740' r='13' opacity='.15'/><circle cx='480' cy='740' r='3'/>
-<circle cx='640' cy='650' r='10' opacity='.16'/><circle cx='640' cy='650' r='2.4'/>
-<circle cx='820' cy='712' r='12' opacity='.15'/><circle cx='820' cy='712' r='2.8'/>
-<circle cx='980' cy='664' r='10' opacity='.17'/><circle cx='980' cy='664' r='2.4'/>
-<circle cx='1140' cy='736' r='13' opacity='.14'/><circle cx='1140' cy='736' r='3'/>
-<circle cx='420' cy='616' r='9' opacity='.15'/><circle cx='420' cy='616' r='2.2'/>
-<circle cx='760' cy='580' r='9' opacity='.14'/><circle cx='760' cy='580' r='2.2'/>
-<circle cx='1060' cy='600' r='10' opacity='.15'/><circle cx='1060' cy='600' r='2.4'/>
-<circle cx='240' cy='800' r='11' opacity='.14'/><circle cx='240' cy='800' r='2.6'/>
-<circle cx='580' cy='828' r='10' opacity='.13'/><circle cx='580' cy='828' r='2.4'/>
-<circle cx='900' cy='808' r='11' opacity='.14'/><circle cx='900' cy='808' r='2.6'/>
-<circle cx='1220' cy='790' r='9' opacity='.13'/><circle cx='1220' cy='790' r='2.2'/>
-<circle cx='1380' cy='700' r='10' opacity='.15'/><circle cx='1380' cy='700' r='2.4'/>
-<circle cx='1320' cy='880' r='10' opacity='.12'/><circle cx='1320' cy='880' r='2.4'/>
+<circle cx='300' cy='690' r='16' fill='url(#glow)' opacity='.65'/><circle cx='300' cy='690' r='2.8'/>
+<circle cx='480' cy='740' r='18' fill='url(#glow)' opacity='.6'/><circle cx='480' cy='740' r='3'/>
+<circle cx='640' cy='650' r='14' fill='url(#glow)' opacity='.6'/><circle cx='640' cy='650' r='2.4'/>
+<circle cx='820' cy='712' r='16' fill='url(#glow)' opacity='.6'/><circle cx='820' cy='712' r='2.8'/>
+<circle cx='980' cy='664' r='15' fill='url(#glow)' opacity='.65'/><circle cx='980' cy='664' r='2.4'/>
+<circle cx='1140' cy='736' r='18' fill='url(#glow)' opacity='.55'/><circle cx='1140' cy='736' r='3'/>
+<circle cx='420' cy='616' r='12' fill='url(#glow)' opacity='.55'/><circle cx='420' cy='616' r='2.2'/>
+<circle cx='760' cy='580' r='12' fill='url(#glow)' opacity='.5'/><circle cx='760' cy='580' r='2.2'/>
+<circle cx='1060' cy='600' r='14' fill='url(#glow)' opacity='.55'/><circle cx='1060' cy='600' r='2.4'/>
+<circle cx='240' cy='800' r='14' fill='url(#glow)' opacity='.5'/><circle cx='240' cy='800' r='2.6'/>
+<circle cx='580' cy='828' r='13' fill='url(#glow)' opacity='.5'/><circle cx='580' cy='828' r='2.4'/>
+<circle cx='900' cy='808' r='15' fill='url(#glow)' opacity='.52'/><circle cx='900' cy='808' r='2.6'/>
+<circle cx='1220' cy='790' r='12' fill='url(#glow)' opacity='.48'/><circle cx='1220' cy='790' r='2.2'/>
+<circle cx='1380' cy='700' r='14' fill='url(#glow)' opacity='.55'/><circle cx='1380' cy='700' r='2.4'/>
+<circle cx='1320' cy='880' r='13' fill='url(#glow)' opacity='.45'/><circle cx='1320' cy='880' r='2.4'/>
 </g>
 </svg>`;
 
@@ -603,77 +610,107 @@ const VINYL = vinylSvg(false);
 /** 音频律动激活时的基座版：柱退化为静态剪影、涟漪移除（由律动层实时驱动） */
 const VINYL_CALM = vinylSvg(true);
 
-/** 深色主题纱的快捷构造：自上而下三段压暗 */
-const darkScrim = (a1: number, a2: number, a3: number) =>
-  `linear-gradient(180deg, rgba(12,10,18,${a1}) 0%, rgba(12,10,18,${a2}) 55%, rgba(12,10,18,${a3}) 100%)`;
-/** 浅色主题纱的快捷构造：自上而下两段提亮 */
-const lightScrim = (a1: number, a2: number) =>
-  `linear-gradient(180deg, rgba(252,252,254,${a1}) 0%, rgba(252,252,254,${a2}) 100%)`;
+/** 色相协调的深色氛围纱：深色模式始终保持深邃沉浸 */
+const tintDark = (r: number, g: number, b: number, a1: number, a2: number, a3: number) =>
+  `linear-gradient(180deg, rgba(${r},${g},${b},${a1}) 0%, rgba(${r},${g},${b},${a2}) 55%, rgba(${r},${g},${b},${a3}) 100%)`;
+/** 色相协调的浅色氛围纱：浅色模式始终保持明亮清透，与深色模式层次分明且保留皮肤固有色调 */
+const tintLight = (r: number, g: number, b: number, a1: number, a2: number) =>
+  `linear-gradient(180deg, rgba(${r},${g},${b},${a1}) 0%, rgba(${r},${g},${b},${a2}) 100%)`;
 
 export const SKINS: Skin[] = [
-  // 每套皮肤按自身明暗分布单独调双主题纱：严格遵循深色/浅色主题，保证文字高对比度可读
+  // 每套皮肤按自身明暗与色相精调双主题氛围纱：
+  // · 深色模式 = 沉浸夜色（浅色壁纸转化为夜韵深调，深色壁纸保持通透深邃）；
+  // · 浅色模式 = 明亮粉彩（深色壁纸转化为清透冬日/水彩浅调，浅色壁纸轻纱提亮）。
   {
-    key: "starry", name: "星夜", nameEn: "Starry Night", desc: "静谧深蓝 · 山月相伴", descEn: "Deep indigo sky · Moonlit peaks", svg: STARRY,
-    scrimDark: darkScrim(0.1, 0.24, 0.38), scrimLight: lightScrim(0.74, 0.82),
+    key: "starry", name: "星夜", nameEn: "Starry Night", desc: "静谧深蓝 · 山月相伴", descEn: "Deep indigo sky · Moonlit peaks",
+    tone: "dark", svg: STARRY,
+    scrimDark: tintDark(8, 12, 28, 0.08, 0.20, 0.32),
+    scrimLight: tintLight(238, 243, 254, 0.60, 0.68),
   },
   {
-    key: "aurora", name: "极光", nameEn: "Aurora", desc: "寒夜雪原 · 光幕流动", descEn: "Arctic tundra · Flowing lights", svg: AURORA,
-    scrimDark: darkScrim(0.14, 0.3, 0.44), scrimLight: lightScrim(0.72, 0.8),
+    key: "aurora", name: "极光", nameEn: "Aurora", desc: "寒夜雪原 · 光幕流动", descEn: "Arctic tundra · Flowing lights",
+    tone: "dark", svg: AURORA,
+    scrimDark: tintDark(5, 14, 22, 0.10, 0.22, 0.34),
+    scrimLight: tintLight(236, 250, 250, 0.58, 0.66),
   },
   {
-    key: "sunset", name: "晚霞", nameEn: "Sunset", desc: "海面落日 · 云霞归鸟", descEn: "Ocean sundown · Rosy dusk", svg: SUNSET,
-    scrimDark: darkScrim(0.42, 0.56, 0.66), scrimLight: lightScrim(0.36, 0.5),
+    key: "sunset", name: "晚霞", nameEn: "Sunset", desc: "海面落日 · 云霞归鸟", descEn: "Ocean sundown · Rosy dusk",
+    tone: "mid", svg: SUNSET,
+    scrimDark: tintDark(24, 12, 34, 0.40, 0.52, 0.62),
+    scrimLight: tintLight(255, 244, 240, 0.38, 0.50),
   },
   {
-    key: "ink", name: "水墨", nameEn: "Ink Wash", desc: "远山淡影 · 留白朱砂", descEn: "Misty peaks · Cinnabar stamp", svg: INK,
-    scrimDark: darkScrim(0.48, 0.62, 0.7), scrimLight: lightScrim(0.22, 0.38),
+    key: "ink", name: "水墨", nameEn: "Ink Wash", desc: "远山淡影 · 留白朱砂", descEn: "Misty peaks · Cinnabar stamp",
+    tone: "light", svg: INK,
+    scrimDark: tintDark(18, 20, 28, 0.58, 0.66, 0.72),
+    scrimLight: tintLight(252, 249, 242, 0.16, 0.28),
   },
   {
-    key: "neon", name: "霓虹", nameEn: "Neon Grid", desc: "合成波 · 网格都市", descEn: "Synthwave · Retro grid city", svg: NEON,
-    scrimDark: darkScrim(0.16, 0.32, 0.44), scrimLight: lightScrim(0.74, 0.82),
+    key: "neon", name: "霓虹", nameEn: "Neon Grid", desc: "合成波 · 网格都市", descEn: "Synthwave · Retro grid city",
+    tone: "dark", svg: NEON,
+    scrimDark: tintDark(12, 6, 26, 0.14, 0.26, 0.38),
+    scrimLight: tintLight(248, 240, 255, 0.62, 0.70),
   },
   {
-    key: "forest", name: "晨林", nameEn: "Misty Forest", desc: "雾中林线 · 斜阳流萤", descEn: "Morning pine mist · Golden rays", svg: FOREST,
-    scrimDark: darkScrim(0.28, 0.44, 0.56), scrimLight: lightScrim(0.46, 0.6),
+    key: "forest", name: "晨林", nameEn: "Misty Forest", desc: "雾中林线 · 斜阳流萤", descEn: "Morning pine mist · Golden rays",
+    tone: "mid", svg: FOREST,
+    scrimDark: tintDark(10, 22, 18, 0.38, 0.50, 0.60),
+    scrimLight: tintLight(245, 251, 245, 0.38, 0.50),
   },
   {
-    key: "snow", name: "初雪", nameEn: "First Snow", desc: "冬日暮雪 · 灯火可亲", descEn: "Winter twilight · Warm lanterns", svg: SNOW,
-    scrimDark: darkScrim(0.5, 0.64, 0.72), scrimLight: lightScrim(0.2, 0.36),
+    key: "snow", name: "初雪", nameEn: "First Snow", desc: "冬日暮雪 · 灯火可亲", descEn: "Winter twilight · Warm lanterns",
+    tone: "light", svg: SNOW,
+    scrimDark: tintDark(14, 20, 36, 0.54, 0.64, 0.70),
+    scrimLight: tintLight(245, 249, 255, 0.18, 0.30),
   },
   {
-    key: "desert", name: "大漠", nameEn: "Dunes", desc: "长河落日 · 沙丘驼影", descEn: "Desert dusk · Golden sands", svg: DESERT,
-    scrimDark: darkScrim(0.42, 0.58, 0.68), scrimLight: lightScrim(0.32, 0.46),
+    key: "desert", name: "大漠", nameEn: "Dunes", desc: "长河落日 · 沙丘驼影", descEn: "Desert dusk · Golden sands",
+    tone: "mid", svg: DESERT,
+    scrimDark: tintDark(28, 16, 12, 0.44, 0.56, 0.66),
+    scrimLight: tintLight(255, 248, 238, 0.34, 0.46),
   },
   {
-    key: "sakura", name: "樱雨", nameEn: "Sakura Rain", desc: "春山樱雪 · 落英缤纷", descEn: "Spring blossoms · Drifting petals", svg: SAKURA,
-    scrimDark: darkScrim(0.44, 0.58, 0.66), scrimLight: lightScrim(0.24, 0.4),
+    key: "sakura", name: "樱雨", nameEn: "Sakura Rain", desc: "春山樱雪 · 落英缤纷", descEn: "Spring blossoms · Drifting petals",
+    tone: "light", svg: SAKURA,
+    scrimDark: tintDark(28, 14, 28, 0.56, 0.64, 0.70),
+    scrimLight: tintLight(255, 246, 250, 0.16, 0.28),
   },
   {
-    key: "abyss", name: "深海", nameEn: "Deep Sea", desc: "光柱入海 · 鲸游深蓝", descEn: "Ocean shafts · Whale in blue", svg: ABYSS,
-    scrimDark: darkScrim(0.1, 0.26, 0.38), scrimLight: lightScrim(0.74, 0.82),
+    key: "abyss", name: "深海", nameEn: "Deep Sea", desc: "光柱入海 · 鲸游深蓝", descEn: "Ocean shafts · Whale in blue",
+    tone: "dark", svg: ABYSS,
+    scrimDark: tintDark(4, 14, 22, 0.08, 0.20, 0.32),
+    scrimLight: tintLight(236, 248, 253, 0.60, 0.68),
   },
   {
-    key: "wheat", name: "麦浪", nameEn: "Wheat Field", desc: "金色麦田 · 暮色四合", descEn: "Golden harvest · Amber dusk", svg: WHEAT,
-    scrimDark: darkScrim(0.4, 0.56, 0.64), scrimLight: lightScrim(0.34, 0.5),
+    key: "wheat", name: "麦浪", nameEn: "Wheat Field", desc: "金色麦田 · 暮色四合", descEn: "Golden harvest · Amber dusk",
+    tone: "mid", svg: WHEAT,
+    scrimDark: tintDark(24, 20, 14, 0.44, 0.56, 0.64),
+    scrimLight: tintLight(253, 250, 242, 0.34, 0.46),
   },
   {
-    key: "firefly", name: "萤火", nameEn: "Fireflies", desc: "夏夜塘畔 · 流萤点点", descEn: "Summer pond · Glowing fireflies", svg: FIREFLY,
-    scrimDark: darkScrim(0.28, 0.46, 0.56), scrimLight: lightScrim(0.54, 0.66),
+    key: "firefly", name: "萤火", nameEn: "Fireflies", desc: "夏夜塘畔 · 流萤点点", descEn: "Summer pond · Glowing fireflies",
+    tone: "dark", svg: FIREFLY,
+    scrimDark: tintDark(10, 18, 22, 0.16, 0.28, 0.40),
+    scrimLight: tintLight(238, 248, 246, 0.56, 0.64),
   },
   {
-    key: "vinyl", name: "黑胶", nameEn: "Vinyl Room", desc: "聆听室 · 唱片旋转与频谱律动", descEn: "Listening room · Spinning vinyl", svg: VINYL,
+    key: "vinyl", name: "黑胶", nameEn: "Vinyl Room", desc: "聆听室 · 唱片旋转与频谱律动", descEn: "Listening room · Spinning vinyl",
+    tone: "dark", svg: VINYL,
     svgCalm: VINYL_CALM,
-    scrimDark: darkScrim(0.12, 0.26, 0.4), scrimLight: lightScrim(0.74, 0.84),
+    scrimDark: tintDark(16, 10, 8, 0.10, 0.22, 0.34),
+    scrimLight: tintLight(250, 244, 238, 0.62, 0.70),
   },
   {
     key: "xmas-night", name: "圣诞夜", nameEn: "Christmas Eve", desc: "冬夜雪村 · 圣诞树与麋鹿雪橇", descEn: "Snowy village · Christmas tree & sleigh",
-    img: xmasNightImg, thumb: xmasNightThumb,
-    scrimDark: darkScrim(0.18, 0.32, 0.46), scrimLight: lightScrim(0.68, 0.78),
+    tone: "dark", img: xmasNightImg, thumb: xmasNightThumb,
+    scrimDark: tintDark(8, 14, 28, 0.14, 0.26, 0.38),
+    scrimLight: tintLight(240, 246, 255, 0.56, 0.64),
   },
   {
     key: "xmas-hearth", name: "暖冬壁炉", nameEn: "Yule Hearth", desc: "烛火红丝绒 · 雪窗与壁炉暖光", descEn: "Candlelit velvet · Snowy window & hearth",
-    img: xmasHearthImg, thumb: xmasHearthThumb,
-    scrimDark: darkScrim(0.1, 0.24, 0.38), scrimLight: lightScrim(0.72, 0.82),
+    tone: "dark", img: xmasHearthImg, thumb: xmasHearthThumb,
+    scrimDark: tintDark(18, 10, 8, 0.10, 0.22, 0.34),
+    scrimLight: tintLight(252, 245, 238, 0.58, 0.66),
   },
 ];
 
@@ -728,19 +765,18 @@ function applyBuiltinTextTone(t = loadSkinTextTone()) {
 }
 
 /**
- * 安全透明度映射（0~100，默认 70，严格保持深色/浅色主题不变）：
- * - 壁纸本体透明度 --skin-img-opacity：0%→0.15，70%（默认）→0.745，100%→1.00；
- * - 主题纱透明度 --skin-scrim-opacity：0%~70% 保持 1.00，70%~100% 温和放松至 0.78，
- *   让 100% 更清晰通透的同时始终守住深/浅色主题的文字对比度底线。
+ * 透明度映射（0~100，默认 70，严格保持深色/浅色主题分明）：
+ * - --skin-img-opacity：壁纸本体可见度（0%→0.18，70%→0.78，100%→1.00）；
+ * - --skin-scrim-opacity：0%~70% 保持 1.00（保证默认档深浅分明与可读性），70%~100% 柔和放松至 0.68。
  */
 export function applySkinOpacityVars(v: number) {
   const clamped = Math.max(0, Math.min(100, v));
   const root = document.documentElement.style;
-  const imgOpacity = 0.15 + (clamped / 100) * 0.85;
+  const imgOpacity = 0.18 + (clamped / 100) * 0.82;
   const scrimOpacity =
     clamped <= DEFAULT_SKIN_OPACITY
       ? 1
-      : 1 - ((clamped - DEFAULT_SKIN_OPACITY) / (100 - DEFAULT_SKIN_OPACITY)) * 0.22;
+      : 1 - ((clamped - DEFAULT_SKIN_OPACITY) / (100 - DEFAULT_SKIN_OPACITY)) * 0.32;
   root.setProperty("--skin-img-opacity", imgOpacity.toFixed(3));
   root.setProperty("--skin-scrim-opacity", scrimOpacity.toFixed(3));
 }
@@ -780,6 +816,7 @@ export function skinThumbUri(key: string): string | null {
 
 export function applySkin(key: string, calm = skinSupportsFx(key)) {
   const root = document.documentElement.style;
+  const ds = document.documentElement.dataset;
   const uri = skinUri(key, calm);
   if (uri) {
     root.setProperty("--skin-url", uri);
@@ -789,7 +826,8 @@ export function applySkin(key: string, calm = skinSupportsFx(key)) {
     root.removeProperty("--skin-blur");
     root.removeProperty("--skin-shadow-a");
     root.removeProperty("--skin-veil");
-    delete document.documentElement.dataset.skinTone;
+    ds.skin = "on";
+    ds.skinKey = key;
     if (key === CUSTOM_SKIN) {
       applyCustomSkinVars();
     } else {
@@ -799,8 +837,11 @@ export function applySkin(key: string, calm = skinSupportsFx(key)) {
       applyBuiltinTextTone();
       const skin = SKINS.find((s) => s.key === key);
       if (skin) {
+        ds.skinTone = skin.tone;
         root.setProperty("--skin-scrim-dark", skin.scrimDark);
         root.setProperty("--skin-scrim-light", skin.scrimLight);
+      } else {
+        ds.skinTone = "mid";
       }
     }
   } else {
@@ -817,14 +858,10 @@ export function applySkin(key: string, calm = skinSupportsFx(key)) {
     root.removeProperty("--skin-blur");
     root.removeProperty("--skin-shadow-a");
     root.removeProperty("--skin-veil");
-    delete document.documentElement.dataset.skinTone;
-    delete document.documentElement.dataset.customText;
-  }
-  document.documentElement.dataset.skin = uri ? "on" : "off";
-  if (uri) {
-    document.documentElement.dataset.skinKey = key;
-  } else {
-    delete document.documentElement.dataset.skinKey;
+    ds.skin = "off";
+    delete ds.skinKey;
+    delete ds.skinTone;
+    delete ds.customText;
   }
 }
 
@@ -907,20 +944,22 @@ export function applyCustomSkinVars() {
   applySkinOpacityVars(s.scrim);
   root.setProperty(
     "--skin-scrim-dark",
-    "linear-gradient(180deg, rgba(12,10,18,0.3) 0%, rgba(12,10,18,0.48) 100%)"
+    "linear-gradient(180deg, rgba(12,10,18,0.34) 0%, rgba(12,10,18,0.52) 100%)"
   );
   root.setProperty(
     "--skin-scrim-light",
-    "linear-gradient(180deg, rgba(252,252,254,0.34) 0%, rgba(252,252,254,0.5) 100%)"
+    "linear-gradient(180deg, rgba(248,250,254,0.44) 0%, rgba(248,250,254,0.58) 100%)"
   );
+  document.documentElement.dataset.skinTone = "mid";
   if (s.text !== "auto") {
     document.documentElement.dataset.customText = s.text;
   } else {
+    delete document.documentElement.dataset.customText;
     void applyCustomAutoText();
   }
 }
 
-/** 自动文字色系：采样图片平均亮度，亮图配深字、暗图配浅字 */
+/** 自动文字色系：采样自定义图片平均亮度，写入 data-skin-tone 并按亮度自动匹配文字 */
 export async function applyCustomAutoText() {
   const imgPath = activeCustomImage();
   if (!imgPath) return;
@@ -942,9 +981,13 @@ export async function applyCustomAutoText() {
       n++;
     }
     const avg = acc / n / 255;
-    document.documentElement.dataset.customText = avg > 0.55 ? "dark" : "light";
+    if (document.documentElement.dataset.skinKey !== CUSTOM_SKIN) return;
+    document.documentElement.dataset.skinTone =
+      avg > 0.62 ? "light" : avg < 0.38 ? "dark" : "mid";
   } catch {
-    document.documentElement.dataset.customText = "light";
+    if (document.documentElement.dataset.skinKey === CUSTOM_SKIN) {
+      document.documentElement.dataset.skinTone = "mid";
+    }
   }
 }
 

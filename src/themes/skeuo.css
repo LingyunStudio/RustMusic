@@ -217,9 +217,7 @@ html[data-ui="skeuo"] body {
   -webkit-font-smoothing: antialiased;
   user-select: none;
   cursor: default;
-  transition:
-    background 0.35s ease,
-    color 0.35s ease;
+  transition: background 0.25s ease;
 }
 
 html[data-ui="skeuo"] input,
@@ -339,14 +337,14 @@ html[data-ui="skeuo"] .btn-ghost:active > svg {
   to { opacity: 1; transform: translateY(0); }
 }
 html[data-ui="skeuo"] .anim-view {
-  animation: sk-viewIn 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: sk-viewIn 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 @keyframes sk-rowIn {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 html[data-ui="skeuo"] .anim-row {
-  animation: sk-rowIn 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: sk-rowIn 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   animation-delay: calc(var(--row-idx, 0) * 20ms);
 }
 
@@ -389,7 +387,7 @@ html[data-ui="skeuo"] .btn-primary:hover::after {
   to { opacity: 1; transform: translateY(0); }
 }
 html[data-ui="skeuo"] .anim-bar {
-  animation: sk-barIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: sk-barIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 
 html[data-ui="skeuo"] .hover-lift {
@@ -411,137 +409,122 @@ html[data-ui="skeuo"] .glass-sheen {
   animation: sk-glassSheen 9s ease-in-out infinite;
 }
 
-/* ---------- 皮肤启用时（html[data-skin="on"]）：半透明磨砂金属（Tactile Frosted Metal） ----------
-   严格遵循当前深色/浅色主题的面板明暗，仅适配文字可读性。 */
+/* ---------- 皮肤启用时（html[data-skin="on"]）：半透明阳极烟熏金属 / Braun 温润白瓷（Tactile Hi-Fi） ----------
+   保留拟物独有的通高贴边机架侧栏、CNC 微倒角、凹陷沉槽、实体触感按键与蓝宝石 OLED 显示窗，
+   面板更有物理厚度与触感，与标准极简及液态水晶明确区隔，且深浅模式层次分明。 */
 html[data-ui="skeuo"][data-skin="on"] {
-  --glass-bg: rgba(18, 17, 16, 0.42);
-  --glass-bg-strong: rgba(20, 19, 18, 0.78);
-  --bar-glass: linear-gradient(180deg, rgba(28, 26, 24, 0.62) 0%, rgba(16, 15, 14, 0.72) 100%);
+  --ink: #f6f2ea;
+  --ink-2: rgba(246, 242, 234, 0.84);
+  --ink-3: rgba(246, 242, 234, 0.60);
+  --glass-bg: linear-gradient(180deg, rgba(32, 30, 27, 0.60) 0%, rgba(21, 20, 18, 0.68) 100%);
+  --glass-bg-strong: rgba(24, 23, 21, 0.94);
+  --bar-glass: linear-gradient(180deg, rgba(34, 32, 29, 0.78) 0%, rgba(20, 19, 17, 0.85) 100%);
   --bar-line: rgba(255, 248, 236, 0.14);
-  --bar-blur: 12px;
+  --bar-blur: 14px;
   --bar-shadow:
-    0 14px 36px -10px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 248, 236, 0.14),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+    0 14px 36px -10px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 248, 236, 0.15),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
   --sk-edge: rgba(255, 248, 236, 0.13);
-  --sk-divider: rgba(255, 248, 236, 0.1);
+  --sk-divider: rgba(255, 248, 236, 0.10);
   --sk-divider-hi: rgba(255, 248, 236, 0.04);
-  --sk-groove-bg: rgba(10, 10, 12, 0.38);
+  --sk-groove-bg: rgba(10, 10, 11, 0.52);
   --sk-groove-border: rgba(255, 248, 236, 0.13);
   --sk-groove-shadow:
-    inset 0 1.5px 4px rgba(0, 0, 0, 0.48),
+    inset 0 1.5px 4px rgba(0, 0, 0, 0.58),
     0 1px 0 rgba(255, 248, 236, 0.08);
-  --sk-pressed-bg: rgba(12, 12, 14, 0.52);
-  --sk-pressed-border: rgba(255, 248, 236, 0.14);
+  --sk-pressed-bg: rgba(11, 11, 12, 0.62);
+  --sk-pressed-border: rgba(255, 248, 236, 0.15);
   --sk-pressed-shadow:
-    inset 0 1.5px 4px rgba(0, 0, 0, 0.52),
+    inset 0 1.5px 4px rgba(0, 0, 0, 0.60),
     0 1px 0 rgba(255, 248, 236, 0.08);
   --sk-row-hover-bg: rgba(255, 248, 236, 0.08);
   --sk-row-hover-border: rgba(255, 248, 236, 0.12);
-  --sk-row-hover-shadow: inset 0 1px 0 rgba(255, 248, 236, 0.1);
-  --sk-window-bg: rgba(20, 19, 18, 0.72);
+  --sk-row-hover-shadow: inset 0 1px 0 rgba(255, 248, 236, 0.10);
+  --sk-window-bg: rgba(22, 21, 19, 0.88);
   --lyric-dim: var(--ink-3);
 }
 
 html[data-ui="skeuo"][data-theme="light"][data-skin="on"] {
-  --glass-bg: rgba(250, 248, 244, 0.44);
-  --glass-bg-strong: rgba(252, 250, 246, 0.8);
-  --bar-glass: linear-gradient(180deg, rgba(255, 254, 250, 0.64) 0%, rgba(244, 241, 235, 0.72) 100%);
-  --bar-line: rgba(255, 255, 255, 0.52);
-  --bar-blur: 12px;
+  --ink: #1e1c18;
+  --ink-2: rgba(30, 28, 24, 0.82);
+  --ink-3: rgba(30, 28, 24, 0.58);
+  --glass-bg: linear-gradient(180deg, rgba(250, 248, 243, 0.66) 0%, rgba(242, 239, 232, 0.74) 100%);
+  --glass-bg-strong: rgba(252, 250, 246, 0.95);
+  --bar-glass: linear-gradient(180deg, rgba(255, 254, 250, 0.80) 0%, rgba(244, 241, 235, 0.88) 100%);
+  --bar-line: rgba(36, 30, 22, 0.13);
+  --bar-blur: 14px;
   --bar-shadow:
     0 14px 34px -10px rgba(32, 28, 22, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    inset 0 -1px 0 rgba(36, 30, 22, 0.06);
-  --sk-edge: rgba(255, 255, 255, 0.5);
-  --sk-divider: rgba(36, 30, 22, 0.1);
-  --sk-divider-hi: rgba(255, 255, 255, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(36, 30, 22, 0.07);
+  --sk-edge: rgba(36, 30, 22, 0.13);
+  --sk-divider: rgba(36, 30, 22, 0.11);
+  --sk-divider-hi: rgba(255, 255, 255, 0.58);
   --sk-groove-bg: rgba(36, 30, 22, 0.09);
   --sk-groove-border: rgba(36, 30, 22, 0.14);
   --sk-groove-shadow:
-    inset 0 1.5px 3px rgba(36, 30, 22, 0.14),
-    0 1px 0 rgba(255, 255, 255, 0.55);
-  --sk-pressed-bg: rgba(36, 30, 22, 0.14);
+    inset 0 1.5px 3px rgba(36, 30, 22, 0.15),
+    0 1px 0 rgba(255, 255, 255, 0.65);
+  --sk-pressed-bg: rgba(36, 30, 22, 0.13);
   --sk-pressed-border: rgba(36, 30, 22, 0.18);
   --sk-pressed-shadow:
     inset 0 1.5px 3px rgba(36, 30, 22, 0.18),
-    0 1px 0 rgba(255, 255, 255, 0.5);
-  --sk-row-hover-bg: rgba(255, 255, 255, 0.36);
-  --sk-row-hover-border: rgba(255, 255, 255, 0.48);
-  --sk-row-hover-shadow: 0 2px 8px rgba(36, 30, 22, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.72);
-  --sk-window-bg: rgba(252, 250, 246, 0.78);
+    0 1px 0 rgba(255, 255, 255, 0.58);
+  --sk-row-hover-bg: rgba(255, 255, 255, 0.52);
+  --sk-row-hover-border: rgba(36, 30, 22, 0.08);
+  --sk-row-hover-shadow: 0 2px 6px rgba(36, 30, 22, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --sk-window-bg: rgba(250, 248, 244, 0.92);
+}
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] body {
+  --accent-strong: color-mix(in srgb, var(--accent) 72%, #14100c);
 }
 
 html[data-ui="skeuo"][data-skin="on"] .glass {
-  backdrop-filter: blur(11px) saturate(1.14);
-  -webkit-backdrop-filter: blur(11px) saturate(1.14);
+  backdrop-filter: blur(12px) saturate(1.12);
+  -webkit-backdrop-filter: blur(12px) saturate(1.12);
   box-shadow:
-    0 10px 28px -8px rgba(0, 0, 0, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+    0 10px 28px -8px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 248, 236, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.30);
 }
 html[data-ui="skeuo"][data-skin="on"] .glass-strong {
-  backdrop-filter: blur(16px) saturate(1.18);
-  -webkit-backdrop-filter: blur(16px) saturate(1.18);
+  backdrop-filter: blur(18px) saturate(1.16);
+  -webkit-backdrop-filter: blur(18px) saturate(1.16);
 }
 html[data-ui="skeuo"][data-skin="on"] .skeuo-player-bar {
-  backdrop-filter: blur(var(--bar-blur, 12px)) saturate(1.16);
-  -webkit-backdrop-filter: blur(var(--bar-blur, 12px)) saturate(1.16);
+  backdrop-filter: blur(var(--bar-blur, 14px)) saturate(1.16);
+  -webkit-backdrop-filter: blur(var(--bar-blur, 14px)) saturate(1.16);
 }
 html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .glass {
-  border-color: rgba(255, 255, 255, 0.55);
+  border-color: rgba(36, 30, 22, 0.12);
   box-shadow:
     0 8px 24px -8px rgba(36, 30, 22, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    inset 0 -1px 0 rgba(36, 30, 22, 0.05);
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    inset 0 -1px 0 rgba(36, 30, 22, 0.06);
 }
 
-/* 皮肤 × 主题 文字适配 */
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="neon"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="sunset"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="ink"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="snow"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="desert"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="sakura"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="wheat"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="forest"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="xmas-night"],
-html[data-ui="skeuo"]:not([data-theme="light"])[data-skin-key="xmas-hearth"] {
-  --ink: #ffffff;
-  --ink-2: rgba(255, 255, 255, 0.86);
-  --ink-3: rgba(255, 255, 255, 0.66);
+/* 拟物通高机架左侧栏：保持贴边硬件机箱结构与雕刻竖缝，叠加半透阳极/暖瓷衬底 */
+html[data-ui="skeuo"][data-skin="on"] .skeuo-sidebar {
+  background: linear-gradient(180deg, rgba(24, 23, 21, 0.56) 0%, rgba(16, 15, 14, 0.64) 100%);
+  backdrop-filter: blur(12px) saturate(1.12);
+  -webkit-backdrop-filter: blur(12px) saturate(1.12);
 }
-html[data-ui="skeuo"][data-theme="light"][data-skin-key="snow"],
-html[data-ui="skeuo"][data-theme="light"][data-skin-key="xmas-night"],
-html[data-ui="skeuo"][data-theme="light"][data-skin-key="xmas-hearth"] {
-  --ink: #18202c;
-  --ink-2: rgba(24, 32, 44, 0.86);
-  --ink-3: rgba(24, 32, 44, 0.68);
+html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-sidebar {
+  background: linear-gradient(180deg, rgba(249, 247, 242, 0.64) 0%, rgba(240, 237, 230, 0.72) 100%);
 }
-html[data-ui="skeuo"][data-theme="light"][data-skin-key="firefly"] {
-  --ink: #f6f4ef;
-  --ink-2: rgba(246, 244, 239, 0.84);
-  --ink-3: rgba(246, 244, 239, 0.62);
-}
-html[data-ui="skeuo"][data-theme="light"][data-skin-key="sunset"] {
-  --ink-2: rgba(38, 32, 42, 0.86);
-  --ink-3: rgba(38, 32, 42, 0.68);
-}
-html[data-ui="skeuo"][data-theme="light"][data-skin-key="wheat"] {
-  --ink-2: rgba(40, 38, 28, 0.86);
-  --ink-3: rgba(40, 38, 28, 0.68);
-}
+
 html[data-ui="skeuo"] .skin-picker-fixed {
   --ink: var(--ink-t);
   --ink-2: var(--ink-2-t);
   --ink-3: var(--ink-3-t);
 }
-html[data-ui="skeuo"][data-custom-text="light"] {
+html[data-ui="skeuo"][data-skin="on"][data-custom-text="light"] {
   --ink: #ffffff;
-  --ink-2: rgba(255, 255, 255, 0.86);
-  --ink-3: rgba(255, 255, 255, 0.66);
+  --ink-2: rgba(255, 255, 255, 0.88);
+  --ink-3: rgba(255, 255, 255, 0.68);
 }
-html[data-ui="skeuo"][data-custom-text="dark"] {
+html[data-ui="skeuo"][data-skin="on"][data-custom-text="dark"] {
   --ink: #1a202c;
   --ink-2: rgba(26, 32, 44, 0.86);
   --ink-3: rgba(26, 32, 44, 0.66);
@@ -1809,11 +1792,20 @@ html[data-ui="skeuo"][data-skin="on"] .skeuo-rack-panel {
   -webkit-backdrop-filter: blur(12px) saturate(1.14);
 }
 html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-rack-panel {
-  border-color: rgba(255, 255, 255, 0.52);
+  border-color: rgba(36, 30, 22, 0.12);
   box-shadow:
     0 10px 26px -8px rgba(36, 30, 22, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    inset 0 -1px 0 rgba(36, 30, 22, 0.05);
+    inset 0 1px 0 rgba(255, 255, 255, 0.90),
+    inset 0 -1px 0 rgba(36, 30, 22, 0.06);
+}
+
+/* 播放页拟物双舱在壁纸开启时柔和透出壁纸氛围，保持实体 Hi-Fi 机架厚度 */
+html[data-ui="skeuo"][data-skin="on"] .skeuo-turntable-deck,
+html[data-ui="skeuo"][data-skin="on"] .skeuo-acoustic-bay {
+  background: var(--glass-bg);
+  border-color: var(--sk-edge);
+  backdrop-filter: blur(14px) saturate(1.16);
+  -webkit-backdrop-filter: blur(14px) saturate(1.16);
 }
 
 /* 暗底半透明磨砂控件 */

@@ -125,9 +125,7 @@ html[data-ui="standard"] body {
   -webkit-font-smoothing: antialiased;
   user-select: none;
   cursor: default;
-  transition:
-    background 0.35s ease,
-    color 0.35s ease;
+  transition: background 0.25s ease;
 }
 
 html[data-ui="standard"] input,
@@ -247,7 +245,7 @@ html[data-ui="standard"] .btn-ghost:active > svg {
   from { opacity: 0; transform: translateY(10px) scale(0.995); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-html[data-ui="standard"] .anim-view{ animation: viewIn 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html[data-ui="standard"] .anim-view{ animation: viewIn 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 
 /* 列表行 stagger 入场：第 n 行延迟 n*24ms，前 12 行有入场编排 */
 @keyframes rowIn {
@@ -255,7 +253,7 @@ html[data-ui="standard"] .anim-view{ animation: viewIn 0.28s cubic-bezier(0.2, 0
   to { opacity: 1; transform: translateY(0); }
 }
 html[data-ui="standard"] .anim-row {
-  animation: rowIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: rowIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   animation-delay: calc(var(--row-idx, 0) * 24ms);
 }
 
@@ -303,7 +301,7 @@ html[data-ui="standard"] .btn-ghost:active > svg {
   from { opacity: 0; transform: translateY(16px); }
   to { opacity: 1; transform: translateY(0); }
 }
-html[data-ui="standard"] .anim-bar{ animation: barIn 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html[data-ui="standard"] .anim-bar{ animation: barIn 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 
 /* 封面悬停浮升（行内封面） */
 html[data-ui="standard"] .hover-lift {
@@ -326,71 +324,48 @@ html[data-ui="standard"] .glass-sheen {
   animation: glassSheen 9s ease-in-out infinite;
 }
 
-/* ---------- 皮肤启用时（html[data-skin="on"]）----------
-   严格保持深色/浅色主题各自的面板明暗，壁纸可读性由每套皮肤各自的双主题纱与
-   轻薄玻璃底色共同保证；高透明度下通过微文字保护阴影增强前景可读性 */
+/* ---------- 皮肤启用时（html[data-skin="on"]）：标准极简开放式（Open Minimalist） ----------
+   保持标准主题独有的无框通高侧栏、开放顶栏与轻柔扁平卡片语言（无悬浮框、无液态高光棱线、无拟物厚倒角），
+   同时严格拉开深色模式与浅色模式的明暗层次。 */
 
 html[data-ui="standard"][data-skin="on"] {
-  --glass-bg: rgba(16, 13, 22, 0.16);
-  --bar-glass: rgba(16, 13, 22, 0.28);
-  --bar-blur: 9px;
+  --ink: #ffffff;
+  --ink-2: rgba(255, 255, 255, 0.86);
+  --ink-3: rgba(255, 255, 255, 0.64);
+  --glass-bg: rgba(14, 13, 18, 0.26);
+  --glass-bg-strong: rgba(22, 19, 25, 0.92);
+  --glass-line: rgba(255, 255, 255, 0.08);
+  --bar-glass: rgba(18, 16, 22, 0.56);
+  --bar-blur: 14px;
+  --lyric-dim: var(--ink-3);
+  --np-skin-veil: linear-gradient(180deg, rgba(12, 10, 18, 0.48) 0%, rgba(8, 8, 14, 0.66) 100%);
 }
 
 html[data-ui="standard"][data-theme="light"][data-skin="on"] {
-  --glass-bg: rgba(43, 53, 70, 0.07);
-  --bar-glass: rgba(43, 53, 70, 0.09);
+  --ink: #1a2333;
+  --ink-2: rgba(26, 35, 51, 0.82);
+  --ink-3: rgba(26, 35, 51, 0.60);
+  --glass-bg: rgba(255, 255, 255, 0.34);
+  --glass-bg-strong: rgba(248, 250, 254, 0.96);
+  --glass-line: rgba(255, 255, 255, 0.42);
+  --bar-glass: rgba(255, 255, 255, 0.60);
+  --np-skin-veil: linear-gradient(180deg, rgba(248, 250, 254, 0.66) 0%, rgba(242, 246, 252, 0.80) 100%);
+}
+html[data-ui="standard"][data-theme="light"][data-skin="on"] body {
+  --accent-strong: color-mix(in srgb, var(--accent) 72%, #14100c);
 }
 
 html[data-ui="standard"][data-skin="on"] .glass {
-  backdrop-filter: blur(9px) saturate(1.12);
-  -webkit-backdrop-filter: blur(9px) saturate(1.12);
+  backdrop-filter: blur(10px) saturate(1.12);
+  -webkit-backdrop-filter: blur(10px) saturate(1.12);
 }
 
-html[data-ui="standard"][data-skin="on"] {
-  --lyric-dim: var(--ink-3);
+html[data-ui="standard"][data-skin="on"] .std-player-bar {
+  backdrop-filter: blur(16px) saturate(1.22);
+  -webkit-backdrop-filter: blur(16px) saturate(1.22);
 }
 
-/* ---------- 皮肤 × 主题 文字适配 ---------- */
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="neon"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="sunset"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="ink"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="snow"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="desert"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="sakura"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="wheat"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="forest"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="xmas-night"],
-html[data-ui="standard"]:not([data-theme="light"])[data-skin-key="xmas-hearth"] {
-  --ink: #ffffff;
-  --ink-2: rgba(255, 255, 255, 0.86);
-  --ink-3: rgba(255, 255, 255, 0.66);
-}
-
-html[data-ui="standard"][data-theme="light"][data-skin-key="snow"],
-html[data-ui="standard"][data-theme="light"][data-skin-key="xmas-night"],
-html[data-ui="standard"][data-theme="light"][data-skin-key="xmas-hearth"] {
-  --ink: #18202c;
-  --ink-2: rgba(24, 32, 44, 0.86);
-  --ink-3: rgba(24, 32, 44, 0.68);
-}
-
-html[data-ui="standard"][data-theme="light"][data-skin-key="firefly"] {
-  --ink: #f6f4ef;
-  --ink-2: rgba(246, 244, 239, 0.84);
-  --ink-3: rgba(246, 244, 239, 0.62);
-}
-
-html[data-ui="standard"][data-theme="light"][data-skin-key="sunset"] {
-  --ink-2: rgba(38, 32, 42, 0.86);
-  --ink-3: rgba(38, 32, 42, 0.68);
-}
-
-html[data-ui="standard"][data-theme="light"][data-skin-key="wheat"] {
-  --ink-2: rgba(40, 38, 28, 0.86);
-  --ink-3: rgba(40, 38, 28, 0.68);
-}
-
-/* 皮肤设置弹窗：文字色固定跟随主题（浅色=黑字/深色=白字），不受逐皮肤文字适配影响 */
+/* 皮肤设置弹窗：文字色固定跟随主题（浅色=黑字/深色=白字），不受皮肤文字覆盖影响 */
 html[data-ui="standard"] .skin-picker-fixed {
   --ink: var(--ink-t);
   --ink-2: var(--ink-2-t);
@@ -398,12 +373,12 @@ html[data-ui="standard"] .skin-picker-fixed {
 }
 
 /* ---------- 皮肤文字色系覆盖（内置皮肤与自定义图片共用，仅调文字不改主题明暗） ---------- */
-html[data-ui="standard"][data-custom-text="light"] {
+html[data-ui="standard"][data-skin="on"][data-custom-text="light"] {
   --ink: #ffffff;
-  --ink-2: rgba(255, 255, 255, 0.86);
-  --ink-3: rgba(255, 255, 255, 0.66);
+  --ink-2: rgba(255, 255, 255, 0.88);
+  --ink-3: rgba(255, 255, 255, 0.68);
 }
-html[data-ui="standard"][data-custom-text="dark"] {
+html[data-ui="standard"][data-skin="on"][data-custom-text="dark"] {
   --ink: #1a202c;
   --ink-2: rgba(26, 32, 44, 0.86);
   --ink-3: rgba(26, 32, 44, 0.66);

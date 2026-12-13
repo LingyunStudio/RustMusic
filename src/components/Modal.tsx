@@ -37,10 +37,10 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
       : "fixed inset-0 z-[80] flex items-center justify-center bg-black/45 anim-fade";
 
   const cardClass = isLiquid
-    ? "liquid-card shadow-2xl anim-np overflow-hidden"
+    ? "liquid-card skin-picker-fixed shadow-2xl anim-np overflow-hidden"
     : isSkeuo
-      ? "glass-strong rounded-2xl anim-np overflow-hidden relative border border-[var(--sk-edge)]"
-      : "glass-strong rounded-2xl shadow-2xl anim-np overflow-hidden";
+      ? "glass-strong skin-picker-fixed rounded-2xl anim-np overflow-hidden relative border border-[var(--sk-edge)]"
+      : "glass-strong skin-picker-fixed rounded-2xl shadow-2xl anim-np overflow-hidden";
 
   const cardStyle = isSkeuo
     ? { width, boxShadow: "var(--cover-shadow-lg)" }

@@ -127,7 +127,7 @@ export default function Sidebar() {
     <aside
       className={
         isSkeuo
-          ? "w-[236px] shrink-0 flex flex-col px-3.5 pt-3 relative z-20 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)]"
+          ? "skeuo-sidebar w-[236px] shrink-0 flex flex-col px-3.5 pt-3 relative z-20 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)]"
           : isLiquid
           ? "w-[242px] shrink-0 mt-2 ml-2 mb-2 rounded-2xl glass flex flex-col px-3.5 pt-3 pb-3 relative z-20"
           : "w-[236px] shrink-0 flex flex-col px-4 pt-3 relative z-20"

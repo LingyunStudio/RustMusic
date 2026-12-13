@@ -6,6 +6,7 @@ import CoverImg from "./CoverImg";
 import NowPlayingSkeuo from "./NowPlaying.skeuo";
 import LyricMatchModal from "./LyricMatchModal";
 import { api, coverSrc } from "../api";
+import { skinUri } from "../skins";
 import {
   applyLyricFill,
   clearLyricFill,
@@ -274,6 +275,8 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
       : coverSrc(rawCover)
     : "";
   const theme = useStore((s) => s.theme);
+  const skin = useStore((s) => s.skin);
+  const skinUrl = skinUri(skin);
 
   // 取色直接走 Rust 后端（支持本地封面路径与远程 HTTP(S) 链接），彻底避开 Windows WebView2
   // 下 http://asset.localhost 导致 canvas 跨域污染、调色板始终为空的问题
@@ -322,9 +325,30 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
         ...(lyricVars as React.CSSProperties),
       }}
     >
-      {/* 背景：封面取色的智能流动渐变（深色沉浸浓郁 / 浅色清透粉彩） */}
+      {/* 背景：优先封面取色动态渐变；无封面且启用皮肤时自然透出柔化皮肤氛围 */}
       <div className="absolute inset-0 overflow-hidden">
-        {!hasDynamicBg && (
+        {!hasDynamicBg && skinUrl && (
+          <>
+            <div
+              className="absolute inset-0 scale-105"
+              style={{
+                backgroundImage: "var(--skin-url)",
+                backgroundSize: "var(--skin-fill, cover)",
+                backgroundPosition: "center",
+                backgroundRepeat: "var(--skin-repeat, no-repeat)",
+                filter: "blur(18px) saturate(1.2)",
+                opacity: "var(--skin-img-opacity, 0.85)",
+              }}
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                background: "var(--np-skin-veil)",
+              }}
+            />
+          </>
+        )}
+        {!hasDynamicBg && !skinUrl && (
           <div
             className="absolute inset-0 transition-colors duration-1000"
             style={{
