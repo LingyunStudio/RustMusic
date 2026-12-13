@@ -1,8 +1,8 @@
 name: Release
 
-# 打 tag（v0.7.3 之类）时在云端构建 macOS（Apple Silicon / Intel）与 Linux arm64
-# 安装包并上传到草稿 Release，不自动转正；Windows x64 与 Linux x64 仍由本地 /
-# 虚拟机打包并离线签名后手动补齐并发布。
+# 打 tag（v0.9.2 之类）时在云端构建除 Windows 外的全部平台安装包
+# （Linux x64 / arm64 与 macOS Apple Silicon / Intel）并上传到草稿 Release，
+# 不自动转正；Windows x64 安装包与各平台更新包 .sig 签名仍在本地离线完成后补齐并发布。
 # 手动触发（workflow_dispatch）只构建、保留 artifact，不碰 Release。
 on:
   push:
@@ -51,8 +51,8 @@ jobs:
             echo "file=" >> "$GITHUB_OUTPUT"
           fi
 
-      # 始终保持草稿状态：等本地打包的 Windows x64 / Linux x64 安装包与签名
-      # 补齐后，由维护者在 Release 页面核对无误再手动转正
+      # 始终保持草稿状态：等本地打包的 Windows x64 安装包及各平台离线 .sig 签名
+      # 补齐后，由维护者核对无误再转正发布
       - name: 创建草稿 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -81,8 +81,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Windows x64 与 Linux x64 保留本地 / 虚拟机打包与离线签名；
-          # 云端仅补齐本机缺少环境的 Linux arm64 与 macOS 双架构。
+          # 除 Windows x64 保留本地打包外，其余平台全部走云端构建：
+          # Linux x64 / arm64 与 macOS Apple Silicon / Intel。
+          - os: ubuntu-latest
+            label: linux-x64
           # 公共仓库的 ubuntu-24.04-arm 是原生 arm64，免交叉编译
           - os: ubuntu-24.04-arm
             label: linux-arm64
@@ -131,7 +133,7 @@ jobs:
           case "${{ runner.os }}" in
             Linux)
               # 签名私钥（installer/signing.key）始终离线保管，不在 CI 签名；
-              # 如需为 arm64 AppImage 提供应用内更新，可下载后在本机补签 .sig
+              # Linux AppImage / deb 产物上传草稿后，由本机下载并用离线私钥补签 .sig
               cp src-tauri/target/release/bundle/appimage/*.AppImage dist-release/
               cp src-tauri/target/release/bundle/deb/*.deb dist-release/
               ;;
