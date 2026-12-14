@@ -27,6 +27,10 @@ type Fields = Pick<
   | "shuffle"
   | "eqGains"
   | "eqEnabled"
+  | "eqPreamp"
+  | "eqAntiClip"
+  | "replayGain"
+  | "pitchPreserve"
   | "unavailable"
   | "failStreak"
   | "failToastId"
@@ -66,6 +70,8 @@ type Fields = Pick<
   | "setRepeat"
   | "toggleShuffle"
   | "setEq"
+  | "setReplayGain"
+  | "setPitchPreserve"
   | "addToQueue"
   | "addManyToQueue"
   | "playNext"
@@ -190,6 +196,10 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   shuffle: false,
   eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   eqEnabled: false,
+  eqPreamp: 0,
+  eqAntiClip: true,
+  replayGain: false,
+  pitchPreserve: true,
   lyrics: null,
   lyricsLoading: false,
   lyricsFor: null,
@@ -1081,15 +1091,40 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     set({ qIndex: i, history: [...get().history.slice(-50), get().qIndex] });
     get().playQueueIndex(i);
   },
-  setEq(gains, enabled) {
-    set({ eqGains: [...gains], eqEnabled: enabled });
+  setEq(gains, enabled, preamp, antiClip) {
+    const nextPreamp = preamp ?? get().eqPreamp;
+    const nextAntiClip = antiClip ?? get().eqAntiClip;
+    set({
+      eqGains: [...gains],
+      eqEnabled: enabled,
+      eqPreamp: nextPreamp,
+      eqAntiClip: nextAntiClip,
+    });
     // 拖动滑块每个中间值都会调到这里：防抖 150ms 只发最后一帧，
     // 避免一次拖动发几十次 set_eq IPC（后端每帧都要重算滤波器）
     if (eqTimer) clearTimeout(eqTimer);
     eqTimer = setTimeout(() => {
       eqTimer = null;
-      api.setEq(gains, enabled).catch(() => {});
+      api.setEq(gains, enabled, nextPreamp, nextAntiClip).catch(() => {});
     }, 150);
+  },
+
+  setReplayGain(enabled) {
+    const prev = get().replayGain;
+    set({ replayGain: enabled });
+    api.setAudioDsp({ replayGain: enabled }).catch((e) => {
+      set({ replayGain: prev });
+      get().toast(String(e), "error");
+    });
+  },
+
+  setPitchPreserve(enabled) {
+    const prev = get().pitchPreserve;
+    set({ pitchPreserve: enabled });
+    api.setAudioDsp({ pitchPreserve: enabled }).catch((e) => {
+      set({ pitchPreserve: prev });
+      get().toast(String(e), "error");
+    });
   },
   // ---------- 歌词 ----------
 

@@ -231,6 +231,50 @@ fn file_stat(p: &Path) -> (i64, i64) {
     }
 }
 
+/// 快速读取音频文件标签中的 ReplayGain / EBU R128 响度增益（dB，无标签返回 0.0）。
+/// 禁用音频流属性扫描（read_properties=false），仅读文件头标签，开销 < 0.1ms。
+pub fn probe_replay_gain(path: &Path) -> f32 {
+    if !path.is_file() {
+        return 0.0;
+    }
+    let Ok(probed) = lofty::probe::Probe::open(path).and_then(|p| {
+        p.options(
+            ParseOptions::new()
+                .read_properties(false)
+                .parsing_mode(ParsingMode::Relaxed),
+        )
+        .read()
+    }) else {
+        return 0.0;
+    };
+    let parse_db_str = |raw: &str| -> Option<f32> {
+        let cleaned = raw
+            .trim()
+            .trim_end_matches(|c: char| c.is_ascii_alphabetic() || c.is_whitespace());
+        cleaned.parse::<f32>().ok().filter(|v| v.is_finite())
+    };
+    for tag in probed.tags() {
+        if let Some(s) = tag.get_string(&lofty::tag::ItemKey::ReplayGainTrackGain) {
+            if let Some(db) = parse_db_str(s) {
+                return db.clamp(-18.0, 12.0);
+            }
+        }
+        // Opus / R128_TRACK_GAIN（Q7.8 定点整数，参考电平 -23 LUFS，对齐 ReplayGain -18 LUFS 需 +5 dB）
+        for item in tag.items() {
+            if let lofty::tag::ItemKey::Unknown(k) = item.key() {
+                if k.eq_ignore_ascii_case("R128_TRACK_GAIN") {
+                    if let Some(s) = item.value().text() {
+                        if let Ok(q78) = s.trim().parse::<i32>() {
+                            return ((q78 as f32 / 256.0) + 5.0).clamp(-18.0, 12.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0.0
+}
+
 pub fn parse_track(path: &Path, app_data: &Path) -> Option<NewTrack> {
     let np = norm_path(path);
     let (mtime, size) = file_stat(path);

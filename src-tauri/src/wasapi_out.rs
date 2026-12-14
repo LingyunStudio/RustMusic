@@ -572,9 +572,9 @@ where
             dev_rate, ch, blockalign, rate_ratio,
         );
 
-        // step：每个输出帧消耗的输入帧数（速率比 × 倍速）
-        let speed = f32::from_bits(params.speed_bits.load(Ordering::Relaxed)).max(0.5);
-        let mut resampler = LinearResampler::new(rate_ratio * speed as f64, ch);
+        // step：每个输出帧消耗的输入帧数（速率比 × 采样率变调倍速；WSOLA 开启时 speed_bits 为 1.0）
+        let init_speed = f32::from_bits(params.speed_bits.load(Ordering::Relaxed)).clamp(0.5, 2.0);
+        let mut resampler = LinearResampler::new(rate_ratio * init_speed as f64, ch);
         let excl_ms = ((buffer_frames as u64) * 1000) / u64::from(dev_rate).max(1);
         params.output_latency_ms.store(excl_ms, Ordering::Relaxed);
         eprintln!("[wasapi] 独占缓冲 = {buffer_frames} 帧/周期（约 {excl_ms}ms）");
@@ -602,6 +602,8 @@ where
                 continue;
             }
             let volume = f32::from_bits(params.volume_bits.load(Ordering::Relaxed));
+            let cur_speed = f32::from_bits(params.speed_bits.load(Ordering::Relaxed)).clamp(0.5, 2.0);
+            resampler.step = rate_ratio * cur_speed as f64;
             bytes.clear();
             let mut written = 0usize;
             let mut ended = false;

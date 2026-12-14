@@ -125,6 +125,9 @@ pub struct Engine {
     preload: RwLock<Option<TrackInfo>>,
     volume: Arc<AtomicU32>,
     speed: Arc<AtomicU32>,
+    /// 传给 rodio Player / WASAPI 线性重采样器的采样率倍速：
+    /// 开启 WSOLA 保持原调时恒为 1.0（变速由 EqSource 完成）；关闭时等于 speed。
+    pub(super) varispeed: Arc<AtomicU32>,
     play_seq: AtomicU64,
     want_url: Arc<RwLock<Option<String>>>,
     /// 正在后台下载的缓存键 → 共享流状态，防止并发写坏 .part，且切回正在缓存中的曲目时可立即流式接管
@@ -176,6 +179,8 @@ impl Engine {
         // 皮肤律动：分接器常驻，分析线程在开关打开前空转（每 tick 一次原子读）
         let fx_shared = Arc::new(FxShared::new());
         fx::spawn(app.clone(), fx_shared.clone());
+        eq.set_speed(speed);
+        let init_varispeed = if eq.is_pitch_preserve() { 1.0f32 } else { speed };
         let downloads_dir = app_data.join("downloads");
         let _ = std::fs::create_dir_all(&downloads_dir);
         // 旧版缓存与残留 .part 清理放到后台线程，避免启动阶段在主线程遍历大缓存目录
@@ -213,6 +218,7 @@ impl Engine {
             preload: RwLock::new(None),
             volume: Arc::new(AtomicU32::new(volume.to_bits())),
             speed: Arc::new(AtomicU32::new(speed.to_bits())),
+            varispeed: Arc::new(AtomicU32::new(init_varispeed.to_bits())),
             play_seq: AtomicU64::new(0),
             want_url: Arc::new(RwLock::new(None)),
             downloading: RwLock::new(HashMap::new()),
@@ -243,6 +249,13 @@ impl Engine {
                 old.cancel_readers();
             }
         }
+        // 更新本曲 ReplayGain 响度增益（流式未下完时不抢读文件头，本地/完整缓存毫秒内探取）
+        let rg_db = if keep_streaming {
+            0.0
+        } else {
+            crate::library::probe_replay_gain(Path::new(&info.path))
+        };
+        self.eq.set_track_replay_gain(rg_db);
         if self.exclusive_enabled.load(Ordering::Relaxed) {
             match self.start_exclusive(&info, 0) {
                 Ok(()) => return Ok(()),
@@ -276,7 +289,7 @@ impl Engine {
                 }
                 // 非 MP4 容器的流式文件（mp3/flac 等）走 rodio，同样喂流读取器
                 let mut builder = Decoder::builder().with_seekable(true);
-                let total = shared.snapshot().1;
+                let (ready, total, done, _) = shared.snapshot();
                 if total > 0 {
                     builder = builder.with_byte_len(total);
                 }
@@ -286,15 +299,24 @@ impl Engine {
                         format!("Failed to open download cache: {e}"),
                     )
                 })?;
-                let decoder = builder.with_data(file).build().map_err(|e| {
+                let mut decoder = builder.with_data(file).build().map_err(|e| {
                     crate::i18n::pick(
                         format!("无法解码该音频文件: {e}"),
                         format!("Unable to decode audio file: {e}"),
                     )
                 })?;
-                return Ok(Box::new(
-                    decoder.skip_duration(Duration::from_millis(skip_ms)),
-                ));
+                if skip_ms > 0 {
+                    // 缓存已完整落盘时直接走 Symphonia O(1) 帧索引跳转，免去全量软解码丢弃
+                    if (done || (total > 0 && ready >= total))
+                        && decoder.try_seek(Duration::from_millis(skip_ms)).is_ok()
+                    {
+                        return Ok(Box::new(decoder));
+                    }
+                    return Ok(Box::new(
+                        decoder.skip_duration(Duration::from_millis(skip_ms)),
+                    ));
+                }
+                return Ok(Box::new(decoder));
             }
         }
         open_playable_source(path, skip_ms)
@@ -323,7 +345,7 @@ impl Engine {
         let new_sink = self.out.new_player()?;
         new_sink.pause();
         new_sink.set_volume(f32::from_bits(self.volume.load(Ordering::Relaxed)));
-        new_sink.set_speed(f32::from_bits(self.speed.load(Ordering::Relaxed)));
+        new_sink.set_speed(self.effective_varispeed());
         new_sink.append(wrapped);
         {
             let mut sink = self.sink.write();
@@ -486,8 +508,9 @@ impl Engine {
             )
             .into());
         }
-        // FLAC：解码器不支持 seek，失败的 try_seek 还会重置解码器状态
-        // （表现为进度先跳回开头再跳目标），直接走重建路径
+        // MP4 容器（symdec 源）与边下边播流走重建定位；
+        // 本地/完整缓存的 FLAC、MP3、WAV、OGG 等优先走 rodio 0.22 (Symphonia) 原地 O(1) try_seek，
+        // 仅当无索引流原地定位失败时自动回退 O(1) 重建路径，彻底消除旧版 skip_duration 线性解码数百 ms 卡顿
         let info_opt = self.current.read().clone();
         let is_streaming = info_opt
             .as_ref()
@@ -498,18 +521,12 @@ impl Engine {
                     .map_or(false, |(p, _)| *p == i.path)
             })
             .unwrap_or(false);
-        let is_flac = info_opt
+        let needs_rebuild = info_opt
             .as_ref()
-            .map(|i| {
-                // FLAC 与 MP4 容器（symdec 源）解码器都不支持就地 seek：走重建
-                // 除后缀外同时嗅探 fLaC 魔数，覆盖缓存为 .bin 的 Navidrome/直链 FLAC
-                i.path.to_lowercase().ends_with(".flac")
-                    || is_flac_container(&i.path)
-                    || is_mp4_container(&i.path)
-            })
+            .map(|i| is_mp4_container(&i.path))
             .unwrap_or(false)
             || is_streaming;
-        if is_flac {
+        if needs_rebuild {
             drop(sink);
             let _tx = self.transition_mu.lock();
             let info = self.current.read().clone().ok_or_else(|| {
@@ -518,18 +535,27 @@ impl Engine {
             let _busy = BusyGuard::new(&self.rebuilding);
             return self.rebuild_at(&info, ms);
         }
-        drop(info_opt);
-        // 常规 seek；MP3 边界位置偶发失败时回退 300ms 重试
+        // 原地 O(1) 帧索引定位；边界包偶发失败回退 300ms 重试，仍失败则回退重建定位
         match sink.try_seek(Duration::from_millis(ms)) {
             Ok(()) => Ok(()),
             Err(first) => {
                 let back = ms.saturating_sub(300);
                 match sink.try_seek(Duration::from_millis(back)) {
                     Ok(()) => Ok(()),
-                    Err(_) => Err(crate::i18n::pick(
-                        format!("定位失败: {first}"),
-                        format!("Seek failed: {first}"),
-                    )),
+                    Err(_) => {
+                        drop(sink);
+                        if let Some(info) = info_opt {
+                            let _tx = self.transition_mu.lock();
+                            let _busy = BusyGuard::new(&self.rebuilding);
+                            if self.rebuild_at(&info, ms).is_ok() {
+                                return Ok(());
+                            }
+                        }
+                        Err(crate::i18n::pick(
+                            format!("定位失败: {first}"),
+                            format!("Seek failed: {first}"),
+                        ))
+                    }
                 }
             }
         }
@@ -555,7 +581,7 @@ impl Engine {
         sink.clear();
         sink.append(wrapped);
         sink.set_volume(f32::from_bits(self.volume.load(Ordering::Relaxed)));
-        sink.set_speed(f32::from_bits(self.speed.load(Ordering::Relaxed)));
+        sink.set_speed(self.effective_varispeed());
         let was_paused = self.user_paused.load(Ordering::Relaxed);
         if was_paused {
             sink.pause();
@@ -581,28 +607,32 @@ impl Engine {
         f32::from_bits(self.volume.load(Ordering::Relaxed))
     }
 
+    pub(super) fn effective_varispeed(&self) -> f32 {
+        if self.eq.is_pitch_preserve() {
+            1.0
+        } else {
+            self.speed()
+        }
+    }
+
     pub fn set_speed(&self, v: f32) {
         if !v.is_finite() {
             return;
         }
         let v = v.clamp(0.5, 2.0);
         self.speed.store(v.to_bits(), Ordering::Relaxed);
-        // 独占模式：倍速通过重建会话（重采样比）应用，从当前进度续播
-        if self.excl_active() {
-            let _tx = self.transition_mu.lock();
-            if self.excl_active() {
-                let cur_info = self.current.read().clone();
-                if let Some(info) = cur_info {
-                    let pos = self.pos_ms.load(Ordering::Relaxed);
-                    let was_paused = self.user_paused.load(Ordering::Relaxed);
-                    if let Err(e) = self.rebuild_exclusive_at(&info, pos, was_paused) {
-                        eprintln!("[engine] 独占模式切换倍速重建会话失败: {e}");
-                    }
-                }
-                return;
-            }
-        }
-        self.sink.read().set_speed(v);
+        self.eq.set_speed(v);
+        let vs = self.effective_varispeed();
+        self.varispeed.store(vs.to_bits(), Ordering::Relaxed);
+        // 无论共享模式还是 WASAPI 独占模式（动态读取 varispeed 或由 EqSource WSOLA 处理），均即时生效无需打断音频流
+        self.sink.read().set_speed(vs);
+    }
+
+    pub fn set_pitch_preserve(&self, enabled: bool) {
+        self.eq.set_pitch_preserve(enabled);
+        let vs = self.effective_varispeed();
+        self.varispeed.store(vs.to_bits(), Ordering::Relaxed);
+        self.sink.read().set_speed(vs);
     }
 
     pub fn speed(&self) -> f32 {
@@ -714,17 +744,6 @@ fn is_mp4_container(path: &str) -> bool {
     n == 8 && head[4..8] == *b"ftyp"
 }
 
-fn is_flac_container(path: &str) -> bool {
-    let Ok(mut f) = File::open(path) else {
-        return false;
-    };
-    let mut head = [0u8; 4];
-    let n = f.read(&mut head).unwrap_or(0);
-    n == 4 && head == *b"fLaC"
-}
-
-/// 按文件类型打开可播放采样源：MP4 容器（m4a/mp4、B 站 DASH 缓存）走
-/// symphonia 直连源（symdec），其余（mp3/flac/wav/ogg 等）走 rodio 解码。
 fn open_playable_source(path: &str, skip_ms: u64) -> Result<Box<dyn rodio::Source + Send>, String> {
     if is_mp4_container(path) {
         return Ok(Box::new(crate::symdec::SymphoniaSource::open_at(
@@ -737,13 +756,12 @@ fn open_playable_source(path: &str, skip_ms: u64) -> Result<Box<dyn rodio::Sourc
             format!("Failed to open file: {e}"),
         )
     })?;
-    // MP4 族解码器初始化依赖文件总长 + 可寻址标记，缺失会直接失败；
-    // 常规格式二者同样成立（本地文件皆可寻址），seek/时长计算亦受益
+    // 常规格式（FLAC/MP3/WAV/OGG）本地文件皆可寻址，开启 seekable 与 byte_len 供 Symphonia 帧索引跳转
     let mut builder = Decoder::builder().with_seekable(true);
     if let Ok(md) = file.metadata() {
         builder = builder.with_byte_len(md.len());
     }
-    let decoder = builder
+    let mut decoder = builder
         .with_data(BufReader::new(file))
         .build()
         .map_err(|e| {
@@ -752,9 +770,17 @@ fn open_playable_source(path: &str, skip_ms: u64) -> Result<Box<dyn rodio::Sourc
                 format!("Unable to decode audio file: {e}"),
             )
         })?;
-    Ok(Box::new(
-        decoder.skip_duration(Duration::from_millis(skip_ms)),
-    ))
+    if skip_ms > 0 {
+        // 优先走 Symphonia FormatReader::seek（FLAC SEEKTABLE / 二分帧同步、MP3 Xing/VBRI，耗时 ~1ms），
+        // 仅在极端畸形无索引流报错时回退 skip_duration 线性解码跳过
+        if decoder.try_seek(Duration::from_millis(skip_ms)).is_ok() {
+            return Ok(Box::new(decoder));
+        }
+        return Ok(Box::new(
+            decoder.skip_duration(Duration::from_millis(skip_ms)),
+        ));
+    }
+    Ok(Box::new(decoder))
 }
 
 fn subtract_output_latency(pos_ms: u64, latency_ms: u64, speed: f32) -> u64 {

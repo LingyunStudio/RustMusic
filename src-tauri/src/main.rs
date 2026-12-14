@@ -287,7 +287,23 @@ fn main() {
             let eq_enabled = db::get_setting(&conn, "eq_enabled")
                 .map(|s| s == "true")
                 .unwrap_or(false);
+            let eq_preamp: f32 = db::get_setting(&conn, "eq_preamp")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0);
+            let eq_anti_clip = db::get_setting(&conn, "eq_anti_clip")
+                .map(|s| s != "false")
+                .unwrap_or(true);
+            let replay_gain = db::get_setting(&conn, "replay_gain")
+                .map(|s| s == "true")
+                .unwrap_or(false);
+            let pitch_preserve = db::get_setting(&conn, "pitch_preserve")
+                .map(|s| s != "false")
+                .unwrap_or(true);
             let eq = Arc::new(eq::EqShared::new(eq_gains, eq_enabled));
+            eq.set_preamp(eq_preamp);
+            eq.set_anti_clip(eq_anti_clip);
+            eq.set_replay_gain_enabled(replay_gain);
+            eq.set_pitch_preserve(pitch_preserve);
             i18n::init_from_db(&conn);
 
             let smtc_tx = smtc::spawn(handle.clone());
@@ -537,6 +553,7 @@ fn main() {
             commands::sleep_timer_set,
             commands::set_speed,
             commands::set_eq,
+            commands::set_audio_dsp,
             commands::get_settings,
             commands::clear_cache,
             commands::cache_stats,

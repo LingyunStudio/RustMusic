@@ -535,6 +535,10 @@ export interface SettingsPayload {
   speed: number;
   eqGains: number[];
   eqEnabled: boolean;
+  eqPreamp?: number;
+  eqAntiClip?: boolean;
+  replayGain?: boolean;
+  pitchPreserve?: boolean;
   quality: string;
   qualityNetease: string;
   qualityQq: string;

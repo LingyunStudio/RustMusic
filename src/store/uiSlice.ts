@@ -186,7 +186,7 @@ function applyPlayState(set: SetFn, get: GetFn, p: PlayState, posOverride?: numb
       pos: posOverride != null ? posOverride : isFreshStart ? 0 : s.pos,
     };
 
-    if (isFreshStart && p.kind === "track" && p.id != null) {
+    if (isFreshStart && p.id != null && p.kind === "track") {
       const curItem = s.queue[s.qIndex];
       if (!(curItem?.kind === "track" && curItem.id === p.id)) {
         const qi = s.queue.findIndex((q) => q.kind === "track" && q.id === p.id);
@@ -199,6 +199,23 @@ function applyPlayState(set: SetFn, get: GetFn, p: PlayState, posOverride?: numb
         const t = nextTracks[idx];
         nextTracks[idx] = { ...t, lastPlayed: now, playCount: t.playCount + 1 };
         patch.tracks = nextTracks;
+      }
+    } else if (isFreshStart && p.kind !== "track") {
+      // 在线缓存曲目后台预载自动续播时同步队列游标 qIndex
+      const oid =
+        p.kind === "netease" && p.nid != null
+          ? p.nid
+          : p.kind === "kugou"
+            ? p.kgid
+            : p.qid;
+      if (oid != null) {
+        const curItem = s.queue[s.qIndex];
+        if (!(curItem?.kind === p.kind && String(curItem.id) === String(oid))) {
+          const qi = s.queue.findIndex(
+            (q) => q.kind === p.kind && String(q.id) === String(oid)
+          );
+          if (qi >= 0 && qi !== s.qIndex) patch.qIndex = qi;
+        }
       }
     }
     return patch;
@@ -374,9 +391,80 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
             ? peekNextIdx(st, true, false)
             : null;
         const nextEntry = item != null ? st.queue[item] : null;
-        const payload =
-          nextEntry?.kind === "track" ? { id: nextEntry.id as number } : null;
-        const key = payload ? `track:${payload.id}` : "";
+        let payload: Parameters<typeof api.enginePreloadNext>[0] = null;
+        if (nextEntry?.kind === "track") {
+          payload = { kind: "track", id: nextEntry.id as number };
+        } else if (nextEntry?.kind === "netease") {
+          const t = st.neteaseCache[nextEntry.id as number];
+          if (t) {
+            payload = {
+              kind: "netease",
+              onlineId: String(t.id),
+              title: t.name,
+              artist: t.ar.map((a) => a.name).join(" / "),
+              album: t.al?.name ?? "",
+              cover: t.al?.picUrl ?? "",
+              durationMs: t.dt,
+            };
+          }
+        } else if (nextEntry?.kind === "qq") {
+          const t = st.qqCache[nextEntry.id as string];
+          if (t) {
+            payload = {
+              kind: "qq",
+              onlineId: t.id,
+              title: t.name,
+              artist: t.singer,
+              album: t.album,
+              cover: t.albumMid
+                ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${t.albumMid}.jpg`
+                : "",
+              durationMs: t.durationMs,
+            };
+          }
+        } else if (nextEntry?.kind === "kugou") {
+          const t = st.kugouCache[nextEntry.id as string];
+          if (t) {
+            payload = {
+              kind: "kugou",
+              onlineId: t.id,
+              title: t.name,
+              artist: t.singer,
+              album: t.album,
+              cover: t.cover,
+              durationMs: t.durationMs,
+            };
+          }
+        } else if (nextEntry?.kind === "bilibili") {
+          const t = st.biliCache[nextEntry.id as string];
+          if (t) {
+            payload = {
+              kind: "bilibili",
+              onlineId: t.rid,
+              title: t.title,
+              artist: t.artist,
+              album: t.album,
+              cover: t.cover,
+              durationMs: t.durationMs,
+            };
+          }
+        } else if (nextEntry?.kind === "navidrome") {
+          const t = st.ndCache[nextEntry.id as string];
+          if (t) {
+            payload = {
+              kind: "navidrome",
+              onlineId: nextEntry.id as string,
+              title: t.title,
+              artist: t.artist,
+              album: t.album,
+              cover: t.cover,
+              durationMs: t.durationMs,
+            };
+          }
+        }
+        const key = payload
+          ? `${payload.kind}:${payload.id ?? payload.onlineId ?? ""}`
+          : "";
         // 单曲循环下后端每次自然播完会消费一次性 preload，playSeq 递增时必须重新下发
         if (key === lastPreloadKey && !(seqChanged && st.repeat === "one" && payload != null)) return;
         lastPreloadKey = key;
@@ -800,6 +888,10 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         speed: settings.speed,
         eqGains: settings.eqGains,
         eqEnabled: settings.eqEnabled,
+        eqPreamp: settings.eqPreamp ?? 0,
+        eqAntiClip: settings.eqAntiClip ?? true,
+        replayGain: settings.replayGain ?? false,
+        pitchPreserve: settings.pitchPreserve ?? true,
         tracks,
         folders,
         playlists,

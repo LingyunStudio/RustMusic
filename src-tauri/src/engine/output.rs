@@ -316,7 +316,7 @@ impl Engine {
         let was_stopped = self.stopped.load(Ordering::Relaxed);
         let was_empty = self.sink.read().empty();
         let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
-        let speed = f32::from_bits(self.speed.load(Ordering::Relaxed));
+        let varispeed = self.effective_varispeed();
 
         let (sink, latency_ms) = self.out.open(name, true)?;
         {
@@ -343,7 +343,7 @@ impl Engine {
                         sink.clear();
                         sink.append(wrapped);
                         sink.set_volume(volume);
-                        sink.set_speed(speed);
+                        sink.set_speed(varispeed);
                         if was_paused {
                             sink.pause();
                         } else {

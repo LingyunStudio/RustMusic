@@ -197,18 +197,46 @@ pub(crate) fn monitor(app: AppHandle) {
             // 预载缺失/起播失败 → 原有编排路径：唤醒前端做切歌决策
             if let Some(info) = eng.take_preload() {
                 let preload_id = info.id;
+                let preload_kind = info.kind.clone();
+                let preload_online_rid = match info.kind.as_str() {
+                    "netease" => info.nid.map(|n| n.to_string()),
+                    "kugou" => info.kgid.clone(),
+                    "qq" | "bilibili" | "navidrome" => info.qid.clone(),
+                    _ => None,
+                };
                 let preload_path = info.path.clone();
                 let preload_title = info.title.clone();
                 let preload_artist = info.artist.clone();
+                let preload_album = info.album.clone();
+                let preload_cover = info.cover.clone();
+                let preload_dur_ms = info.duration_ms;
                 match eng.play_file(info) {
                     Ok(()) => {
-                        // 补记播放统计并同步加载本地歌词到任务栏与桌面歌词（主窗挂起时也不丢词）
+                        // 补记播放统计并同步加载本地或已缓存的在线歌词到任务栏与桌面歌词（主窗挂起时也不丢词）
                         let loaded_lyrics = if let Some(tid) = preload_id {
                             let st = app.state::<AppState>();
                             let conn = st.db.lock();
                             crate::db::record_play(&conn, tid);
                             st.library_rev.fetch_add(1, Ordering::Relaxed);
                             crate::commands::load_local_lyrics_sync(&conn, tid, &preload_path)
+                        } else if let Some(ref rid) = preload_online_rid {
+                            let st = app.state::<AppState>();
+                            let conn = st.db.lock();
+                            crate::db::record_play_online(
+                                &conn,
+                                &preload_kind,
+                                rid,
+                                &preload_title,
+                                &preload_artist,
+                                &preload_album,
+                                &preload_cover,
+                                preload_dur_ms as i64,
+                                "",
+                                false,
+                            );
+                            st.recent_rev.fetch_add(1, Ordering::Relaxed);
+                            crate::db::get_lyrics_cache(&conn, &preload_kind, rid)
+                                .and_then(|raw| serde_json::from_str::<crate::models::LyricsPayload>(&raw).ok())
                         } else {
                             None
                         };

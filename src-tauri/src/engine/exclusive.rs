@@ -48,7 +48,7 @@ impl Engine {
                 channels: wrapped.channels().get() as usize,
                 src_rate: wrapped.sample_rate().get(),
                 volume_bits: self.volume.clone(),
-                speed_bits: self.speed.clone(),
+                speed_bits: self.varispeed.clone(),
                 output_latency_ms: self.output_latency_ms.clone(),
             };
             let (ctl, rx) = wasapi_out::spawn_exclusive_session(wrapped, params)?;
@@ -172,7 +172,7 @@ impl Engine {
                     sink.clear();
                     sink.append(wrapped);
                     sink.set_volume(f32::from_bits(self.volume.load(Ordering::Relaxed)));
-                    sink.set_speed(f32::from_bits(self.speed.load(Ordering::Relaxed)));
+                    sink.set_speed(self.effective_varispeed());
                     if was_paused {
                         sink.pause();
                     } else {

@@ -144,6 +144,10 @@ pub struct SettingsPayload {
     pub speed: f32,
     pub eq_gains: Vec<f32>,
     pub eq_enabled: bool,
+    pub eq_preamp: f32,
+    pub eq_anti_clip: bool,
+    pub replay_gain: bool,
+    pub pitch_preserve: bool,
     /// standard | high | lossless
     pub quality: String,
     /// 三源分别的播放音质（缺省回落到 quality）

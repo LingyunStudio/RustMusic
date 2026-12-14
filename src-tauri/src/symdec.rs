@@ -10,10 +10,11 @@ use std::time::Duration;
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, FormatReader};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+use symphonia::core::units::Time;
 
 /// 连续解码失败上限（超过即判定文件损坏，停止产出样本）
 const MAX_DECODE_ERRORS: u32 = 3;
@@ -61,13 +62,13 @@ impl SymphoniaSource {
                 format!("Failed to open audio file: {e}"),
             )
         })?;
-        let src = Self::open_source(Box::new(file), &ext, skip_ms)?;
+        let src = Self::open_source(Box::new(file), &ext, skip_ms, true)?;
         if skip_ms > 0 && src.eos && src.frames_out > 0 && src.sample_rate > 0 {
             let last_ms = src.frames_out.saturating_mul(1000) / src.sample_rate as u64;
             let fallback_ms = last_ms.saturating_sub(1500);
             if fallback_ms < skip_ms {
                 if let Ok(f2) = File::open(path) {
-                    if let Ok(src2) = Self::open_source(Box::new(f2), &ext, fallback_ms) {
+                    if let Ok(src2) = Self::open_source(Box::new(f2), &ext, fallback_ms, true) {
                         return Ok(src2);
                     }
                 }
@@ -96,7 +97,7 @@ impl SymphoniaSource {
                 format!("Failed to open download cache: {e}"),
             )
         })?;
-        match Self::open_source(Box::new(unseekable), "", skip_ms) {
+        match Self::open_source(Box::new(unseekable), "", skip_ms, false) {
             Ok(src) => Ok(src),
             Err(_) => {
                 // 回退：例如 moov 在尾部的非 faststart m4a，允许 seek 等待文件尾部 moov
@@ -106,12 +107,17 @@ impl SymphoniaSource {
                         format!("Failed to open download cache: {e}"),
                     )
                 })?;
-                Self::open_source(Box::new(seekable), "", skip_ms)
+                Self::open_source(Box::new(seekable), "", skip_ms, true)
             }
         }
     }
 
-    fn open_source(src: Box<dyn MediaSource>, ext: &str, skip_ms: u64) -> Result<Self, String> {
+    fn open_source(
+        src: Box<dyn MediaSource>,
+        ext: &str,
+        skip_ms: u64,
+        can_seek: bool,
+    ) -> Result<Self, String> {
         let mss = MediaSourceStream::new(src, Default::default());
         let mut hint = Hint::new();
         // 扩展名提示（m4s 等非标准扩展交给 hint）
@@ -123,7 +129,8 @@ impl SymphoniaSource {
                 &hint,
                 mss,
                 &FormatOptions {
-                    enable_gapless: false,
+                    // 启用无缝播放元数据裁剪（自动剥离 MP4/AAC iTunSMPB 与编码首尾填充静音帧）
+                    enable_gapless: true,
                     ..Default::default()
                 },
                 &MetadataOptions::default(),
@@ -184,42 +191,70 @@ impl SymphoniaSource {
             eos: false,
             errors: 0,
         };
-        // seek：丢弃时间戳早于目标的包（纯 demux，不解码）
+        // seek：可寻址文件优先走容器索引 O(1) 瞬时跳转（MP4 stts/stco），
+        // 非寻址增量流（如边下边播 fMP4）或索引跳转失败时回退按包时间戳跳过（纯 demux，不解码）
         if skip_ms > 0 {
-            let mut landed_ms: Option<u64> = None;
-            // 最后一个见到的音频包位置：目标越过曲末时（跳包中途到 EOF），
-            // 位置必须落在真实音频内——否则引擎以幻影位置起播、随即 EOS，
-            // 被 monitor 误判成"自然播完"而自动切歌（表现为点进度条随机切歌）
-            let mut last_ms: Option<u64> = None;
-            loop {
-                let ts = match src.format.next_packet() {
-                    Ok(p) if p.track_id() == src.track_id => p.ts(),
-                    Ok(_) => continue, // 非音轨包，跳过
-                    Err(_) => break,   // 到末尾
-                };
-                // 毫秒要含亚秒部分：seconds*1000 会丢掉 <1s 的差异，
-                // skip_ms 落在包间隙时误跳到下一包（~1s 误差）。
-                // 直接 ts × numer × 1000 / denom，u128 防溢出
-                let ms = src
-                    .time_base
-                    .filter(|tb| tb.denom > 0)
-                    .map(|tb| ((ts as u128 * tb.numer as u128 * 1000) / tb.denom as u128) as u64)
-                    .unwrap_or(skip_ms);
-                last_ms = Some(ms);
-                if ms >= skip_ms {
-                    landed_ms = Some(ms);
-                    break;
+            let mut seek_done = false;
+            if can_seek {
+                let target_time = Time::new(skip_ms / 1000, (skip_ms % 1000) as f64 / 1000.0);
+                if let Ok(seeked) = src.format.seek(
+                    SeekMode::Accurate,
+                    SeekTo::Time {
+                        time: target_time,
+                        track_id: Some(src.track_id),
+                    },
+                ) {
+                    src.decoder.reset();
+                    let actual_ms = src
+                        .time_base
+                        .filter(|tb| tb.denom > 0)
+                        .map(|tb| {
+                            ((seeked.actual_ts as u128 * tb.numer as u128 * 1000)
+                                / tb.denom as u128) as u64
+                        })
+                        .unwrap_or(skip_ms);
+                    src.frames_out = actual_ms.saturating_mul(src.sample_rate as u64) / 1000;
+                    seek_done = true;
                 }
             }
-            // frames_out 按实际落点（首个保留包的时间戳）起算：
-            // 引擎报告的播放位置才与真实音频位置对齐（理想 skip_ms 有偏差）
-            if landed_ms.is_none() {
-                src.eos = true;
+            if !seek_done {
+                let mut landed_ms: Option<u64> = None;
+                // 最后一个见到的音频包位置：目标越过曲末时（跳包中途到 EOF），
+                // 位置必须落在真实音频内——否则引擎以幻影位置起播、随即 EOS，
+                // 被 monitor 误判成"自然播完"而自动切歌（表现为点进度条随机切歌）
+                let mut last_ms: Option<u64> = None;
+                loop {
+                    let ts = match src.format.next_packet() {
+                        Ok(p) if p.track_id() == src.track_id => p.ts(),
+                        Ok(_) => continue, // 非音轨包，跳过
+                        Err(_) => break,   // 到末尾
+                    };
+                    // 毫秒要含亚秒部分：seconds*1000 会丢掉 <1s 的差异，
+                    // skip_ms 落在包间隙时误跳到下一包（~1s 误差）。
+                    // 直接 ts × numer × 1000 / denom，u128 防溢出
+                    let ms = src
+                        .time_base
+                        .filter(|tb| tb.denom > 0)
+                        .map(|tb| {
+                            ((ts as u128 * tb.numer as u128 * 1000) / tb.denom as u128) as u64
+                        })
+                        .unwrap_or(skip_ms);
+                    last_ms = Some(ms);
+                    if ms >= skip_ms {
+                        landed_ms = Some(ms);
+                        break;
+                    }
+                }
+                // frames_out 按实际落点（首个保留包的时间戳）起算：
+                // 引擎报告的播放位置才与真实音频位置对齐（理想 skip_ms 有偏差）
+                if landed_ms.is_none() {
+                    src.eos = true;
+                }
+                src.frames_out = match landed_ms.or(last_ms) {
+                    Some(ms) => ms.saturating_mul(src.sample_rate as u64) / 1000,
+                    None => skip_ms.saturating_mul(src.sample_rate as u64) / 1000,
+                };
             }
-            src.frames_out = match landed_ms.or(last_ms) {
-                Some(ms) => ms.saturating_mul(src.sample_rate as u64) / 1000,
-                None => skip_ms.saturating_mul(src.sample_rate as u64) / 1000,
-            };
         }
         Ok(src)
     }

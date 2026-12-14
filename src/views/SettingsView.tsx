@@ -75,7 +75,13 @@ export default function SettingsView() {
   const rescan = useStore((s) => s.rescan);
   const eqGains = useStore((s) => s.eqGains);
   const eqEnabled = useStore((s) => s.eqEnabled);
+  const eqPreamp = useStore((s) => s.eqPreamp);
+  const eqAntiClip = useStore((s) => s.eqAntiClip);
+  const replayGain = useStore((s) => s.replayGain);
+  const pitchPreserve = useStore((s) => s.pitchPreserve);
   const setEq = useStore((s) => s.setEq);
+  const setReplayGain = useStore((s) => s.setReplayGain);
+  const setPitchPreserve = useStore((s) => s.setPitchPreserve);
   const speed = useStore((s) => s.speed);
   const setSpeed = useStore((s) => s.setSpeed);
   const qualities = useStore((s) => s.qualities);
@@ -915,12 +921,53 @@ export default function SettingsView() {
               step={0.05}
               value={speed}
               onChange={(e) => setSpeed(parseFloat(e.target.value))}
-              className="flex-1 min-w-[140px]"
+              className="flex-1 min-w-[120px]"
               style={{ ["--fill" as string]: `${((speed - 0.5) / 1.5) * 100}%` }}
             />
             <span className="text-[12px] text-[var(--ink)] tabular-nums w-10 text-right shrink-0 whitespace-nowrap">
               {speed.toFixed(2)}x
             </span>
+            {speed !== 1 && (
+              <button
+                className="btn-secondary !py-1 !px-2 !text-[11px] shrink-0"
+                onClick={() => setSpeed(1)}
+              >
+                1.0x
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-3 pt-3 border-t border-[var(--line)]">
+            <span className={labelClass}>{tr("音频增强", "Audio DSP")}</span>
+            <button
+              onClick={() => setPitchPreserve(!pitchPreserve)}
+              title={tr("倍速播放时通过实时 WSOLA 算法保持人声与乐器原始音高不变调", "Keep original vocal & instrument pitch via real-time WSOLA time-stretching")}
+              className={
+                isSkeuo
+                  ? `skeuo-pill ${pitchPreserve ? "active" : ""}`
+                  : `px-3 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
+                      pitchPreserve
+                        ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
+                        : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                    }`
+              }
+            >
+              {tr("倍速保持原调", "Keep Pitch")}
+            </button>
+            <button
+              onClick={() => setReplayGain(!replayGain)}
+              title={tr("自动读取本地/缓存曲目 ReplayGain / R128 标签平衡不同专辑响度", "Normalize volume across tracks using ReplayGain / R128 loudness tags")}
+              className={
+                isSkeuo
+                  ? `skeuo-pill ${replayGain ? "active" : ""}`
+                  : `px-3 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
+                      replayGain
+                        ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
+                        : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                    }`
+              }
+            >
+              {tr("响度均衡 (ReplayGain)", "ReplayGain")}
+            </button>
           </div>
         </section>
 
@@ -994,6 +1041,23 @@ export default function SettingsView() {
             </div>
           </div>
           <div className={`flex justify-between gap-1.5 overflow-x-auto pb-1 my-auto ${eqEnabled ? "" : "opacity-40"}`}>
+            {/* 前置增益 Preamp 滑杆（带垂直分隔线） */}
+            <div className="flex flex-col items-center gap-1.5 min-w-[38px] pr-2 mr-1 border-r border-[var(--line)]">
+              <span className="text-[10.5px] text-[var(--accent-strong)] font-medium tabular-nums whitespace-nowrap">
+                {eqPreamp > 0 ? "+" : ""}
+                {eqPreamp.toFixed(0)}
+              </span>
+              <VSlider
+                value={eqPreamp}
+                min={-12}
+                max={12}
+                isSkeuo={isSkeuo}
+                onChange={(v) => setEq(eqGains, eqEnabled, Math.round(v), eqAntiClip)}
+              />
+              <span className="text-[10px] text-[var(--ink-2)] whitespace-nowrap">
+                {tr("前置", "Pre")}
+              </span>
+            </div>
             {EQ_FREQS.map((label, i) => (
               <div key={label} className="flex flex-col items-center gap-1.5 flex-1 min-w-[30px]">
                 <span className="text-[10.5px] text-[var(--ink-2)] tabular-nums whitespace-nowrap">
@@ -1010,6 +1074,35 @@ export default function SettingsView() {
                 <span className="text-[10.5px] text-[var(--ink-3)] whitespace-nowrap">{label}</span>
               </div>
             ))}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-[var(--line)]">
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setEq(eqGains, eqEnabled, eqPreamp, !eqAntiClip)}
+                className={
+                  isSkeuo
+                    ? `skeuo-pill !py-1 !px-2.5 !text-[11.5px] ${eqAntiClip ? "active" : ""}`
+                    : `px-2.5 py-1 rounded-full text-[11.5px] whitespace-nowrap transition-colors ${
+                        eqAntiClip
+                          ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
+                          : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                      }`
+                }
+              >
+                {tr("防削波软限幅", "Soft Anti-Clip")}
+              </button>
+              {eqPreamp !== 0 && (
+                <button
+                  onClick={() => setEq(eqGains, eqEnabled, 0, eqAntiClip)}
+                  className="btn-secondary !py-0.5 !px-2 !text-[11px]"
+                >
+                  {tr("前置归零", "Reset Preamp")}
+                </button>
+              )}
+            </div>
+            <span className="text-[11px] text-[var(--ink-3)]">
+              {tr("正增益超峰自动软饱和，消除爆音破音", "Prevents digital clipping on EQ boost")}
+            </span>
           </div>
         </section>
 

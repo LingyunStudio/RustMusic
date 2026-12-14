@@ -61,12 +61,30 @@ fn track_info_from_meta(
     }
 }
 
-/// 预载"自然播完后的下一曲"（仅本库曲目可由引擎直接起播）：
-/// 自然播完引擎直接续播，挂起期间也无缝；在线曲目取链需要前端
-///（登录态+网络），前端传 None 走原有唤醒编排路径
+/// 预载"自然播完后的下一曲"：
+/// - 本地曲目（kind="track"）直接查库获取路径；
+/// - 已完整落盘缓存的在线曲目（netease/qq/kugou/bilibili/navidrome）自动命中本地缓存文件，
+///   主窗口在托盘 TrySuspend 挂起期间同样免唤醒、零网络开销无缝续播！
+/// - 未缓存的在线曲目仍传 None（由引擎返回空预载），自然播完时走唤醒前端取链编排路径。
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PreloadTrack {
-    pub id: i64,
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub online_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub cover: Option<String>,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
 }
 
 #[tauri::command]
@@ -74,27 +92,69 @@ pub async fn engine_preload_next(
     state: State<'_, AppState>,
     item: Option<PreloadTrack>,
 ) -> Result<(), String> {
+    let eng = engine_clone(&state);
     let info = match item {
         Some(q) => {
-            let conn = state.db.lock();
-            db::get_track(&conn, q.id).map(|meta| {
-                let local_quality = if meta.bit_depth >= 16 && meta.sample_rate >= 44100 {
-                    format!(
-                        "{}kHz/{}bit",
-                        meta.sample_rate / 1000,
-                        meta.bit_depth.max(16)
-                    )
-                } else if meta.bitrate > 0 {
-                    format!("{}kbps", meta.bitrate / 1000)
+            let kind = q.kind.as_deref().unwrap_or("track");
+            if kind == "track" {
+                if let Some(tid) = q.id {
+                    let conn = state.db.lock();
+                    db::get_track(&conn, tid).map(|meta| {
+                        let local_quality = if meta.bit_depth >= 16 && meta.sample_rate >= 44100 {
+                            format!(
+                                "{}kHz/{}bit",
+                                meta.sample_rate / 1000,
+                                meta.bit_depth.max(16)
+                            )
+                        } else if meta.bitrate > 0 {
+                            format!("{}kbps", meta.bitrate / 1000)
+                        } else {
+                            String::new()
+                        };
+                        track_info_from_meta(meta, &local_quality)
+                    })
                 } else {
-                    String::new()
-                };
-                track_info_from_meta(meta, &local_quality)
-            })
+                    None
+                }
+            } else if let Some(oid) = q.online_id.as_deref().filter(|s| !s.is_empty()) {
+                eng.find_cached_online_file(kind, oid).map(|cached_path| {
+                    let nid = if kind == "netease" {
+                        oid.parse::<i64>().ok()
+                    } else {
+                        None
+                    };
+                    let kgid = if kind == "kugou" {
+                        Some(oid.to_string())
+                    } else {
+                        None
+                    };
+                    let qid = if matches!(kind, "qq" | "bilibili" | "navidrome") {
+                        Some(oid.to_string())
+                    } else {
+                        None
+                    };
+                    crate::engine::TrackInfo {
+                        id: None,
+                        kind: kind.to_string(),
+                        path: cached_path.to_string_lossy().into_owned(),
+                        title: q.title.unwrap_or_default(),
+                        artist: q.artist.unwrap_or_default(),
+                        album: q.album.unwrap_or_default(),
+                        cover: q.cover.unwrap_or_default(),
+                        duration_ms: q.duration_ms.unwrap_or(0),
+                        nid,
+                        qid,
+                        kgid,
+                        quality: None,
+                    }
+                })
+            } else {
+                None
+            }
         }
         None => None,
     };
-    engine_clone(&state).set_preload(info);
+    eng.set_preload(info);
     Ok(())
 }
 
@@ -231,6 +291,8 @@ pub async fn set_eq(
     state: State<'_, AppState>,
     gains: Vec<f32>,
     enabled: bool,
+    preamp: Option<f32>,
+    anti_clip: Option<bool>,
 ) -> Result<(), String> {
     if gains.len() != 10 {
         return Err(crate::i18n::pick(
@@ -241,10 +303,47 @@ pub async fn set_eq(
     }
     let mut arr = [0f32; 10];
     arr.copy_from_slice(&gains);
-    engine_clone(&state).eq.set(arr, enabled);
+    let eng = engine_clone(&state);
+    eng.eq.set(arr, enabled);
+    if let Some(p) = preamp {
+        eng.eq.set_preamp(p);
+    }
+    if let Some(ac) = anti_clip {
+        eng.eq.set_anti_clip(ac);
+    }
     let conn = state.db.lock();
     db::set_setting(&conn, "eq_gains", &serde_json::to_string(&gains).unwrap());
     db::set_setting(&conn, "eq_enabled", &enabled.to_string());
+    if let Some(p) = preamp {
+        db::set_setting(&conn, "eq_preamp", &format!("{}", p.clamp(-12.0, 12.0)));
+    }
+    if let Some(ac) = anti_clip {
+        db::set_setting(&conn, "eq_anti_clip", if ac { "true" } else { "false" });
+    }
+    Ok(())
+}
+
+/// 音频 DSP 高级开关：ReplayGain 响度均衡与倍速保持原调（WSOLA）
+#[tauri::command]
+pub async fn set_audio_dsp(
+    state: State<'_, AppState>,
+    replay_gain: Option<bool>,
+    pitch_preserve: Option<bool>,
+) -> Result<(), String> {
+    let eng = engine_clone(&state);
+    if let Some(rg) = replay_gain {
+        eng.eq.set_replay_gain_enabled(rg);
+    }
+    if let Some(pp) = pitch_preserve {
+        eng.set_pitch_preserve(pp);
+    }
+    let conn = state.db.lock();
+    if let Some(rg) = replay_gain {
+        db::set_setting(&conn, "replay_gain", if rg { "true" } else { "false" });
+    }
+    if let Some(pp) = pitch_preserve {
+        db::set_setting(&conn, "pitch_preserve", if pp { "true" } else { "false" });
+    }
     Ok(())
 }
 

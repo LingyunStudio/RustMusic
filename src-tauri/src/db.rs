@@ -656,6 +656,7 @@ pub fn get_track_path(conn: &Connection, id: i64) -> Option<String> {
     .flatten()
 }
 
+#[allow(dead_code)]
 pub fn get_lrc_path(conn: &Connection, id: i64) -> Option<String> {
     let v: Option<String> = conn
         .query_row(

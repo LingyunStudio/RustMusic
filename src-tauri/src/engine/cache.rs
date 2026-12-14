@@ -96,6 +96,57 @@ impl Engine {
         self.downloads_dir.read().join(format!("{key}.{ext}"))
     }
 
+    /// 查找已完整落盘的在线曲目音频缓存（供后台免唤醒预载续播复用）：
+    /// 排除 `.part` / `.rm_migrating` 未完成临时文件，若同一曲目存在多档音质缓存则优先取体积最大的文件。
+    pub fn find_cached_online_file(&self, kind: &str, raw_id: &str) -> Option<PathBuf> {
+        let prefix_tag = match kind {
+            "netease" => "net",
+            "qq" => "qq",
+            "kugou" => "kug",
+            "bilibili" => "bili",
+            "navidrome" => "nd",
+            _ => return None,
+        };
+        let clean_id: String = raw_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(96)
+            .collect();
+        if clean_id.is_empty() {
+            return None;
+        }
+        let prefix = format!("{prefix_tag}-{clean_id}-");
+        let dir = self.downloads_dir.read().clone();
+        let rd = std::fs::read_dir(&dir).ok()?;
+        let mut best: Option<(u64, PathBuf)> = None;
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext.eq_ignore_ascii_case("part") || ext.eq_ignore_ascii_case("rm_migrating") {
+                continue;
+            }
+            let fname = entry.file_name().to_string_lossy().into_owned();
+            if fname.starts_with(&prefix) {
+                if let Ok(md) = entry.metadata() {
+                    let len = md.len();
+                    if len > 0 && best.as_ref().map_or(true, |(b_len, _)| len > *b_len) {
+                        best = Some((len, p));
+                    }
+                }
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+
     /// 运行时热切换音频缓存目录（迁移完成后调用，无需重启）
     pub fn set_downloads_dir(&self, dir: PathBuf) {
         let _ = std::fs::create_dir_all(&dir);

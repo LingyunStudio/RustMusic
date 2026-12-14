@@ -488,8 +488,10 @@ export const api = {
   seek: (ms: number) => invoke<void>("seek", { ms }),
   setVolume: (v: number) => invoke<void>("set_volume", { v }),
   setSpeed: (v: number) => invoke<void>("set_speed", { v }),
-  setEq: (gains: number[], enabled: boolean) =>
-    invoke<void>("set_eq", { gains, enabled }),
+  setEq: (gains: number[], enabled: boolean, preamp?: number, antiClip?: boolean) =>
+    invoke<void>("set_eq", { gains, enabled, preamp, antiClip }),
+  setAudioDsp: (opts: { replayGain?: boolean; pitchPreserve?: boolean }) =>
+    invoke<void>("set_audio_dsp", opts),
   getSettings: () => invoke<SettingsPayload>("get_settings"),
   /** 最近一次扫描进度快照（WebView 挂起恢复后补发用） */
   getScanState: () => invoke<ScanState>("get_scan_state"),
@@ -532,10 +534,19 @@ export const api = {
    *  color 为空 = 随任务栏深浅取默认色 */
   dlyricsTaskbarLine: (line: string, color: string) =>
     invoke<void>("dlyrics_taskbar_line", { line, color }),
-  /** 预载"自然播完后的下一曲"（仅本库曲目可由引擎直接起播；null = 清除，
-   *  走原有前端编排路径）：自然播完引擎直接续播，挂起期间也无缝 */
-  enginePreloadNext: (item: { id: number } | null) =>
-    invoke<void>("engine_preload_next", { item }),
+  /** 预载"自然播完后的下一曲"（本库曲目直接起播；已命中本地缓存的在线曲目同样免唤醒续播；null = 清除） */
+  enginePreloadNext: (
+    item: {
+      id?: number;
+      kind?: string;
+      onlineId?: string;
+      title?: string;
+      artist?: string;
+      album?: string;
+      cover?: string;
+      durationMs?: number;
+    } | null
+  ) => invoke<void>("engine_preload_next", { item }),
   /** 整包推送同步歌词行（歌词加载/切歌时一次）；行推进由 Rust monitor
    *  按播放位置自动完成——挂起期间前端停摆也能继续更新 */
   dlyricsTaskbarSetLines: (lines: { timeMs: number; text: string }[]) =>

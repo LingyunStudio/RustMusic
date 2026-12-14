@@ -55,6 +55,10 @@ export interface Store {
   shuffle: boolean;
   eqGains: number[];
   eqEnabled: boolean;
+  eqPreamp: number;
+  eqAntiClip: boolean;
+  replayGain: boolean;
+  pitchPreserve: boolean;
 
   view: ViewName;
   viewParam: number;
@@ -397,7 +401,9 @@ export interface Store {
     face: string;
   }>;
   biliVideoInfo(input: string): Promise<import("../types").BiliSpaceItem[]>;
-  setEq(gains: number[], enabled: boolean): void;
+  setEq(gains: number[], enabled: boolean, preamp?: number, antiClip?: boolean): void;
+  setReplayGain(enabled: boolean): void;
+  setPitchPreserve(enabled: boolean): void;
   clearCache(): Promise<void>;
 
   neteaseSearch(kw: string, append?: boolean): Promise<void>;

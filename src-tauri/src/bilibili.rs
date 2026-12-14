@@ -425,6 +425,7 @@ pub fn resolve_pages(input: &str) -> Result<Vec<(String, String)>, String> {
 
 /// 播放解析：bili:// 存储链接或用户输入的 B 站链接 → (音频直链, 曲目元信息)。
 /// 返回 Ok(None) 表示不是 B 站链接（调用方走原有通用音源逻辑）。
+#[allow(dead_code)]
 pub fn resolve(input: &str) -> Result<Option<(String, TrackInfo)>, String> {
     resolve_with_cookies(input, None)
 }

@@ -101,6 +101,18 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
     let eq_enabled = db::get_setting(&conn, "eq_enabled")
         .map(|s| s == "true")
         .unwrap_or(false);
+    let eq_preamp: f32 = db::get_setting(&conn, "eq_preamp")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    let eq_anti_clip = db::get_setting(&conn, "eq_anti_clip")
+        .map(|s| s != "false")
+        .unwrap_or(true);
+    let replay_gain = db::get_setting(&conn, "replay_gain")
+        .map(|s| s == "true")
+        .unwrap_or(false);
+    let pitch_preserve = db::get_setting(&conn, "pitch_preserve")
+        .map(|s| s != "false")
+        .unwrap_or(true);
     let quality = db::get_setting(&conn, "quality").unwrap_or_else(|| "high".to_string());
     // 三源分别的音质（issue 跟进：各源权益/档位不同，分开设置）；
     // 未单独设置过时回落到旧的单一 quality，老用户设置无缝迁移
@@ -125,6 +137,10 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
         speed,
         eq_gains,
         eq_enabled,
+        eq_preamp,
+        eq_anti_clip,
+        replay_gain,
+        pitch_preserve,
         quality,
         quality_netease,
         quality_qq,
