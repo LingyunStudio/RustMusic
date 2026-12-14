@@ -420,6 +420,16 @@ html[data-ui="liquid"][data-theme="light"][data-lg-refract="on"] .liquid-dock {
   backdrop-filter: url(#lg-refract-dock) blur(3px) saturate(185%) brightness(1.06);
 }
 
+/* 播放页展开时背景为柔和动态渐变，底栏边缘折射几乎不可察觉，
+   关闭 SVG feDisplacementMap 避免与旋转光斑叠加导致 60fps 全帧滤镜开销 */
+html[data-ui="liquid"][data-np-open="on"][data-lg-refract="on"] .liquid-dock {
+  backdrop-filter: blur(11px) saturate(195%) brightness(1.06);
+}
+
+html[data-ui="liquid"][data-theme="light"][data-np-open="on"][data-lg-refract="on"] .liquid-dock {
+  backdrop-filter: blur(11px) saturate(185%) brightness(1.06);
+}
+
 /* 连续菲涅尔高光环（沿 26px 圆角贴合，左上/右下自然偏亮） */
 html[data-ui="liquid"] .liquid-dock::before {
   content: "";

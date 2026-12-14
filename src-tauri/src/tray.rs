@@ -7,7 +7,9 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Listener, Manager};
 
-use crate::webview_suspend::{resume_main_webview, schedule_resuspend, show_main};
+use crate::webview_suspend::{
+    prewarm_main_webview, resume_main_webview, schedule_resuspend, show_main,
+};
 use crate::AppState;
 
 struct TrayItems {
@@ -268,6 +270,14 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, ev| match ev {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Down,
+                ..
+            } => {
+                // 左键按下即预热已挂起的主 WebView，把 Resume 与首两帧绘制重叠到按下→松开间隙
+                prewarm_main_webview(tray.app_handle());
+            }
             TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,

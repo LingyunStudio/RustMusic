@@ -212,6 +212,8 @@ pub fn run_scan(app: AppHandle) {
         let conn = st.db.lock();
         db::delete_missing(&conn, &seen, &prefixes);
     }
+    st.library_rev
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     emit(total, total, false);
 }
 

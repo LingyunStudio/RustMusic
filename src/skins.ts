@@ -499,30 +499,28 @@ const VINYL_BAR_DATA: Array<[number, number, number, string, number]> = [
   [1461, 164, 0.34, "v-b4", 1.4], [1504, 124, 0.31, "v-b5", 0.5], [1547, 140, 0.33, "v-b6", 1.08],
 ];
 
-/** 频谱柱标记：完整版各自错拍起伏；基座版（音频律动接管时）退化为
- *  低透明度静态剪影，作为律动柱的"容量刻度" */
+/** 频谱柱标记：全静态矢量（避免 CSS background-image SVG 动画迫使 Chromium 每帧软光栅化
+ *  并触发全屏 backdrop-filter 重绘）；基座版（音频律动接管时）退化为低透明度静态剪影 */
 const vinylBars = (calm: boolean) =>
-  VINYL_BAR_DATA.map(([x, h, op, dur, delay]) =>
+  VINYL_BAR_DATA.map(([x, h, op]) =>
     `<rect x='${x}' y='${1000 - h}' width='22' height='${h}' rx='4' opacity='${
       calm ? (op * 0.45).toFixed(2) : op.toFixed(2)
-    }'${
-      calm ? "" : ` class='v-bar ${dur}' style='animation-delay:-${delay}s'`
-    }/>`
+    }'/>`
   ).join("");
 
-/** 声波涟漪：完整版四圈错相外扩；基座版交由律动层按节拍实时生成 */
+/** 声波涟漪：缩略图/静态版保留静态同心声波纹；基座版交由 AudioFxLayer 按真实节拍实时生成 */
 const vinylRipples = (calm: boolean) =>
   calm
     ? ""
     : `<g fill='none' stroke='#ffc98f' stroke-width='2'>
-<circle cx='1120' cy='500' r='210' opacity='.085'><animate attributeName='r' values='195;565' dur='5.4s' repeatCount='indefinite'/><animate attributeName='opacity' values='.085;0' dur='5.4s' repeatCount='indefinite'/></circle>
-<circle cx='1120' cy='500' r='420' opacity='.045'><animate attributeName='r' values='195;565' dur='5.4s' begin='-1.35s' repeatCount='indefinite'/><animate attributeName='opacity' values='.085;0' dur='5.4s' begin='-1.35s' repeatCount='indefinite'/></circle>
-<circle cx='1120' cy='500' r='300' opacity='.07'><animate attributeName='r' values='195;565' dur='5.4s' begin='-2.7s' repeatCount='indefinite'/><animate attributeName='opacity' values='.085;0' dur='5.4s' begin='-2.7s' repeatCount='indefinite'/></circle>
-<circle cx='1120' cy='500' r='510' opacity='.02'><animate attributeName='r' values='195;565' dur='5.4s' begin='-4.05s' repeatCount='indefinite'/><animate attributeName='opacity' values='.085;0' dur='5.4s' begin='-4.05s' repeatCount='indefinite'/></circle>
+<circle cx='1120' cy='500' r='225' opacity='.08'/>
+<circle cx='1120' cy='500' r='320' opacity='.055'/>
+<circle cx='1120' cy='500' r='420' opacity='.038'/>
+<circle cx='1120' cy='500' r='515' opacity='.02'/>
 </g>`;
 
-/** calm = 音频律动基座版：柱与涟漪交给律动层实时驱动，
- *  唱片旋转/音符漂浮/光晕呼吸等"恒动氛围"保留 */
+/** calm = 音频律动基座版：背景底图保持纯静态以实现零后台光栅化开销，
+ *  动态律动（36 段频谱柱 + 节拍涟漪 + 能量光晕）统一由 AudioFxLayer 在播放时以 30fps 驱动 */
 const vinylSvg = (calm: boolean) => `${SVG_HEAD}
 <defs>
 <linearGradient id='room' x1='0' y1='0' x2='0' y2='1'>
@@ -543,21 +541,10 @@ const vinylSvg = (calm: boolean) => `${SVG_HEAD}
 <linearGradient id='bars' x1='0' y1='1' x2='0' y2='0'>
 <stop offset='0' stop-color='#7c421d' stop-opacity='.8'/><stop offset='1' stop-color='#ffb066' stop-opacity='.9'/>
 </linearGradient>
-<style>
-.v-spin{transform-box:view-box;transform-origin:1120px 500px;animation:v-spin 13s linear infinite}
-@keyframes v-spin{to{transform:rotate(360deg)}}
-.v-glow{animation:v-breath 7s ease-in-out infinite}
-@keyframes v-breath{0%,100%{opacity:.82}50%{opacity:1}}
-.v-bar{transform-box:fill-box;transform-origin:50% 100%;animation:v-bar 1.3s ease-in-out infinite}
-@keyframes v-bar{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.42)}}
-.v-b2{animation-duration:1.15s}.v-b3{animation-duration:1.5s}.v-b4{animation-duration:1.25s}.v-b5{animation-duration:1.65s}.v-b6{animation-duration:1.4s}
-.v-note{transform-box:fill-box;transform-origin:50% 50%;animation:v-note 9s ease-in-out infinite}
-@keyframes v-note{0%,100%{transform:translateY(0) rotate(0deg)}50%{transform:translateY(-34px) rotate(2.4deg)}}
-</style>
 </defs>
 <rect width='1600' height='1000' fill='url(#room)'/>
-<circle cx='1120' cy='500' r='560' fill='url(#glow)' class='v-glow'/>
-<!-- 声波自盘心扩散（正在播放的意象）：四圈错相外扩、渐隐 -->
+<circle cx='1120' cy='500' r='560' fill='url(#glow)' opacity='.9'/>
+<!-- 声波自盘心扩散 -->
 ${vinylRipples(calm)}
 <!-- 黑胶盘（唱针落点在盘面发音区） -->
 <g>
@@ -565,8 +552,8 @@ ${vinylRipples(calm)}
 <g fill='none' stroke='#5a4636'>
 <circle cx='1120' cy='500' r='150' opacity='.16' stroke-width='1.4'/><circle cx='1120' cy='500' r='166' opacity='.1' stroke-width='1.2'/><circle cx='1120' cy='500' r='182' opacity='.15' stroke-width='1.4'/><circle cx='1120' cy='500' r='198' opacity='.09' stroke-width='1.2'/><circle cx='1120' cy='500' r='214' opacity='.14' stroke-width='1.4'/><circle cx='1120' cy='500' r='230' opacity='.09' stroke-width='1.2'/><circle cx='1120' cy='500' r='246' opacity='.13' stroke-width='1.4'/><circle cx='1120' cy='500' r='262' opacity='.08' stroke-width='1.2'/><circle cx='1120' cy='500' r='278' opacity='.12' stroke-width='1.4'/><circle cx='1120' cy='500' r='294' opacity='.08' stroke-width='1.2'/><circle cx='1120' cy='500' r='310' opacity='.11' stroke-width='1.4'/><circle cx='1120' cy='500' r='326' opacity='.07' stroke-width='1.2'/><circle cx='1120' cy='500' r='342' opacity='.1' stroke-width='1.4'/><circle cx='1120' cy='500' r='358' opacity='.07' stroke-width='1.2'/><circle cx='1120' cy='500' r='374' opacity='.09' stroke-width='1.4'/><circle cx='1120' cy='500' r='390' opacity='.06' stroke-width='1.2'/>
 </g>
-<!-- 旋转层：虚线音槽环 + 纹理反光弧随盘面匀速转动（高光/光晕留在层外，模拟固定光源） -->
-<g class='v-spin'>
+<!-- 音槽虚线环与盘面纹理反光弧 -->
+<g>
 <circle cx='1120' cy='500' r='240' fill='none' stroke='#c9a882' stroke-width='1.6' stroke-dasharray='2 9' opacity='.12'/>
 <circle cx='1120' cy='500' r='305' fill='none' stroke='#c9a882' stroke-width='1.4' stroke-dasharray='1.5 13' opacity='.1'/>
 <path d='M 1439 616 A 340 340 0 0 1 1315 778' stroke='#ffdcae' stroke-width='3' fill='none' opacity='.06' stroke-linecap='round'/>
@@ -594,15 +581,15 @@ ${vinylRipples(calm)}
 <rect x='19' y='-4' width='14' height='13' rx='2' fill='#3a2c20'/>
 </g>
 </g>
-<!-- 频谱柱：从播放条后升起，与界面 eq-bars / 琥珀强调色同源；各柱错拍起伏 -->
+<!-- 频谱柱：从播放条后升起，与界面 eq-bars / 琥珀强调色同源 -->
 <g fill='url(#bars)'>${vinylBars(calm)}</g>
-<!-- 左侧静景：漂浮音符（侧栏玻璃后的淡影，缓慢浮沉） -->
+<!-- 左侧静景：音符剪影 -->
 <g fill='#ffd9ac'>
-<g transform='translate(210 300) rotate(-14)' opacity='.14'><g class='v-note' style='animation-duration:8.5s;animation-delay:-1.5s'><ellipse cx='0' cy='0' rx='12' ry='8.5' transform='rotate(-18)'/><rect x='8.5' y='-42' width='4.2' height='44'/><path d='M12.7 -42 q 17 4 19 22 q -5 -13 -19 -11 Z'/></g></g>
-<g transform='translate(360 190) rotate(9)' opacity='.11'><g class='v-note' style='animation-duration:10.5s;animation-delay:-4s'><ellipse cx='0' cy='0' rx='10.5' ry='7.5' transform='rotate(-18)'/><rect x='7.5' y='-37' width='3.8' height='39'/></g></g>
-<g transform='translate(555 320) rotate(-7)' opacity='.13'><g class='v-note' style='animation-duration:7.5s;animation-delay:-2.5s'><ellipse cx='0' cy='0' rx='11' ry='8' transform='rotate(-18)'/><rect x='8' y='-40' width='4' height='42'/><path d='M12 -40 q 15 4 17 20 q -4 -12 -17 -10 Z'/></g></g>
-<g transform='translate(105 480) rotate(12)' opacity='.09'><g class='v-note' style='animation-duration:11s;animation-delay:-6s'><ellipse cx='0' cy='0' rx='9.5' ry='7' transform='rotate(-18)'/><rect x='6.8' y='-34' width='3.5' height='36'/></g></g>
-<g transform='translate(680 210) rotate(-12)' opacity='.08'><g class='v-note' style='animation-duration:9.5s;animation-delay:-3.5s'><ellipse cx='0' cy='0' rx='9' ry='6.5' transform='rotate(-18)'/><rect x='6.4' y='-32' width='3.2' height='34'/></g></g>
+<g transform='translate(210 300) rotate(-14)' opacity='.14'><ellipse cx='0' cy='0' rx='12' ry='8.5' transform='rotate(-18)'/><rect x='8.5' y='-42' width='4.2' height='44'/><path d='M12.7 -42 q 17 4 19 22 q -5 -13 -19 -11 Z'/></g>
+<g transform='translate(360 190) rotate(9)' opacity='.11'><ellipse cx='0' cy='0' rx='10.5' ry='7.5' transform='rotate(-18)'/><rect x='7.5' y='-37' width='3.8' height='39'/></g>
+<g transform='translate(555 320) rotate(-7)' opacity='.13'><ellipse cx='0' cy='0' rx='11' ry='8' transform='rotate(-18)'/><rect x='8' y='-40' width='4' height='42'/><path d='M12 -40 q 15 4 17 20 q -4 -12 -17 -10 Z'/></g>
+<g transform='translate(105 480) rotate(12)' opacity='.09'><ellipse cx='0' cy='0' rx='9.5' ry='7' transform='rotate(-18)'/><rect x='6.8' y='-34' width='3.5' height='36'/></g>
+<g transform='translate(680 210) rotate(-12)' opacity='.08'><ellipse cx='0' cy='0' rx='9' ry='6.5' transform='rotate(-18)'/><rect x='6.4' y='-32' width='3.2' height='34'/></g>
 </g>
 </svg>`;
 

@@ -43,4 +43,8 @@ pub fn is_enabled() -> bool {
 }
 
 #[allow(dead_code)]
-pub fn auto_tick(_pos_ms: u64, _fallback: Option<String>) {}
+pub fn auto_tick<F>(_pos_ms: u64, _fallback: F)
+where
+    F: FnOnce() -> Option<String>,
+{
+}

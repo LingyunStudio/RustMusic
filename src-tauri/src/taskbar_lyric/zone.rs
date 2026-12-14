@@ -12,11 +12,14 @@ use windows::core::w;
 use super::render::scale;
 use super::*;
 
-/// 副屏时钟区测量缓存：按副屏任务栏 HWND 分别存储（含 None 负缓存，避免 UIA 失败时 200ms 死循环刷线程）
-static ZONE_CACHE: std::sync::OnceLock<Mutex<HashMap<isize, (Instant, Option<i32>)>>> =
-    std::sync::OnceLock::new();
+/// 副屏时钟区测量缓存：按副屏任务栏 HWND 分别存储（含任务栏几何与 None 负缓存，
+/// 避免 UIA 失败时死循环刷线程；任务栏分辨率/位置变化时即时失效重测）
+static ZONE_CACHE: std::sync::OnceLock<
+    Mutex<HashMap<isize, (Instant, (i32, i32, i32, i32), Option<i32>)>>,
+> = std::sync::OnceLock::new();
 
-fn zone_cache() -> &'static Mutex<HashMap<isize, (Instant, Option<i32>)>> {
+fn zone_cache(
+) -> &'static Mutex<HashMap<isize, (Instant, (i32, i32, i32, i32), Option<i32>)>> {
     ZONE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -37,12 +40,13 @@ static ZONE_WORKER_BUSY: AtomicBool = AtomicBool::new(false);
 /// 取"右带内最靠左元素"意味着图标拥挤时最后的应用图标也会计入，
 /// 歌词会被推到图标左侧，避免遮挡。
 pub(super) unsafe fn secondary_zone_left(tray: HWND, tray_r: &RECT) -> Option<i32> {
-    const TTL: Duration = Duration::from_secs(60);
+    const TTL: Duration = Duration::from_secs(300);
     let key = tray.0 as isize;
+    let cur_rect = (tray_r.left, tray_r.top, tray_r.right, tray_r.bottom);
     let cached = zone_cache()
         .lock()
         .get(&key)
-        .map(|(at, zone_left)| (*zone_left, at.elapsed() < TTL));
+        .map(|(at, rect, zone_left)| (*zone_left, *rect == cur_rect && at.elapsed() < TTL));
     match cached {
         Some((zone, fresh)) => {
             if !fresh {
@@ -52,7 +56,7 @@ pub(super) unsafe fn secondary_zone_left(tray: HWND, tray_r: &RECT) -> Option<i3
             zone
         }
         None => {
-            // 从未测过：先走回落估算，测量落地后 200ms 定时器重锚定
+            // 从未测过：先走回落估算，测量落地后自动重锚定
             request_zone_measure(tray, tray_r);
             None
         }
@@ -84,9 +88,14 @@ unsafe fn measure_zone_worker(tray: HWND, tray_r: RECT) {
     let t0 = Instant::now();
     let zone = measure_zone_uia(tray, &tray_r);
     let elapsed = t0.elapsed();
-    zone_cache()
-        .lock()
-        .insert(tray.0 as isize, (Instant::now(), zone));
+    zone_cache().lock().insert(
+        tray.0 as isize,
+        (
+            Instant::now(),
+            (tray_r.left, tray_r.top, tray_r.right, tray_r.bottom),
+            zone,
+        ),
+    );
     ZONE_WORKER_BUSY.store(false, Ordering::SeqCst);
     eprintln!(
         "[taskbar-lyric] 副屏时钟区测量 {:?} → {:?}",

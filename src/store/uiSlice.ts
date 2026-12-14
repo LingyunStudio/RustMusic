@@ -120,6 +120,10 @@ let pendingDownloadFail: string | null = null;
 /** 音质回退提示去重：同一曲目+同一文案 20s 内只弹一次（issue#8-4） */
 let lastQualityToastKey = "";
 let lastQualityToastAt = 0;
+/** 主窗从托盘挂起恢复时的增量同步版本号：无变更跳过全量曲库/最近播放 SQLite 查询 */
+let lastLibraryRev: number | null = 0;
+let lastRecentRev: number | null = 0;
+let resumeDeferredTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** 应用后端播放状态：player://state 事件与挂起恢复后的主动拉取共用。
  *  posOverride：拉取快照自带进度时直接采用（事件路径由 isFreshStart 决定是否归零）。 */
@@ -522,11 +526,46 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         .catch(() => {});
     };
     syncDesktopLyricsOpen();
+    let paintReadyRaf1 = 0;
+    let paintReadyRaf2 = 0;
+    const cancelPaintReady = () => {
+      if (paintReadyRaf1) cancelAnimationFrame(paintReadyRaf1);
+      if (paintReadyRaf2) cancelAnimationFrame(paintReadyRaf2);
+      paintReadyRaf1 = 0;
+      paintReadyRaf2 = 0;
+    };
     const onDocVis = () => {
-      if (!document.hidden) syncDesktopLyricsOpen();
+      if (!document.hidden) {
+        // 托盘预热/唤醒后立刻拉取最新播放态并在首两帧合成完成时通知后端显窗
+        pullPlayState(set, get);
+        syncDesktopLyricsOpen();
+        cancelPaintReady();
+        paintReadyRaf1 = requestAnimationFrame(() => {
+          paintReadyRaf1 = 0;
+          paintReadyRaf2 = requestAnimationFrame(() => {
+            paintReadyRaf2 = 0;
+            if (!document.hidden) {
+              api.mainPaintReady().catch(() => {});
+            }
+          });
+        });
+      } else {
+        cancelPaintReady();
+        if (resumeDeferredTimer) {
+          clearTimeout(resumeDeferredTimer);
+          resumeDeferredTimer = null;
+        }
+      }
     };
     document.addEventListener("visibilitychange", onDocVis);
-    unbinds.push(() => document.removeEventListener("visibilitychange", onDocVis));
+    unbinds.push(() => {
+      cancelPaintReady();
+      if (resumeDeferredTimer) {
+        clearTimeout(resumeDeferredTimer);
+        resumeDeferredTimer = null;
+      }
+      document.removeEventListener("visibilitychange", onDocVis);
+    });
 
     unbinds.push(
       await listenEvent("dlyrics://opened", () =>
@@ -555,9 +594,13 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     );
 
     // 主窗口隐藏到托盘时 WebView 会被挂起（后端 TrySuspend 回收渲染内存），
-    // 挂起期间发往前端的事件全部丢失：恢复后刷新一遍数据收敛状态
+    // 挂起期间发往前端的事件全部丢失：恢复后按版本号增量同步，避免无变更时全库查表/扫磁盘拖慢秒开
     unbinds.push(
-      await listenEvent<{ visible?: boolean } | null>("webview://resumed", (payload) => {
+      await listenEvent<{
+        visible?: boolean;
+        libraryRev?: number;
+        recentRev?: number;
+      } | null>("webview://resumed", (payload) => {
         // 仅因后台媒体键/切歌短暂不可见唤醒时，只同步播放态，不重拉全库/歌单避免内存峰值
         const visible = payload?.visible ?? !document.hidden;
         if (get().sleepAt != null && Date.now() >= get().sleepAt!) {
@@ -568,25 +611,44 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         syncDesktopLyricsOpen();
         if (!visible) return;
         const s = get();
-        s.refreshTracks();
-        s.refreshFolders();
-        s.refreshPlaylists();
-        s.refreshRecentOnline();
-        s.refreshCacheBytes();
-        s.qqRefreshStatus();
-        // 扫描进度以快照为准；下载完成事件若丢失则复位下载条
-        api.getScanState().then((scan) => {
-          const curScan = get().scan;
-          // 快照没变化就不动引用，避免恢复时无谓重渲染
-          if (
-            curScan.active !== scan.active ||
-            curScan.done !== scan.done ||
-            curScan.total !== scan.total
-          ) {
-            set({ scan });
-          }
-        }).catch(() => {});
-        set({ download: null });
+        const libRev = payload?.libraryRev;
+        const recRev = payload?.recentRev;
+        const libChanged = libRev == null || libRev !== lastLibraryRev;
+        if (libChanged) {
+          if (libRev != null) lastLibraryRev = libRev;
+          s.refreshTracks();
+          s.refreshFolders();
+        }
+        if (recRev == null || recRev !== lastRecentRev) {
+          if (recRev != null) lastRecentRev = recRev;
+          s.refreshRecentOnline();
+        }
+        // 扫描进度仅在挂起前正在扫描或曲库版本变动时校准；下载条非空才复位
+        if (s.scan.active || libChanged) {
+          api.getScanState().then((scan) => {
+            const curScan = get().scan;
+            // 快照没变化就不动引用，避免恢复时无谓重渲染
+            if (
+              curScan.active !== scan.active ||
+              curScan.done !== scan.done ||
+              curScan.total !== scan.total
+            ) {
+              set({ scan });
+            }
+          }).catch(() => {});
+        }
+        if (s.download != null) {
+          set({ download: null });
+        }
+        // 低优先级校验延后到显窗稳定后执行，不与托盘打开首帧抢占主线程与磁盘 IO
+        if (resumeDeferredTimer) clearTimeout(resumeDeferredTimer);
+        resumeDeferredTimer = setTimeout(() => {
+          resumeDeferredTimer = null;
+          if (document.hidden) return;
+          const cur = get();
+          if (cur.qqLoggedIn) cur.qqRefreshStatus();
+          if (cur.view === "settings") cur.refreshCacheBytes();
+        }, 1500);
       })
     );
 
@@ -785,7 +847,17 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   setView(v, param = 0) {
     const prev = get().view;
     set({ view: v, viewParam: param, search: "" });
-    if (prev !== v) scheduleMemoryTrim(1000);
+    // 仅从高图墙/在线视图离开时裁剪工作集，避免在本地资料库/歌单间频繁切换反复缺页
+    if (
+      prev !== v &&
+      (prev === "netease" ||
+        prev === "qq" ||
+        prev === "kugou" ||
+        prev === "sources" ||
+        prev === "recognize")
+    ) {
+      scheduleMemoryTrim(1000);
+    }
   },
 
   openFolderView(key) {
@@ -1014,9 +1086,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   },
 
   setQueueOpen(v) {
-    const prev = get().queueOpen;
     set({ queueOpen: v });
-    if (prev && !v) scheduleMemoryTrim(700);
   },
   // ---------- 桌面歌词 ----------
 

@@ -117,14 +117,14 @@ pub(crate) fn monitor(app: AppHandle) {
         let playing = active && !paused;
         let played_pos = eng.played_pos_ms();
 
-        // 任务栏歌词自动换行：仅在功能开启时才格式化回退标题并推进
+        // 任务栏歌词自动换行：仅在功能开启时推进，且仅无同步歌词时才读取当前曲目标题
         if crate::taskbar_lyric::is_enabled() {
-            let fallback = eng
-                .current
-                .read()
-                .as_ref()
-                .map(|t| format!("♪ {}", t.title.trim()));
-            crate::taskbar_lyric::auto_tick(played_pos, fallback);
+            crate::taskbar_lyric::auto_tick(played_pos, || {
+                eng.current
+                    .read()
+                    .as_ref()
+                    .map(|t| format!("♪ {}", t.title.trim()))
+            });
         }
 
         // 桌面歌词实时进度驱动：直接由后端推送到 desktop-lyrics 窗口，
@@ -207,6 +207,7 @@ pub(crate) fn monitor(app: AppHandle) {
                             let st = app.state::<AppState>();
                             let conn = st.db.lock();
                             crate::db::record_play(&conn, tid);
+                            st.library_rev.fetch_add(1, Ordering::Relaxed);
                             crate::commands::load_local_lyrics_sync(&conn, tid, &preload_path)
                         } else {
                             None

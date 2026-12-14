@@ -7,7 +7,7 @@
  * 数据链路：主窗口 store emit "dlyrics://push"（250ms/帧 + 歌词加载完成）。
  * 播放控制：emit "media://control"（主窗口 store 处理，与托盘一致）。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { LyricLine } from "../types";
 import { estimateLyricWidth, lyricLineProgress } from "../utils";
@@ -77,6 +77,22 @@ async function mediaControl(action: string) {
   await invoke("dlyrics_media_control", { action });
 }
 
+function findActiveLyricIdx(lines: LyricLine[], lyricPos: number): number {
+  let lo = 0;
+  let hi = lines.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((lines[mid].timeMs ?? 0) <= lyricPos) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
 function DesktopLyrics() {
   const { lang, tr } = useI18n();
   const [data, setData] = useState<PushPayload>({
@@ -101,9 +117,19 @@ function DesktopLyrics() {
   const [alwaysTop, setAlwaysTop] = useState(true);
   // 窗口内尺寸（缩放时字号等比跟随：以宽度 800 为基准）
   const [winW, setWinW] = useState(800);
+  const [activeIdx, setActiveIdx] = useState(-1);
   const posRef = useRef(0);
   const posAtRef = useRef(performance.now());
-  const [, setRenderTick] = useState(0);
+  const playingRef = useRef(false);
+  const durRef = useRef(0);
+  const speedRef = useRef(1);
+  const offsetRef = useRef(0);
+  const syncedRef = useRef(false);
+  const syncedLinesRef = useRef<LyricLine[]>([]);
+  const activeIdxRef = useRef(-1);
+  const lastFillRatioRef = useRef(-1);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const syncLyricFrameRef = useRef<(forceClip: boolean) => void>(() => {});
 
   useEffect(() => {
     let disposed = false;
@@ -122,19 +148,33 @@ function DesktopLyrics() {
       ]);
       if (disposed) return;
 
-      // 1. 监听后端 250ms 轻量进度帧（主窗口挂起期间仍由 Rust monitor 直接推送）
+      // 1. 监听后端 250ms 轻量进度帧（主窗口挂起期间仍由 Rust monitor 直接推送）：
+      // 进度仅写 ref 并直接驱动卡拉OK clipPath；playing/dur/speed 未变时不触发 React 重渲染
       const unPos = await listen<{ pos: number; dur: number; playing: boolean; speed?: number }>(
         "dlyrics://pos",
         (e) => {
           posAtRef.current = performance.now();
           posRef.current = e.payload.pos;
-          setData((prev) => ({
-            ...prev,
-            pos: e.payload.pos,
-            dur: e.payload.dur,
-            playing: e.payload.playing,
-            speed: e.payload.speed ?? prev.speed,
-          }));
+          playingRef.current = e.payload.playing;
+          durRef.current = e.payload.dur;
+          if (e.payload.speed != null) speedRef.current = e.payload.speed;
+          setData((prev) => {
+            const nextSpeed = e.payload.speed ?? prev.speed;
+            if (
+              prev.dur === e.payload.dur &&
+              prev.playing === e.payload.playing &&
+              prev.speed === nextSpeed
+            ) {
+              return prev;
+            }
+            return {
+              ...prev,
+              dur: e.payload.dur,
+              playing: e.payload.playing,
+              speed: nextSpeed,
+            };
+          });
+          syncLyricFrameRef.current(false);
         }
       );
       if (disposed) {
@@ -145,6 +185,10 @@ function DesktopLyrics() {
 
       // 2. 监听歌词/曲目/颜色变更包（仅切歌、歌词加载或改色时推送一次）
       const unState = await listen<Partial<PushPayload>>("dlyrics://state", (e) => {
+        if (typeof e.payload.pos === "number") {
+          posAtRef.current = performance.now();
+          posRef.current = e.payload.pos;
+        }
         setData((prev) => ({ ...prev, ...e.payload }));
       });
       if (disposed) {
@@ -157,7 +201,13 @@ function DesktopLyrics() {
       const unPush = await listen<PushPayload>("dlyrics://push", (e) => {
         posAtRef.current = performance.now();
         posRef.current = e.payload.pos;
+        playingRef.current = e.payload.playing;
+        durRef.current = e.payload.dur;
+        if (e.payload.speed != null) speedRef.current = e.payload.speed;
         setData((prev) => ({ ...prev, ...e.payload }));
+        if (e.payload.lines === undefined) {
+          syncLyricFrameRef.current(false);
+        }
       });
       if (disposed) {
         unPush();
@@ -167,6 +217,7 @@ function DesktopLyrics() {
 
       // 4. 窗口隐藏（非 Windows）时立即清空播放态停掉 rAF，避免后台空转
       const unClosed = await listen("dlyrics://closed", () => {
+        playingRef.current = false;
         setData((prev) => ({ ...prev, playing: false }));
       });
       if (disposed) {
@@ -311,34 +362,7 @@ function DesktopLyrics() {
     };
   }, []);
 
-  // rAF 插值循环：仅播放中运行（暂停时彻底停掉循环，渲染进程得以空闲，
-  // Chromium 才有机会回收图片/渲染缓存；恢复播放由 data.playing 依赖触发重建）
-  useEffect(() => {
-    if (!data.playing) return;
-    let raf = 0;
-    let last = 0;
-    const loop = (t: number) => {
-      if (t - last > 50) {
-        last = t;
-        setRenderTick((n) => n + 1);
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [data.playing]);
-
-  // 外推封顶在曲目时长：主窗口 WebView 挂起期间推送中断、恢复后锚点时间戳
-  // 涵盖了整段挂起时长，不封顶的话进度会瞬间冲到很远（表现为“没声音但歌词狂飙”）
-  // 外推按倍速缩放：2x 播放下按 1x 墙钟外推会让染色持续滞后并锯齿跳变
-  const speed = data.speed ?? 1;
-  const rawPos =
-    data.pos + (data.playing ? (performance.now() - posAtRef.current) * speed : 0);
-  const posNow = data.dur > 0 ? Math.min(rawPos, data.dur) : rawPos;
-  const lyricPos = Math.max(0, posNow + (data.lyricOffsetMs ?? 0));
-
   // 有时间轴的行（与播放栏一致按时间排序：个别歌词源乱序，不排会跳行）。
-  // memo 化：lines 引用在两次推送之间稳定，避免 20fps 渲染每帧重建数组
   const syncedLines = useMemo(
     () =>
       (data.lines ?? [])
@@ -346,32 +370,83 @@ function DesktopLyrics() {
         .sort((a, b) => (a.timeMs ?? 0) - (b.timeMs ?? 0)),
     [data.lines]
   );
-  let activeIdx = -1;
-  if (data.synced && syncedLines.length) {
-    for (let i = 0; i < syncedLines.length; i++) {
-      if (syncedLines[i].timeMs! <= lyricPos) activeIdx = i;
-      else break;
+
+  // 同步最新元数据到 ref，供 rAF / 事件回调零闭包开销读取
+  playingRef.current = data.playing;
+  durRef.current = data.dur;
+  speedRef.current = data.speed ?? 1;
+  offsetRef.current = data.lyricOffsetMs ?? 0;
+  syncedRef.current = data.synced;
+  syncedLinesRef.current = syncedLines;
+
+  // 外推封顶在曲目时长且按倍速缩放；仅换行时触发 React 状态更新，行内直接改 overlay clipPath
+  syncLyricFrameRef.current = (forceClip: boolean) => {
+    const lines = syncedLinesRef.current;
+    const dur = durRef.current;
+    const playing = playingRef.current;
+    const speed = speedRef.current;
+    const rawPos = posRef.current + (playing ? (performance.now() - posAtRef.current) * speed : 0);
+    const posNow = dur > 0 ? Math.min(rawPos, dur) : rawPos;
+    const lyricPos = Math.max(0, posNow + offsetRef.current);
+
+    const nextIdx = syncedRef.current && lines.length ? findActiveLyricIdx(lines, lyricPos) : -1;
+    if (nextIdx !== activeIdxRef.current) {
+      activeIdxRef.current = nextIdx;
+      lastFillRatioRef.current = -1;
+      setActiveIdx(nextIdx);
+      return;
     }
-  }
-  const active = activeIdx >= 0 ? syncedLines[activeIdx] : null;
+    if (nextIdx < 0) return;
+    const ov = overlayRef.current;
+    if (!ov) return;
+    const cur = lines[nextIdx];
+    const nxt = nextIdx + 1 < lines.length ? lines[nextIdx + 1] : null;
+    const ratio = lyricLineProgress(
+      cur,
+      lyricPos,
+      nxt ? nxt.timeMs! : Math.max(cur.timeMs! + 8000, dur)
+    );
+    if (forceClip || Math.abs(ratio - lastFillRatioRef.current) >= 0.0015) {
+      lastFillRatioRef.current = ratio;
+      ov.style.clipPath = `inset(0 ${100 - ratio * 100}% 0 0)`;
+    }
+  };
+
+  // 换行/换曲/调偏移/暂停恢复时在绘制前同步校正行号与染色起点，零首帧闪烁
+  useLayoutEffect(() => {
+    syncLyricFrameRef.current(true);
+  }, [activeIdx, syncedLines, data.synced, data.lyricOffsetMs, data.dur, data.playing, data.speed]);
+
+  // rAF 插值循环：仅在播放中且存在同步歌词时运行（暂停或纯音乐零空转），
+  // 30fps 直接改 DOM clipPath，行内零 React 重渲染。
+  useEffect(() => {
+    if (!data.playing || !data.synced || !syncedLines.length) return;
+    let raf = 0;
+    let last = 0;
+    const loop = (t: number) => {
+      if (t - last >= 33) {
+        last = t;
+        syncLyricFrameRef.current(false);
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [data.playing, data.synced, syncedLines.length]);
+
+  const active = activeIdx >= 0 && activeIdx < syncedLines.length ? syncedLines[activeIdx] : null;
   const next =
     activeIdx >= 0 && activeIdx + 1 < syncedLines.length
       ? syncedLines[activeIdx + 1]
       : null;
 
-  // 染色推进：逐字时间戳按实际演唱节奏；行级 LRC 按字宽加权
-  const fillRatio = active
-    ? lyricLineProgress(
-        active,
-        lyricPos,
-        next ? next.timeMs! : Math.max(active.timeMs! + 8000, data.dur)
-      )
-    : 0;
-
   // 字号随窗口宽度等比缩放（800 为基准）；超宽行再按视觉宽度折减——
   // 塞不下的行硬裁会切掉半句词，宁可缩小完整显示
   const scale = Math.max(0.6, Math.min(2, winW / 800));
-  const lineUnits = active ? estimateLyricWidth(active.text) : 0;
+  const lineUnits = useMemo(
+    () => (active ? estimateLyricWidth(active.text) : 0),
+    [active?.text]
+  );
   // 一个"半角字宽"约 0.55*fontSize：窗口能容纳的视觉宽度单位数
   const maxUnits = Math.max(14, (winW - 48) / (34 * scale * 0.55));
   const fitScale = lineUnits > maxUnits ? Math.max(0.5, maxUnits / lineUnits) : 1;
@@ -544,8 +619,8 @@ function DesktopLyrics() {
                 {active.text}
               </div>
               <div
+                ref={overlayRef}
                 className="dl-line-overlay"
-                style={{ clipPath: `inset(0 ${100 - fillRatio * 100}% 0 0)` }}
                 aria-hidden
               >
                 <div

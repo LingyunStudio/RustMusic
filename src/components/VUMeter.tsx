@@ -266,7 +266,12 @@ export default function VUMeter({ playing }: VUMeterProps) {
         prev = now;
         return;
       }
-      const dt = Math.min(0.1, (now - prev) / 1000);
+      const elapsedMs = now - prev;
+      if (elapsedMs < 14) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      const dt = Math.min(0.1, elapsedMs / 1000);
       prev = now;
 
       const { frame, age } = getFxFrame();
@@ -381,7 +386,7 @@ export default function VUMeter({ playing }: VUMeterProps) {
 
     const wake = () => {
       if (!raf) {
-        prev = performance.now();
+        prev = performance.now() - 16;
         raf = requestAnimationFrame(loop);
       }
     };

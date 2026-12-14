@@ -229,6 +229,14 @@ export default function App() {
     initFx();
   }, []);
 
+  // 同步全屏播放页开关到根节点，供 CSS 暂停底层被遮挡的列表动画与播放页内冗余折射滤镜（零列表 React 重渲染）
+  useEffect(() => {
+    document.documentElement.dataset.npOpen = nowPlayingOpen ? "on" : "off";
+    return () => {
+      delete document.documentElement.dataset.npOpen;
+    };
+  }, [nowPlayingOpen]);
+
   // 全局应用内快捷键（支持设置页自定义与恢复默认）
   useEffect(() => {
     let lastNonZeroVol = 0.8;

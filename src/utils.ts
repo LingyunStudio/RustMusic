@@ -355,7 +355,21 @@ type LyricLayoutCache = {
 
 const lyricLayoutCache = new WeakMap<HTMLElement, LyricLayoutCache>();
 const lyricOverlaySpanCache = new WeakMap<HTMLElement, HTMLElement | null>();
+const lyricOverlayOwner = new WeakMap<HTMLElement, HTMLElement>();
+const lyricObserved = new WeakSet<HTMLElement>();
 const lyricLastFillCache = new WeakMap<HTMLElement, number>();
+
+const lyricResizeObserver =
+  typeof ResizeObserver !== "undefined"
+    ? new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const ov = entry.target as HTMLElement;
+          lyricLayoutCache.delete(ov);
+          const owner = lyricOverlayOwner.get(ov);
+          if (owner) lyricLastFillCache.delete(owner);
+        }
+      })
+    : null;
 
 function getLyricOverlaySpan(el: HTMLElement): HTMLElement | null {
   const cached = lyricOverlaySpanCache.get(el);
@@ -364,6 +378,7 @@ function getLyricOverlaySpan(el: HTMLElement): HTMLElement | null {
   }
   const ov = el.querySelector<HTMLElement>(".lyric-fill-ov > span");
   lyricOverlaySpanCache.set(el, ov);
+  if (ov) lyricOverlayOwner.set(ov, el);
   return ov;
 }
 
@@ -376,68 +391,75 @@ export function applyLyricFill(el: HTMLElement, fill: number): void {
   }
   lyricLastFillCache.set(el, clamped);
   const ov = getLyricOverlaySpan(el);
-  // 先读后写：避免先写 --fill 再读 clientWidth/getClientRects 触发 60fps 强制同步回流
+  // 先读后写：稳态直接命中缓存（零 clientWidth/clientHeight 布局读），
+  // 窗口缩放或字号调整由 ResizeObserver 自动失效重建
   let layout: LyricLayoutCache | null = null;
   if (ov) {
     const textNode = ov.firstChild;
-    const cw = ov.clientWidth;
-    const ch = ov.clientHeight;
-    if (textNode && cw > 0 && ch > 0) {
+    if (textNode) {
       const text = textNode.textContent ?? "";
       const cached = lyricLayoutCache.get(ov);
-      if (cached && cached.cw === cw && cached.ch === ch && cached.text === text) {
+      if (cached && cached.text === text) {
         layout = cached;
       } else {
-        const range = document.createRange();
-        range.selectNodeContents(textNode);
-        const rawRects = range.getClientRects();
-        if (rawRects.length <= 1) {
-          layout = {
-            cw,
-            ch,
-            text,
-            single: true,
-            ovLeft: 0,
-            ovTop: 0,
-            ovWidth: 0,
-            ovHeight: 0,
-            rows: [],
-            widths: [],
-            totalW: 0,
-          };
-        } else {
-          const ovRect = ov.getBoundingClientRect();
-          const rows: { left: number; right: number; top: number; bottom: number }[] = [];
-          for (let i = 0; i < rawRects.length; i++) {
-            const r = rawRects[i];
-            if (r.width <= 0 && r.height <= 0) continue;
-            const prev = rows[rows.length - 1];
-            if (prev && Math.abs(r.top - prev.top) < Math.max(4, prev.bottom - prev.top) * 0.5) {
-              prev.left = Math.min(prev.left, r.left);
-              prev.right = Math.max(prev.right, r.right);
-              prev.top = Math.min(prev.top, r.top);
-              prev.bottom = Math.max(prev.bottom, r.bottom);
-            } else {
-              rows.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        const cw = ov.clientWidth;
+        const ch = ov.clientHeight;
+        if (cw > 0 && ch > 0) {
+          const range = document.createRange();
+          range.selectNodeContents(textNode);
+          const rawRects = range.getClientRects();
+          if (rawRects.length <= 1) {
+            layout = {
+              cw,
+              ch,
+              text,
+              single: true,
+              ovLeft: 0,
+              ovTop: 0,
+              ovWidth: 0,
+              ovHeight: 0,
+              rows: [],
+              widths: [],
+              totalW: 0,
+            };
+          } else {
+            const ovRect = ov.getBoundingClientRect();
+            const rows: { left: number; right: number; top: number; bottom: number }[] = [];
+            for (let i = 0; i < rawRects.length; i++) {
+              const r = rawRects[i];
+              if (r.width <= 0 && r.height <= 0) continue;
+              const prev = rows[rows.length - 1];
+              if (prev && Math.abs(r.top - prev.top) < Math.max(4, prev.bottom - prev.top) * 0.5) {
+                prev.left = Math.min(prev.left, r.left);
+                prev.right = Math.max(prev.right, r.right);
+                prev.top = Math.min(prev.top, r.top);
+                prev.bottom = Math.max(prev.bottom, r.bottom);
+              } else {
+                rows.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+              }
             }
+            const widths = rows.map((r) => Math.max(0, r.right - r.left));
+            const totalW = widths.reduce((a, b) => a + b, 0);
+            layout = {
+              cw,
+              ch,
+              text,
+              single: rows.length <= 1 || ovRect.width <= 0 || ovRect.height <= 0 || totalW <= 0,
+              ovLeft: ovRect.left,
+              ovTop: ovRect.top,
+              ovWidth: ovRect.width,
+              ovHeight: ovRect.height,
+              rows,
+              widths,
+              totalW,
+            };
           }
-          const widths = rows.map((r) => Math.max(0, r.right - r.left));
-          const totalW = widths.reduce((a, b) => a + b, 0);
-          layout = {
-            cw,
-            ch,
-            text,
-            single: rows.length <= 1 || ovRect.width <= 0 || ovRect.height <= 0 || totalW <= 0,
-            ovLeft: ovRect.left,
-            ovTop: ovRect.top,
-            ovWidth: ovRect.width,
-            ovHeight: ovRect.height,
-            rows,
-            widths,
-            totalW,
-          };
+          lyricLayoutCache.set(ov, layout);
+          if (lyricResizeObserver && !lyricObserved.has(ov)) {
+            lyricObserved.add(ov);
+            lyricResizeObserver.observe(ov);
+          }
         }
-        lyricLayoutCache.set(ov, layout);
       }
     }
   }
@@ -489,6 +511,10 @@ export function clearLyricFill(el: HTMLElement): void {
   if (ov) {
     ov.style.clipPath = "";
     lyricLayoutCache.delete(ov);
+    if (lyricResizeObserver && lyricObserved.has(ov)) {
+      lyricResizeObserver.unobserve(ov);
+      lyricObserved.delete(ov);
+    }
   }
 }
 

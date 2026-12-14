@@ -55,7 +55,8 @@ export default function AudioFxLayer() {
 
     const wake = () => {
       if (!alive || raf || document.hidden) return;
-      prev = performance.now();
+      // 让唤醒后的首帧立即绘制，随后对齐后端 30Hz FFT 节流至 ~30fps
+      prev = performance.now() - 32;
       raf = requestAnimationFrame(loop);
     };
 
@@ -65,7 +66,12 @@ export default function AudioFxLayer() {
         prev = now;
         return;
       }
-      const dt = Math.min(0.1, (now - prev) / 1000);
+      const elapsedMs = now - prev;
+      if (elapsedMs < 31) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
+      const dt = Math.min(0.1, elapsedMs / 1000);
       prev = now;
       const { frame, age } = getFxFrame();
       const live = age < STALE_MS;

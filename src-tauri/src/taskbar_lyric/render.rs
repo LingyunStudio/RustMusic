@@ -83,13 +83,27 @@ unsafe fn init_ctx() -> windows::core::Result<RenderCtx> {
 }
 
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnchorKind {
+    Vertical { docked_left: bool },
+    Primary { notify_client_x: i32 },
+    Secondary { zone_client_x: i32 },
+}
+
+#[derive(PartialEq, Eq)]
+struct RenderedKey {
+    taskbar_w: i32,
+    taskbar_h: i32,
+    anchor: AnchorKind,
+    color: u32,
+    text: String,
+}
+
 static LAST_RENDERED: std::sync::OnceLock<
-    parking_lot::Mutex<std::collections::HashMap<isize, (i32, i32, i32, i32, u32, String)>>,
+    parking_lot::Mutex<std::collections::HashMap<isize, RenderedKey>>,
 > = std::sync::OnceLock::new();
 
-fn last_rendered() -> &'static parking_lot::Mutex<
-    std::collections::HashMap<isize, (i32, i32, i32, i32, u32, String)>,
-> {
+fn last_rendered() -> &'static parking_lot::Mutex<std::collections::HashMap<isize, RenderedKey>> {
     LAST_RENDERED.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -119,6 +133,26 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLO
     if taskbar_w <= 0 || taskbar_h <= 0 {
         return;
     }
+
+    // 先算锚定输入并做脏检查：窗口可见且任务栏尺寸/锚点边界/颜色/文字均未变化时，
+    // 直接跳过 UTF-16 转换、DirectWrite 排版（fit_text）与 GDI/D2D 重绘。
+    let anchor = resolve_anchor(tray, &tray_r, taskbar_w, taskbar_h);
+    let rendered_map = last_rendered();
+    let key_hwnd = hwnd.0 as isize;
+    if IsWindowVisible(hwnd).as_bool() {
+        let map = rendered_map.lock();
+        if let Some(prev) = map.get(&key_hwnd) {
+            if prev.taskbar_w == taskbar_w
+                && prev.taskbar_h == taskbar_h
+                && prev.anchor == anchor
+                && prev.color == color.0
+                && prev.text == text
+            {
+                return;
+            }
+        }
+    }
+
     let font_px = ((taskbar_h as f32 * 0.34).clamp(12.0, 20.0)).round() as i32;
     let Some(format) = ensure_format(ctx, font_px) else {
         return;
@@ -140,19 +174,7 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLO
     }
 
     // 锚点（子窗口坐标 = 任务栏客户区坐标）
-    let (x, y) = anchor_point(tray, &tray_r, taskbar_w, taskbar_h, w, h);
-
-    // 脏检查：窗口可见且位置、尺寸、文字、颜色均未变化时直接跳过 GDI/D2D 重绘与 UpdateLayeredWindow
-    let rendered_map = last_rendered();
-    let key_hwnd = hwnd.0 as isize;
-    if IsWindowVisible(hwnd).as_bool() {
-        let map = rendered_map.lock();
-        if let Some(prev) = map.get(&key_hwnd) {
-            if prev.0 == x && prev.1 == y && prev.2 == w && prev.3 == h && prev.4 == color.0 && prev.5 == text {
-                return;
-            }
-        }
-    }
+    let (x, y) = anchor_point(anchor, taskbar_w, taskbar_h, w, h);
 
     let Some(buf) = FrameBuf::new(w, h) else {
         return;
@@ -218,28 +240,29 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLO
         0,
         SET_WINDOW_POS_FLAGS(SWP_NOACTIVATE.0 | SWP_NOMOVE.0 | SWP_NOSIZE.0),
     );
-    rendered_map
-        .lock()
-        .insert(key_hwnd, (x, y, w, h, color.0, text.to_string()));
+    rendered_map.lock().insert(
+        key_hwnd,
+        RenderedKey {
+            taskbar_w,
+            taskbar_h,
+            anchor,
+            color: color.0,
+            text: text.to_string(),
+        },
+    );
 }
 
-/// 锚点计算：横排主屏 = 托盘区左缘 - 宽 - 间距；横排副屏 = 图标区右缘 + 间距；
-/// 竖排 = 停靠侧对侧、底部对齐
-unsafe fn anchor_point(
+/// 读取锚定参考边界（纯轻量 Win32 坐标查询，置于排版前以支持零成本脏检查）
+unsafe fn resolve_anchor(
     tray: HWND,
     tray_r: &RECT,
     taskbar_w: i32,
     taskbar_h: i32,
-    w: i32,
-    h: i32,
-) -> (i32, i32) {
-    let gap = scale(taskbar_h, 8);
-    let inset = scale(taskbar_h, 4);
+) -> AnchorKind {
     if taskbar_w < taskbar_h {
-        // 竖排：停靠侧对侧、底部对齐
-        let docked_left = tray_r.left <= 0;
-        let x = if docked_left { taskbar_w - w - gap } else { gap };
-        return (x.max(inset), taskbar_h - h - gap);
+        return AnchorKind::Vertical {
+            docked_left: tray_r.left <= 0,
+        };
     }
     if let Some(tn) = find_tray_notify(tray) {
         // 主屏（有托盘区窗口）：托盘区左缘
@@ -247,7 +270,9 @@ unsafe fn anchor_point(
         let _ = GetWindowRect(tn, &mut tn_r);
         let mut pt = POINT { x: tn_r.left, y: 0 };
         let _ = ScreenToClient(tray, &mut pt);
-        return ((pt.x - w - gap).max(inset), (taskbar_h - h) / 2);
+        return AnchorKind::Primary {
+            notify_client_x: pt.x,
+        };
     }
     // 副屏：右缘是镜像的系统时钟（XAML 绘制，无锚定窗口；图标区宿主
     // WorkerW 的矩形不随 XAML 布局更新，不可作为锚点）。
@@ -256,10 +281,44 @@ unsafe fn anchor_point(
     // 未落地前按固定预留回落（贴近实测结果，落位几乎无跳动）
     let zone_screen_x = secondary_zone_left(tray, tray_r)
         .unwrap_or_else(|| tray_r.right - scale(taskbar_h, 96));
-    let mut pt = POINT { x: zone_screen_x, y: 0 };
+    let mut pt = POINT {
+        x: zone_screen_x,
+        y: 0,
+    };
     let _ = ScreenToClient(tray, &mut pt);
-    let x = (pt.x - w - gap).min(taskbar_w - w - inset);
-    (x.max(inset), (taskbar_h - h) / 2)
+    AnchorKind::Secondary {
+        zone_client_x: pt.x,
+    }
+}
+
+/// 锚点计算：横排主屏 = 托盘区左缘 - 宽 - 间距；横排副屏 = 图标区右缘 + 间距；
+/// 竖排 = 停靠侧对侧、底部对齐
+fn anchor_point(
+    anchor: AnchorKind,
+    taskbar_w: i32,
+    taskbar_h: i32,
+    w: i32,
+    h: i32,
+) -> (i32, i32) {
+    let gap = scale(taskbar_h, 8);
+    let inset = scale(taskbar_h, 4);
+    match anchor {
+        AnchorKind::Vertical { docked_left } => {
+            let x = if docked_left {
+                taskbar_w - w - gap
+            } else {
+                gap
+            };
+            (x.max(inset), taskbar_h - h - gap)
+        }
+        AnchorKind::Primary { notify_client_x } => {
+            ((notify_client_x - w - gap).max(inset), (taskbar_h - h) / 2)
+        }
+        AnchorKind::Secondary { zone_client_x } => {
+            let x = (zone_client_x - w - gap).min(taskbar_w - w - inset);
+            (x.max(inset), (taskbar_h - h) / 2)
+        }
+    }
 }
 
 pub(super) fn scale(taskbar_h: i32, v: i32) -> i32 {
@@ -423,8 +482,19 @@ pub(super) fn resolve_color(color: Option<&str>) -> COLORREF {
     })
 }
 
-/// 默认文字色：读系统主题（任务栏跟随系统深浅色），浅色 → 深字，深色 → 白字
+/// 默认文字色：读系统主题（任务栏跟随系统深浅色），浅色 → 深字，深色 → 白字。
+/// 带 5s 缓存避免每次定时心跳都查注册表，同时切系统深浅色后几秒内自动跟随。
 fn default_color() -> COLORREF {
+    use std::time::{Duration, Instant};
+    static THEME_CACHE: Mutex<Option<(Instant, COLORREF)>> = Mutex::new(None);
+    {
+        let cache = THEME_CACHE.lock();
+        if let Some((at, color)) = *cache {
+            if at.elapsed() < Duration::from_secs(5) {
+                return color;
+            }
+        }
+    }
     let mut light: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
     let light_theme = unsafe {
@@ -439,7 +509,13 @@ fn default_color() -> COLORREF {
         )
         .is_ok()
     };
-    COLORREF(if light_theme && light != 0 { 0x000000 } else { 0xFFFFFF })
+    let color = COLORREF(if light_theme && light != 0 {
+        0x000000
+    } else {
+        0xFFFFFF
+    });
+    *THEME_CACHE.lock() = Some((Instant::now(), color));
+    color
 }
 
 /// 渲染缓冲：内存 DC + 32bpp top-down DIB，drop 时释放全部 GDI 资源。

@@ -92,6 +92,9 @@ fn play_source_task(app: &AppHandle, id: i64) -> Result<(), String> {
                     false,
                 );
             }
+            state
+                .recent_rev
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return engine_clone(&state).play_url(audio_url, info);
         }
     }

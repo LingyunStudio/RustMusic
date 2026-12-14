@@ -111,6 +111,12 @@ pub fn trim_memory() {
     crate::webview_suspend::trim_app_memory();
 }
 
+/// 主窗口 WebView 从挂起恢复并完成首两帧重绘后的回执（触发后端即刻显窗，消除固定等待延迟）
+#[tauri::command]
+pub fn main_paint_ready(app: AppHandle) {
+    crate::webview_suspend::notify_main_paint_ready(&app);
+}
+
 // ---------- 主窗口位置与尺寸持久化 ----------
 
 static MAIN_GEOM_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> =

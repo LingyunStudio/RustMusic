@@ -150,15 +150,15 @@ pub fn set_color(color: Option<String>) {
 }
 
 /// monitor 线程每帧调用：按引擎播放位置推进当前行。
-/// fallback = 无同步歌词时的显示文本（♪ 标题，调用方从引擎当前曲目取）
-pub fn auto_tick(pos_ms: u64, fallback: Option<String>) {
+/// fallback = 无同步歌词时的延迟生成闭包（♪ 标题），仅在无同步歌词时才调用，避免 120ms 周期无谓分配
+pub fn auto_tick<F>(pos_ms: u64, fallback: F)
+where
+    F: FnOnce() -> Option<String>,
+{
     let text = {
         let lines = AUTO_LINES.lock();
         if lines.is_empty() {
-            match fallback {
-                Some(t) if !t.is_empty() => t,
-                _ => String::new(),
-            }
+            None
         } else {
             // 当前行二分：最后一个 timeMs <= pos（前奏/间奏为空 → 隐藏）
             let mut lo = 0usize;
@@ -173,12 +173,17 @@ pub fn auto_tick(pos_ms: u64, fallback: Option<String>) {
                     hi = mid;
                 }
             }
-            match idx {
+            Some(match idx {
                 Some(i) => lines[i].1.clone(),
                 None => String::new(),
-            }
+            })
         }
-    };
+    }
+    .unwrap_or_else(|| {
+        fallback()
+            .filter(|t| !t.is_empty())
+            .unwrap_or_default()
+    });
     let mut s = SHARED.lock();
     if !s.enabled || s.text == text {
         return;
@@ -325,7 +330,8 @@ unsafe fn apply_state() {
     }
     let h = CTL_HWND.load(Ordering::Acquire);
     if h != 0 && !TIMER_ACTIVE.swap(true, Ordering::SeqCst) {
-        let _ = SetTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR, 200, None);
+        // 锚定心跳 600ms：歌词换行由 WM_APP_RENDER 0ms 即时驱动，定时器仅兜底托盘图标增减/资源管理器重启
+        let _ = SetTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR, 600, None);
     }
     if text.is_empty() {
         // 前奏/间奏/无曲目：隐藏（窗口保留，切回歌词无需重建）

@@ -229,14 +229,19 @@ export default function NowPlaying() {
     tick();
     if (!playing) return;
     let raf = 0;
-    const loop = () => {
+    let lastTick = 0;
+    const loop = (now: number) => {
       raf = 0;
       if (document.hidden) return;
-      tick();
+      if (now - lastTick >= 14) {
+        lastTick = now;
+        tick();
+      }
       raf = requestAnimationFrame(loop);
     };
     const onVis = () => {
       if (!document.hidden && !raf) {
+        lastTick = performance.now();
         tick();
         raf = requestAnimationFrame(loop);
       }

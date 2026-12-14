@@ -222,14 +222,20 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
     tick();
     if (!playing) return;
     let raf = 0;
-    const loop = () => {
+    let lastTick = 0;
+    const loop = (now: number) => {
       raf = 0;
       if (document.hidden) return;
-      tick();
+      // 封顶 ~60fps：60Hz 屏不丢帧，120/144/240Hz 高刷屏避免 2~4 倍无效逐帧写样式
+      if (now - lastTick >= 14) {
+        lastTick = now;
+        tick();
+      }
       raf = requestAnimationFrame(loop);
     };
     const onVis = () => {
       if (!document.hidden && !raf) {
+        lastTick = performance.now();
         tick();
         raf = requestAnimationFrame(loop);
       }
@@ -367,11 +373,12 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
                 background: `radial-gradient(circle at 28% 34%, ${meshColors[0]} 0%, transparent 56%), radial-gradient(circle at 74% 30%, ${meshColors[1]} 0%, transparent 58%), radial-gradient(circle at 58% 76%, ${meshColors[2] ?? meshColors[0]} 0%, transparent 60%), radial-gradient(circle at 20% 78%, ${meshColors[3] ?? meshColors[1]} 0%, transparent 56%)`,
                 opacity: theme === "light" ? 0.68 : 0.78,
                 animation: "slowSpin 48s linear infinite",
-                willChange: "transform",
+                animationPlayState: playing ? "running" : "paused",
+                willChange: playing ? "transform" : "auto",
               }}
             />
             <div
-              className="absolute rounded-full"
+              className="absolute rounded-full np-ambient-blob"
               style={{
                 background: `radial-gradient(circle at center, ${adaptive.blobs[0]} 0%, transparent 72%)`,
                 width: "76%",
@@ -379,12 +386,13 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
                 left: "-6%",
                 top: "-18%",
                 animation: "blobDrift 17s ease-in-out infinite",
-                willChange: "transform, opacity",
+                animationPlayState: playing ? "running" : "paused",
+                willChange: playing ? "transform, opacity" : "auto",
                 ["--blob-a" as string]: theme === "light" ? 0.48 : 0.44,
               }}
             />
             <div
-              className="absolute rounded-full"
+              className="absolute rounded-full np-ambient-blob"
               style={{
                 background: `radial-gradient(circle at center, ${adaptive.blobs[1]} 0%, transparent 72%)`,
                 width: "72%",
@@ -393,7 +401,8 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
                 top: "36%",
                 animation: "blobDrift 21s ease-in-out infinite",
                 animationDelay: "-7s",
-                willChange: "transform, opacity",
+                animationPlayState: playing ? "running" : "paused",
+                willChange: playing ? "transform, opacity" : "auto",
                 ["--blob-a" as string]: theme === "light" ? 0.44 : 0.38,
               }}
             />

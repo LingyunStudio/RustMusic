@@ -713,6 +713,9 @@ fn download_to_dest(
         let norm_dir = crate::library::norm_path(base_dir);
         let _ = db::add_folder(&conn, &norm_dir);
     }
+    state
+        .library_rev
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let final_name = final_dest
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())

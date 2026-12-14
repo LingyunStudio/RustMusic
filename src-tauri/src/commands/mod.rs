@@ -74,6 +74,10 @@ pub(crate) fn record_online_play(
         media_mid,
         vip,
     );
+    drop(conn);
+    state
+        .recent_rev
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// 同步阻塞任务（网络请求 / 凭据管理器 / 大文件 IO）统一放到阻塞线程池执行：

@@ -68,6 +68,10 @@ pub struct AppState {
     pub sleep_deadline_ms: AtomicU64,
     /// 桌面歌词托管状态（歌词行/标题/颜色/偏移），由 Rust 持有并在主窗挂起期间持续驱动桌面歌词
     pub dlyrics_state: Mutex<serde_json::Value>,
+    /// 后台曲库变更版本号（扫描结束/下载入库/预载续播记账时自增），主窗恢复按需刷新曲库
+    pub library_rev: AtomicU64,
+    /// 在线“最近播放”版本号（在线起播入库时自增），主窗恢复按需刷新
+    pub recent_rev: AtomicU64,
 }
 
 /// 是否运行在虚拟机里（VMware/VirtualBox/QEMU/Hyper-V 等常见厂商）。
@@ -340,6 +344,8 @@ fn main() {
                 close_to_tray: AtomicBool::new(close_to_tray),
                 sleep_deadline_ms: AtomicU64::new(0),
                 dlyrics_state: Mutex::new(serde_json::json!({})),
+                library_rev: AtomicU64::new(0),
+                recent_rev: AtomicU64::new(0),
             });
 
             let mhandle = handle.clone();
@@ -509,6 +515,7 @@ fn main() {
             commands::enter_mini_mode,
             commands::exit_mini_mode,
             commands::trim_memory,
+            commands::main_paint_ready,
             commands::desktop_lyrics_set_always_top,
             commands::dlyrics_menubar_line,
             commands::menubar_extension_install,
