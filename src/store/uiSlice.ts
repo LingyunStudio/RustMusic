@@ -19,6 +19,7 @@ import {
   type DesktopLyricsColors,
 } from "../theme";
 import { applySkin, loadSkin, pruneSkinUriCache, saveSkin } from "../skins";
+import { normalizeDirPath } from "../utils/libraryFolders";
 import { loadFxPref, saveFxPref } from "../fx";
 import { detectSystemLang, normalizeLanguagePref, setLanguagePref, tr } from "../i18n";
 import type { PlayState, QueueItem, RepeatMode, ScanState } from "../types";
@@ -105,6 +106,9 @@ type Fields = Pick<
   | "setSourcesResult"
   | "setSourcesTab"
 >;
+
+/** 资料库选中目录持久化 key：切换页面或重启软件后恢复上次筛选的目录 */
+const LIBRARY_FOLDER_KEY_STORAGE = "rustmusic.libraryFolderKey";
 
 let toastSeq = 1;
 let unbinds: ListenerUnbind[] = [];
@@ -240,7 +244,15 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   view: "library",
   viewParam: 0,
   activeFolderKey: "",
-  libraryFolderKey: null,
+  libraryFolderKey: (() => {
+    try {
+      const raw = localStorage.getItem(LIBRARY_FOLDER_KEY_STORAGE);
+      const norm = raw ? normalizeDirPath(raw) : "";
+      return norm || null;
+    } catch {
+      return null;
+    }
+  })(),
   libraryFolderRailOpen: (() => {
     try {
       const v = localStorage.getItem("rustmusic.libraryFolderRailOpen");
@@ -865,7 +877,12 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   },
 
   setLibraryFolderKey(key) {
-    set({ libraryFolderKey: key });
+    const norm = key ? normalizeDirPath(key) || null : null;
+    set({ libraryFolderKey: norm });
+    try {
+      if (norm) localStorage.setItem(LIBRARY_FOLDER_KEY_STORAGE, norm);
+      else localStorage.removeItem(LIBRARY_FOLDER_KEY_STORAGE);
+    } catch {}
   },
 
   setLibraryFolderRailOpen(open) {

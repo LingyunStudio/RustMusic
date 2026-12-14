@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Check,
@@ -17,6 +17,57 @@ import { useI18n } from "../i18n";
 import { useStore } from "../store";
 import { clampMenuPos } from "../utils";
 import type { LibraryFolderNode } from "../utils/libraryFolders";
+
+const RAIL_WIDTH_STORAGE = "rustmusic.libraryFolderRailWidth";
+const RAIL_COLLAPSED_STORAGE = "rustmusic.libraryFolderCollapsed";
+const DEFAULT_RAIL_WIDTH = 216;
+const MIN_RAIL_WIDTH = 172;
+const MAX_RAIL_WIDTH = 560;
+
+function loadRailWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(RAIL_WIDTH_STORAGE));
+    if (Number.isFinite(raw) && raw >= MIN_RAIL_WIDTH && raw <= MAX_RAIL_WIDTH) {
+      return Math.round(raw);
+    }
+  } catch {}
+  return DEFAULT_RAIL_WIDTH;
+}
+
+function saveRailWidth(w: number) {
+  try {
+    localStorage.setItem(RAIL_WIDTH_STORAGE, String(Math.round(w)));
+  } catch {}
+}
+
+function loadCollapsedSet(selectedKey: string | null): Set<string> {
+  const set = new Set<string>();
+  try {
+    const raw = localStorage.getItem(RAIL_COLLAPSED_STORAGE);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          if (typeof item !== "string" || !item) continue;
+          // 若当前记忆的选中目录位于某父目录下，初始化时自动展开其祖先，避免选中项被隐藏
+          if (selectedKey) {
+            const prefix = item.endsWith("/") ? item : `${item}/`;
+            if (selectedKey.startsWith(prefix)) continue;
+          }
+          set.add(item);
+        }
+      }
+    }
+  } catch {}
+  return set;
+}
+
+function saveCollapsedSet(set: Set<string>) {
+  try {
+    if (set.size === 0) localStorage.removeItem(RAIL_COLLAPSED_STORAGE);
+    else localStorage.setItem(RAIL_COLLAPSED_STORAGE, JSON.stringify(Array.from(set)));
+  } catch {}
+}
 
 interface LibraryFolderRailProps {
   roots: LibraryFolderNode[];
@@ -55,21 +106,125 @@ export default function LibraryFolderRail({
     [pinnedFolders]
   );
 
-  // 默认全部展开，仅记录被用户折叠的节点键
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  // 默认全部展开，仅记录被用户折叠的节点键（持久化，切页/重启不丢失）
+  const [collapsed, setCollapsed] = useState<Set<string>>(() =>
+    loadCollapsedSet(selectedKey)
+  );
+  const [railWidth, setRailWidth] = useState<number>(() => loadRailWidth());
+  const [dragging, setDragging] = useState(false);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
     node: LibraryFolderNode;
   } | null>(null);
 
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  // 当选中目录切换（或扫描完成后记忆目录重新命中）时，自动展开其被折叠的祖先目录
+  useEffect(() => {
+    if (!selectedKey) return;
+    setCollapsed((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of prev) {
+        const prefix = k.endsWith("/") ? k : `${k}/`;
+        if (selectedKey.startsWith(prefix)) {
+          changed = true;
+        } else {
+          next.add(k);
+        }
+      }
+      if (!changed) return prev;
+      saveCollapsedSet(next);
+      return next;
+    });
+  }, [selectedKey]);
+
   const toggleCollapse = (key: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
+      saveCollapsedSet(next);
       return next;
     });
+  };
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const aside = asideRef.current;
+    if (!aside) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    dragCleanupRef.current?.();
+
+    const startX = e.clientX;
+    const startW = aside.getBoundingClientRect().width;
+    const parentW = aside.parentElement?.clientWidth ?? 0;
+    const dynamicMax =
+      parentW > 0
+        ? Math.min(MAX_RAIL_WIDTH, Math.max(MIN_RAIL_WIDTH, Math.floor(parentW * 0.55)))
+        : MAX_RAIL_WIDTH;
+    let latestW = Math.round(Math.max(MIN_RAIL_WIDTH, Math.min(dynamicMax, startW)));
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    setDragging(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.round(
+        Math.max(MIN_RAIL_WIDTH, Math.min(dynamicMax, startW + (ev.clientX - startX)))
+      );
+      latestW = next;
+      if (asideRef.current) {
+        asideRef.current.style.width = `${next}px`;
+      }
+    };
+
+    const finish = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("blur", finish);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      dragCleanupRef.current = null;
+      setDragging(false);
+      setRailWidth(latestW);
+      saveRailWidth(latestW);
+    };
+
+    dragCleanupRef.current = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("blur", finish);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      dragCleanupRef.current = null;
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("blur", finish);
+  };
+
+  const resetWidth = () => {
+    if (asideRef.current) {
+      asideRef.current.style.width = `${DEFAULT_RAIL_WIDTH}px`;
+    }
+    setRailWidth(DEFAULT_RAIL_WIDTH);
+    saveRailWidth(DEFAULT_RAIL_WIDTH);
   };
 
   // 单根目录且存在子目录时，将根目录作为柔和分组标题并在下方直接展示其子目录（零多余缩进）；
@@ -77,10 +232,10 @@ export default function LibraryFolderRail({
   const singleRootWithChildren = roots.length === 1 && roots[0].children.length > 0;
 
   const railClass = isSkeuo
-    ? "w-[214px] shrink-0 flex flex-col min-h-0 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)] bg-[var(--shade)]"
+    ? "relative shrink-0 flex flex-col min-h-0 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)] bg-[var(--shade)]"
     : isLiquid
-      ? "w-[216px] shrink-0 flex flex-col min-h-0 border-r border-[var(--line)] bg-[var(--liquid-glass-bg-subtle)]"
-      : "w-[212px] shrink-0 flex flex-col min-h-0 border-r border-[var(--line)] bg-[var(--shade)]/40";
+      ? "relative shrink-0 flex flex-col min-h-0 border-r border-[var(--line)] bg-[var(--liquid-glass-bg-subtle)]"
+      : "relative shrink-0 flex flex-col min-h-0 border-r border-[var(--line)] bg-[var(--shade)]/40";
 
   const renderBadge = (count: number, active: boolean) => {
     if (isSkeuo) {
@@ -267,7 +422,11 @@ export default function LibraryFolderRail({
   };
 
   return (
-    <aside className={railClass}>
+    <aside
+      ref={asideRef}
+      className={railClass}
+      style={{ width: railWidth, maxWidth: "55%" }}
+    >
       <div className="p-2.5 flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col gap-1">
         {/* 全部歌曲入口 */}
         <button
@@ -293,16 +452,16 @@ export default function LibraryFolderRail({
 
         {/* 分割与分组标题 */}
         <div
-          className={`mt-2 mb-1 px-2 pt-2 flex items-center justify-between ${
+          className={`mt-2 mb-1 px-2 pt-2 flex items-center justify-between gap-1.5 ${
             isSkeuo
               ? "border-t border-[var(--sk-divider)] shadow-[0_-1px_0_var(--sk-divider-hi)]"
               : "border-t border-[var(--line)]"
           }`}
         >
-          <span className="text-[10px] font-semibold tracking-[0.16em] text-[var(--ink-3)] uppercase">
+          <span className="text-[10px] font-semibold tracking-[0.16em] text-[var(--ink-3)] uppercase truncate min-w-0">
             {tr("本地目录分类", "FOLDERS")}
           </span>
-          <span className="text-[10px] text-[var(--ink-3)]" title={tr("点击目录右侧 + 可固定到侧边栏播放列表区", "Click + on a folder to pin it to Playlists")}>
+          <span className="text-[10px] text-[var(--ink-3)] shrink-0" title={tr("点击目录右侧 + 可固定到侧边栏播放列表区", "Click + on a folder to pin it to Playlists")}>
             {tr("右键可管理", "Right-click")}
           </span>
         </div>
@@ -311,14 +470,37 @@ export default function LibraryFolderRail({
         <div className="flex flex-col gap-0.5">
           {singleRootWithChildren ? (
             <>
-              {/* 单根目录：若根目录自身有零散歌曲则保留根目录项，否则直接平铺子目录减少视觉冗余 */}
-              {roots[0].directCount > 0 && renderNode({ ...roots[0], children: [] }, 0)}
+              {/* 单根目录：若根目录自身有零散歌曲（或当前正选中根目录）则保留根目录项，否则直接平铺子目录减少视觉冗余 */}
+              {(roots[0].directCount > 0 || selectedKey === roots[0].key) &&
+                renderNode({ ...roots[0], children: [] }, 0)}
               {roots[0].children.map((child) => renderNode(child, 0))}
             </>
           ) : (
             roots.map((root) => renderNode(root, 0))
           )}
         </div>
+      </div>
+
+      {/* 右侧可拖动调宽手柄（8px 易命中热区，双击恢复默认宽度） */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={tr("调整目录栏宽度", "Resize folder rail")}
+        title={tr(
+          "拖动调整目录栏宽度（双击恢复默认）",
+          "Drag to resize folder rail (double-click to reset)"
+        )}
+        onPointerDown={startResize}
+        onDoubleClick={resetWidth}
+        className="absolute top-0 right-0 bottom-0 w-2 translate-x-1/2 z-20 cursor-col-resize group/resize select-none touch-none flex items-center justify-center"
+      >
+        <span
+          className={`w-[2px] h-full transition-opacity duration-150 ${
+            dragging
+              ? "bg-[var(--accent)] opacity-90"
+              : "bg-[var(--accent)] opacity-0 group-hover/resize:opacity-60"
+          }`}
+        />
       </div>
 
       {/* 目录右键菜单 */}

@@ -164,10 +164,11 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
     () => (mode === "library" ? tracks.filter((t) => !t.missing).length : 0),
     [mode, tracks]
   );
-  const selectedFolder =
-    mode === "library" && libraryFolderKey
-      ? folderTree.byKey.get(libraryFolderKey) ?? null
-      : null;
+  const selectedFolder = useMemo(() => {
+    if (mode !== "library" || !libraryFolderKey) return null;
+    const node = folderTree.byKey.get(libraryFolderKey);
+    return node && node.totalCount > 0 ? node : null;
+  }, [mode, libraryFolderKey, folderTree]);
   const activePinnedFolder =
     mode === "folder"
       ? pinnedFolders.find((f) => f.key === (folderKey ?? "")) ?? null

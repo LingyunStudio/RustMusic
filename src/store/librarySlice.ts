@@ -2,6 +2,7 @@
 import type { StateCreator } from "zustand";
 import { api } from "../api";
 import { tr } from "../i18n";
+import { normalizeDirPath } from "../utils/libraryFolders";
 import type { Store } from "./contract";
 import { jsonEq } from "./util";
 
@@ -90,8 +91,18 @@ export const createLibrarySlice: StateCreator<Store, [], [], Fields> = (set, get
 
   async removeFolder(id) {
     try {
+      const target = get().folders.find((f) => f.id === id);
       await api.removeFolder(id);
       await get().refreshFolders();
+      // 若当前资料库记忆的目录筛选位于已移除的监控目录下，复位为全部歌曲
+      const curKey = get().libraryFolderKey;
+      if (target && curKey) {
+        const removedKey = normalizeDirPath(target.path);
+        const prefix = removedKey.endsWith("/") ? removedKey : `${removedKey}/`;
+        if (curKey === removedKey || curKey.startsWith(prefix)) {
+          get().setLibraryFolderKey(null);
+        }
+      }
       get().toast(tr("文件夹已移除，正在重新扫描…", "Folder removed, rescanning…"), "info");
     } catch (e) {
       get().toast(String(e), "error");
