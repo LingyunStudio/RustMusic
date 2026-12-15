@@ -106,6 +106,7 @@ export default function PlaylistDetail({ id }: { id: number }) {
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
   const playlists = useStore((s) => s.playlists);
+  const ensurePlaylistEntries = useStore((s) => s.ensurePlaylistEntries);
   const tracks = useStore((s) => s.tracks);
   const search = useStore((s) => s.search);
   const openDetailPage = useStore((s) => s.openDetailPage);
@@ -194,7 +195,8 @@ export default function PlaylistDetail({ id }: { id: number }) {
   useEffect(() => {
     setBatchMode(false);
     setSel(new Set());
-  }, [id]);
+    void ensurePlaylistEntries(id);
+  }, [id, ensurePlaylistEntries]);
 
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {

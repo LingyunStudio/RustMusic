@@ -236,6 +236,7 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<u32, String> {
     }
 
     let mut successful_ids = Vec::with_capacity(ids.len());
+    let mut candidate_covers = std::collections::HashSet::new();
     let mut last_err = None;
 
     for id in &ids {
@@ -271,28 +272,8 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<u32, String> {
             }
         }
 
-        // 清理缓存目录中对应的封面小图与原图（限定在 covers 缓存目录下）
         if !t.cover.is_empty() {
-            let cov = std::path::PathBuf::from(&t.cover);
-            let covers_dir = state.app_data.join("covers");
-            let is_cache = if let (Ok(p1), Ok(p2)) = (cov.canonicalize(), covers_dir.canonicalize())
-            {
-                p1.starts_with(p2)
-            } else {
-                cov.starts_with(&covers_dir)
-            };
-            if is_cache && cov.exists() {
-                let _ = std::fs::remove_file(&cov);
-                // 小图路径按文件名推导（不能对全路径 replace(".jpg")：
-                // 上级目录名里含 ".jpg" 时会替换到目录段）
-                if let (Some(stem), Some(ext)) = (
-                    cov.file_stem().and_then(|s| s.to_str()),
-                    cov.extension().and_then(|e| e.to_str()),
-                ) {
-                    let small = cov.with_file_name(format!("{stem}_s.{ext}"));
-                    let _ = std::fs::remove_file(small);
-                }
-            }
+            candidate_covers.insert(t.cover);
         }
 
         successful_ids.push(*id);
@@ -303,8 +284,35 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<u32, String> {
     }
 
     if !successful_ids.is_empty() {
-        let conn = state.db.lock();
-        db::delete_tracks(&conn, &successful_ids);
+        let unreferenced_covers: Vec<String> = {
+            let conn = state.db.lock();
+            db::delete_tracks(&conn, &successful_ids);
+            // 内容哈希去重后同专辑多首曲目共享同一封面路径：仅当库内再无任何曲目引用该封面时才删除磁盘图片
+            candidate_covers
+                .into_iter()
+                .filter(|c| !db::is_cover_referenced(&conn, c))
+                .collect()
+        };
+        let covers_dir = state.app_data.join("covers");
+        for cover_str in unreferenced_covers {
+            let cov = std::path::PathBuf::from(&cover_str);
+            let is_cache = if let (Ok(p1), Ok(p2)) = (cov.canonicalize(), covers_dir.canonicalize())
+            {
+                p1.starts_with(p2)
+            } else {
+                cov.starts_with(&covers_dir)
+            };
+            if is_cache && cov.exists() {
+                let _ = std::fs::remove_file(&cov);
+                if let (Some(stem), Some(ext)) = (
+                    cov.file_stem().and_then(|s| s.to_str()),
+                    cov.extension().and_then(|e| e.to_str()),
+                ) {
+                    let small = cov.with_file_name(format!("{stem}_s.{ext}"));
+                    let _ = std::fs::remove_file(small);
+                }
+            }
+        }
     }
 
     Ok(successful_ids.len() as u32)

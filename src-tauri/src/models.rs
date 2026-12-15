@@ -71,6 +71,12 @@ pub struct Playlist {
     pub name: String,
     pub track_ids: Vec<i64>,
     pub entries: Vec<PlaylistEntryMeta>,
+    /// 歌单总曲目数（列表摘要态无需全量序列化 entries 即可直接展示）
+    #[serde(default)]
+    pub entry_count: usize,
+    /// 当前 entries 明细是否已加载（摘要态空列表为 true，非空未拉明细为 false）
+    #[serde(default)]
+    pub entries_loaded: bool,
     /// 第一首歌的封面（在线条目为 URL，本地为文件路径）
     pub cover: String,
     pub created_at: i64,

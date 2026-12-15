@@ -46,9 +46,9 @@ const tracks = TRACK_TITLES.map(([title, artist, album, dur], i) => ({
 }));
 
 const playlists = [
-  { id: 1, name: "深夜专注", trackIds: [1, 2, 3, 4], entries: [], cover: "", createdAt: Date.now() },
-  { id: 2, name: "通勤快歌", trackIds: [5, 6, 7], entries: [], cover: "", createdAt: Date.now() },
-  { id: 3, name: "雨天爵士", trackIds: [8, 9], entries: [], cover: "", createdAt: Date.now() },
+  { id: 1, name: "深夜专注", trackIds: [1, 2, 3, 4], entries: [], entryCount: 4, entriesLoaded: true, cover: "", createdAt: Date.now() },
+  { id: 2, name: "通勤快歌", trackIds: [5, 6, 7], entries: [], entryCount: 3, entriesLoaded: true, cover: "", createdAt: Date.now() },
+  { id: 3, name: "雨天爵士", trackIds: [8, 9], entries: [], entryCount: 2, entriesLoaded: true, cover: "", createdAt: Date.now() },
 ];
 
 const settings = {
@@ -122,6 +122,8 @@ export function installMockTauri() {
           return [{ id: 1, path: "C:/Music" }];
         case "list_playlists":
           return playlists;
+        case "get_playlist_entries":
+          return [];
         case "list_sources":
           return [];
         case "netease_status":

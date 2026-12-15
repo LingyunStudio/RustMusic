@@ -839,7 +839,7 @@ export default function NavidromePanel() {
               >
                 <span className="truncate">{p.name}</span>
                 <span className="text-[11px] text-[var(--ink-2)]">
-                  {tr(`${p.entries.length} 首`, `${p.entries.length} ${p.entries.length === 1 ? "track" : "tracks"}`)}
+                  {tr(`${p.entryCount ?? p.entries.length} 首`, `${p.entryCount ?? p.entries.length} ${(p.entryCount ?? p.entries.length) === 1 ? "track" : "tracks"}`)}
                 </span>
               </button>
             ))}

@@ -234,6 +234,7 @@ export interface Store {
   refreshTracks(): Promise<void>;
   refreshFolders(): Promise<void>;
   refreshPlaylists(): Promise<void>;
+  ensurePlaylistEntries(pid: number): Promise<PlaylistEntryMeta[]>;
   refreshSources(): Promise<void>;
 
   playTracks(tracks: TrackMeta[], idx: number): void;
@@ -480,6 +481,20 @@ export interface Store {
       mediaMid?: string;
       vip?: boolean;
     }
+  ): Promise<void>;
+  addOnlineTracksToPlaylist(
+    pid: number,
+    rows: {
+      kind: string;
+      id: string | number;
+      name: string;
+      artist: string;
+      album: string;
+      cover: string;
+      durationMs: number;
+      mediaMid?: string;
+      vip?: boolean;
+    }[]
   ): Promise<void>;
   removePlaylistEntryRow(rowid: number): Promise<void>;
   removePlaylistEntryRows(rowids: number[]): Promise<void>;

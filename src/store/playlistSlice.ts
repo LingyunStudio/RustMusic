@@ -105,6 +105,7 @@ type Fields = Pick<
   | "renamePinnedFolder"
   | "convertFolderToPlaylist"
   | "refreshPlaylists"
+  | "ensurePlaylistEntries"
   | "createPlaylist"
   | "deletePlaylist"
   | "deletePlaylists"
@@ -115,6 +116,7 @@ type Fields = Pick<
   | "importPlaylistM3u"
   | "removeFromPlaylist"
   | "addOnlineToPlaylist"
+  | "addOnlineTracksToPlaylist"
   | "removePlaylistEntryRow"
   | "removePlaylistEntryRows"
   | "rowKeyOf"
@@ -204,9 +206,54 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
   },
   async refreshPlaylists() {
     try {
-      const playlists = await api.listPlaylists();
+      const summaries = await api.listPlaylists();
+      const activePid = get().view === "playlist" ? get().viewParam : null;
+      let activeEntries: import("../types").PlaylistEntryMeta[] | null = null;
+      if (activePid != null && summaries.some((p) => p.id === activePid)) {
+        activeEntries = await api.getPlaylistEntries(activePid).catch(() => null);
+      }
+      const prevById = new Map(get().playlists.map((p) => [p.id, p] as const));
+      const playlists = summaries.map((p) => {
+        if (activePid === p.id && activeEntries != null) {
+          return {
+            ...p,
+            entries: activeEntries,
+            entryCount: activeEntries.length,
+            entriesLoaded: true,
+          };
+        }
+        const old = prevById.get(p.id);
+        // 若此前已拉过明细且曲目总数未变化，保留本地缓存避免切页二次拉取
+        if (old?.entriesLoaded && (old.entryCount ?? old.entries.length) === (p.entryCount ?? 0)) {
+          return {
+            ...p,
+            entries: old.entries,
+            entriesLoaded: true,
+          };
+        }
+        return p;
+      });
       if (!jsonEq(playlists, get().playlists)) set({ playlists });
     } catch {}
+  },
+
+  async ensurePlaylistEntries(pid) {
+    const cur = get().playlists.find((p) => p.id === pid);
+    if (!cur) return [];
+    if (cur.entriesLoaded) return cur.entries;
+    try {
+      const entries = await api.getPlaylistEntries(pid);
+      set((s) => ({
+        playlists: s.playlists.map((p) =>
+          p.id === pid
+            ? { ...p, entries, entryCount: entries.length, entriesLoaded: true }
+            : p
+        ),
+      }));
+      return entries;
+    } catch {
+      return cur.entries;
+    }
   },
   // ---------- 播放列表 ----------
 
@@ -356,6 +403,62 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
       const pl = get().playlists.find((p) => p.id === pid);
       const plName = pl?.name ?? tr("播放列表", "Playlist");
       get().toast(tr(`已添加到「${plName}」`, `Added to "${plName}"`), "success");
+    } catch (e) {
+      get().toast(String(e), "error");
+    }
+  },
+
+  async addOnlineTracksToPlaylist(pid, rows) {
+    if (!rows.length) return;
+    if (rows.length === 1) {
+      await get().addOnlineToPlaylist(pid, rows[0]);
+      return;
+    }
+    try {
+      const st = get();
+      const batch = rows.map((row) => {
+        const rid = String(row.id);
+        let mediaMid = row.mediaMid ?? "";
+        if (!mediaMid && row.kind === "qq") {
+          mediaMid = st.qqCache[rid]?.mediaMid ?? "";
+        } else if (!mediaMid && row.kind === "kugou") {
+          const aa = st.kugouCache[rid]?.albumAudioId;
+          if (aa) mediaMid = String(aa);
+        }
+        return {
+          kind: row.kind,
+          rid,
+          title: row.name,
+          artist: row.artist,
+          album: row.album,
+          cover: row.cover,
+          durationMs: row.durationMs,
+          mediaMid,
+          vip: row.vip ?? false,
+        };
+      });
+      const added = await api.addOnlineTracksToPlaylist(pid, batch);
+      // 强制失效目标歌单明细缓存并在需要时按需刷新
+      set((s) => ({
+        playlists: s.playlists.map((p) =>
+          p.id === pid ? { ...p, entriesLoaded: false } : p
+        ),
+      }));
+      await get().refreshPlaylists();
+      const pl = get().playlists.find((p) => p.id === pid);
+      const plName = pl?.name ?? tr("播放列表", "Playlist");
+      get().toast(
+        added > 0
+          ? tr(
+              `已添加 ${added} 首到「${plName}」`,
+              `Added ${added} track${added === 1 ? "" : "s"} to "${plName}"`
+            )
+          : tr(
+              `所选歌曲都已在「${plName}」中`,
+              `Selected tracks are already in "${plName}"`
+            ),
+        added > 0 ? "success" : "info"
+      );
     } catch (e) {
       get().toast(String(e), "error");
     }

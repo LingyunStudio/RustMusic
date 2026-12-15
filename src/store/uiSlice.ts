@@ -758,6 +758,13 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       )
     );
 
+    unbinds.push(
+      await listenEvent("library://changed", () => {
+        get().refreshTracks();
+        get().refreshFolders();
+      })
+    );
+
     let lastScanKey = "";
     let lastScanAt = 0;
     let scanTimer: ReturnType<typeof setTimeout> | null = null;

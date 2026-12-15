@@ -670,6 +670,28 @@ pub fn get_lrc_path(conn: &Connection, id: i64) -> Option<String> {
     v.filter(|s| !s.is_empty())
 }
 
+pub fn is_cover_referenced(conn: &Connection, cover_path: &str) -> bool {
+    if cover_path.is_empty() {
+        return false;
+    }
+    conn.query_row(
+        "SELECT 1 FROM tracks WHERE cover = ?1 LIMIT 1",
+        params![cover_path],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+pub fn referenced_covers(conn: &Connection) -> HashSet<String> {
+    let mut stmt = match conn.prepare("SELECT DISTINCT cover FROM tracks WHERE cover != ''") {
+        Ok(s) => s,
+        Err(_) => return HashSet::new(),
+    };
+    stmt.query_map([], |r| r.get::<_, String>(0))
+        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default()
+}
+
 pub fn delete_track(conn: &Connection, id: i64) {
     let row_key = format!("track:{id}");
     let tid_str = id.to_string();
@@ -752,28 +774,16 @@ pub fn record_play(conn: &Connection, id: i64) {
 // ---------- playlists ----------
 
 pub fn list_playlists(conn: &Connection) -> Vec<Playlist> {
-    // playlists 与 entries 合并为一次查询（侧边栏每次刷新都走这里，
-    // 逐列表一次 JOIN 的 N+1 在歌单多时是可感知的延迟）
+    // 歌单摘要查询：仅返回侧边栏与选择弹窗所需的头信息、曲目总数、本地 track_ids 与首曲封面，
+    // 不再每次跨 IPC 全量序列化所有歌单的 N×M 条完整曲目明细（明细进入歌单页或下载时由 get_playlist_entries 按需单查）
     let mut stmt = match conn.prepare(
         "SELECT p.id, p.name, p.created_at, p.remote_kind, p.remote_pid, p.origin_name,
-                COALESCE(pt.rowid, 0), COALESCE(pt.kind, ''), COALESCE(pt.track_id, 0),
-                COALESCE(pt.online_id, ''),
-                COALESCE(t.title, ot.title, '') AS title,
-                COALESCE(t.artist, ot.artist, '') AS artist,
-                COALESCE(t.album, ot.album, '') AS album,
-                COALESCE(t.cover, ot.cover, '') AS cover,
-                COALESCE(t.duration, ot.duration_ms / 1000.0, 0) AS duration,
-                COALESCE(ot.media_mid, '') AS media_mid,
-                COALESCE(ot.vip, 0) AS vip,
-                COALESCE(st.last_played, ot.last_played, 0) AS last_played,
-                COALESCE(l.liked_at, lo.liked_at, 0) AS liked_at
+                COALESCE(pt.kind, ''), COALESCE(pt.track_id, 0),
+                COALESCE(t.cover, ot.cover, '') AS cover
          FROM playlists p
          LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
          LEFT JOIN tracks t ON pt.kind = 'local' AND t.id = pt.track_id
-         LEFT JOIN stats st ON pt.kind = 'local' AND st.track_id = pt.track_id
          LEFT JOIN online_tracks ot ON pt.kind != 'local' AND ot.kind = pt.kind AND ot.rid = pt.online_id
-         LEFT JOIN liked l ON pt.kind = 'local' AND l.track_id = pt.track_id
-         LEFT JOIN liked_online lo ON pt.kind != 'local' AND lo.kind = pt.kind AND lo.rid = pt.online_id
          ORDER BY p.sort_pos, p.id, pt.position, pt.rowid",
     ) {
         Ok(s) => s,
@@ -791,47 +801,16 @@ pub fn list_playlists(conn: &Connection) -> Vec<Playlist> {
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
-                r.get::<_, i64>(6)?,
-                r.get::<_, String>(7)?,
-                r.get::<_, i64>(8)?,
-                r.get::<_, String>(9)?,
-                r.get::<_, String>(10)?,
-                r.get::<_, String>(11)?,
-                r.get::<_, String>(12)?,
-                r.get::<_, String>(13)?,
-                r.get::<_, f64>(14)?,
-                r.get::<_, String>(15)?,
-                r.get::<_, i64>(16)?,
-                r.get::<_, i64>(17)?,
-                r.get::<_, i64>(18)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, String>(8)?,
             ))
         })
         .map(|rows| rows.filter_map(|x| x.ok()).collect::<Vec<_>>())
         .unwrap_or_default();
-    // 折叠分组：首次出现的 playlist id 建槽，行按排序追加
     let mut order: Vec<i64> = Vec::new();
     let mut map: std::collections::HashMap<i64, Playlist> = std::collections::HashMap::new();
-    for (
-        id,
-        name,
-        created_at,
-        remote_kind,
-        remote_pid,
-        origin_name,
-        rowid,
-        kind,
-        track_id,
-        online_id,
-        title,
-        artist,
-        album,
-        cover,
-        duration,
-        media_mid,
-        vip,
-        last_played,
-        liked_at,
-    ) in rows
+    for (id, name, created_at, remote_kind, remote_pid, origin_name, kind, track_id, cover) in rows
     {
         let pl = map.entry(id).or_insert_with(|| {
             order.push(id);
@@ -840,6 +819,8 @@ pub fn list_playlists(conn: &Connection) -> Vec<Playlist> {
                 name,
                 track_ids: vec![],
                 entries: vec![],
+                entry_count: 0,
+                entries_loaded: true,
                 cover: String::new(),
                 created_at,
                 remote_kind,
@@ -847,33 +828,40 @@ pub fn list_playlists(conn: &Connection) -> Vec<Playlist> {
                 origin_name,
             }
         });
-        // 无条目的播放列表：LEFT JOIN 产生一行全 NULL 的 pt（rowid 为 NULL → 0）
         if kind.is_empty() {
             continue;
         }
+        pl.entry_count += 1;
+        pl.entries_loaded = false;
         if pl.cover.is_empty() && !cover.is_empty() {
-            pl.cover = cover.clone();
+            pl.cover = cover;
         }
         if kind == "local" {
             pl.track_ids.push(track_id);
         }
-        pl.entries.push(crate::models::PlaylistEntryMeta {
-            rowid,
-            kind: kind.clone(),
-            track_id: (kind == "local").then_some(track_id),
-            online_id: (kind != "local").then_some(online_id.clone()),
-            title,
-            artist,
-            album,
-            cover,
-            duration,
-            media_mid,
-            vip: vip != 0,
-            last_played,
-            liked_at,
-        });
     }
     order.into_iter().filter_map(|id| map.remove(&id)).collect()
+}
+
+pub fn get_playlist_entries_meta(conn: &Connection, pid: i64) -> Vec<crate::models::PlaylistEntryMeta> {
+    playlist_entries(conn, pid)
+        .into_iter()
+        .map(|r| crate::models::PlaylistEntryMeta {
+            rowid: r.rowid,
+            kind: r.kind.clone(),
+            track_id: (r.kind == "local").then_some(r.track_id),
+            online_id: (r.kind != "local").then_some(r.online_id),
+            title: r.title,
+            artist: r.artist,
+            album: r.album,
+            cover: r.cover,
+            duration: r.duration,
+            media_mid: r.media_mid,
+            vip: r.vip,
+            last_played: r.last_played,
+            liked_at: r.liked_at,
+        })
+        .collect()
 }
 
 pub fn create_playlist(conn: &Connection, name: &str) -> Result<i64, String> {
@@ -1290,7 +1278,6 @@ pub struct PlaylistEntryRow {
     pub liked_at: i64,
 }
 
-#[allow(dead_code)] // 同上：list_playlists 已折叠为单查询，此函数留给单列表场景
 pub fn playlist_entries(conn: &Connection, pid: i64) -> Vec<PlaylistEntryRow> {
     let mut stmt = match conn
         .prepare(

@@ -57,6 +57,7 @@ export default function Sidebar() {
   const setView = useStore((s) => s.setView);
   const openFolderView = useStore((s) => s.openFolderView);
   const playlists = useStore((s) => s.playlists);
+  const ensurePlaylistEntries = useStore((s) => s.ensurePlaylistEntries);
   const pinnedFolders = useStore((s) => s.pinnedFolders);
   const unpinFolderFromPlaylists = useStore((s) => s.unpinFolderFromPlaylists);
   const renamePinnedFolder = useStore((s) => s.renamePinnedFolder);
@@ -480,7 +481,7 @@ export default function Sidebar() {
                       isSkeuo || isLiquid ? "text-[11px]" : "text-[11.5px]"
                     } text-[var(--ink-3)] tabular-nums`}
                   >
-                    {p.entries.length}
+                    {p.entryCount ?? p.entries.length}
                   </span>
                 </div>
               </div>
@@ -737,11 +738,12 @@ export default function Sidebar() {
             <button
               className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left disabled:opacity-40"
               disabled={batchDownload != null}
-              onClick={() => {
+              onClick={async () => {
                 const pl = playlists.find((p) => p.id === menu.id);
                 setMenu(null);
                 if (!pl) return;
-                const online = pl.entries
+                const entries = await ensurePlaylistEntries(pl.id);
+                const online = entries
                   .filter((e) => e.kind !== "local")
                   .map((e) => ({
                     kind: e.kind,
@@ -763,7 +765,7 @@ export default function Sidebar() {
                 setDlPlaylistTarget({
                   name: pl.name,
                   rows: online,
-                  localCount: pl.entries.length - online.length,
+                  localCount: entries.length - online.length,
                 });
               }}
             >

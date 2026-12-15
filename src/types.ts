@@ -61,6 +61,10 @@ export interface Playlist {
   name: string;
   trackIds: number[];
   entries: PlaylistEntryMeta[];
+  /** 摘要态总曲目数（未加载 entries 明细时直接读取该计数） */
+  entryCount?: number;
+  /** 明细 entries 是否已从后端按需拉取 */
+  entriesLoaded?: boolean;
   cover: string;
   createdAt: number;
   /** 来源远程歌单标识（"netease"/"qq" + 远程歌单 id；空 = 普通本地列表）。

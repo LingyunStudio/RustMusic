@@ -42,6 +42,7 @@ import type {
   SourcesResult,
 } from "../types";
 import { useLocatePillEl } from "../hooks/useLocatePillEl";
+import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import LocateCurrentPill from "../components/LocateCurrentPill";
 
 const ORDERS: { key: "pubdate" | "click" | "stow"; zh: string; en: string }[] = [
@@ -114,7 +115,8 @@ function DownloadsPanel() {
   useEffect(refresh, []);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
-  const isSkeuo = uiTheme === "skeuo";
+  const DL_ROW_H = 56;
+  const win = useVirtualWindow(rows.length, DL_ROW_H);
   const kindLabel: Record<string, string> = {
     netease: tr("网易云", "NetEase"),
     qq: tr("QQ音乐", "QQ Music"),
@@ -138,7 +140,11 @@ function DownloadsPanel() {
           {tr("刷新", "Refresh")}
         </button>
       </div>
-      <div className={`flex-1 min-h-0 overflow-y-auto ${isLiquid ? "px-5 pb-4" : "px-3 pb-4"}`}>
+      <div
+        ref={win.containerRef}
+        onScroll={win.onScroll}
+        className={`flex-1 min-h-0 overflow-y-auto ${isLiquid ? "px-5 pb-4" : "px-3 pb-4"}`}
+      >
         {loading && (
           <div className="text-[12.5px] text-[var(--ink-3)] text-center pt-10">
             {tr("加载中…", "Loading…")}
@@ -152,32 +158,39 @@ function DownloadsPanel() {
             )}
           </div>
         )}
-        {rows.map((r, i) => (
-          <div
-            key={`${r.kind}-${r.onlineId}-${i}`}
-            className="group grid grid-cols-[36px_minmax(0,1fr)_140px_76px_135px] items-center gap-4 h-[56px] px-3 rounded-[13px] hover:bg-[var(--shade-hover)] transition-colors"
-            onDoubleClick={() => playEntries(rows, i)}
-          >
-            <span className="text-[12px] text-[var(--ink-3)] tabular-nums text-center">
-              {String(i + 1).padStart(2, "0")}
-            </span>
-            <div className="min-w-0">
-              <div className="text-[13px] text-[var(--ink)] truncate">
-                {r.title || tr("未知曲目", "Unknown Track")}
+        {rows.length > 0 && <div style={{ height: win.start * DL_ROW_H }} aria-hidden />}
+        {rows.slice(win.start, win.end).map((r, k) => {
+          const i = win.start + k;
+          return (
+            <div
+              key={`${r.kind}-${r.onlineId}-${i}`}
+              className="group grid grid-cols-[36px_minmax(0,1fr)_140px_76px_135px] items-center gap-4 h-[56px] px-3 rounded-[13px] hover:bg-[var(--shade-hover)] transition-colors"
+              onDoubleClick={() => playEntries(rows, i)}
+            >
+              <span className="text-[12px] text-[var(--ink-3)] tabular-nums text-center">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <div className="min-w-0">
+                <div className="text-[13px] text-[var(--ink)] truncate">
+                  {r.title || tr("未知曲目", "Unknown Track")}
+                </div>
+                <div className="text-[11.5px] text-[var(--ink-3)] truncate">{r.artist}</div>
               </div>
-              <div className="text-[11.5px] text-[var(--ink-3)] truncate">{r.artist}</div>
+              <div className="text-[11px] px-2 py-0.5 rounded bg-[var(--shade)] text-[var(--ink-2)] w-fit">
+                {kindLabel[r.kind] ?? r.kind}
+              </div>
+              <div className="text-[12px] text-[var(--ink-2)] tabular-nums text-right">
+                {fmtTime(r.duration * 1000)}
+              </div>
+              <div className="text-right pr-1 text-[11px] text-[var(--ink-3)]">
+                {tr("双击播放", "Double-click to play")}
+              </div>
             </div>
-            <div className="text-[11px] px-2 py-0.5 rounded bg-[var(--shade)] text-[var(--ink-2)] w-fit">
-              {kindLabel[r.kind] ?? r.kind}
-            </div>
-            <div className="text-[12px] text-[var(--ink-2)] tabular-nums text-right">
-              {fmtTime(r.duration * 1000)}
-            </div>
-            <div className="text-right pr-1 text-[11px] text-[var(--ink-3)]">
-              {tr("双击播放", "Double-click to play")}
-            </div>
-          </div>
-        ))}
+          );
+        })}
+        {rows.length > 0 && (
+          <div style={{ height: Math.max(0, rows.length - win.end) * DL_ROW_H }} aria-hidden />
+        )}
       </div>
     </div>
   );

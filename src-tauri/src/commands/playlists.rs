@@ -113,6 +113,16 @@ pub async fn list_playlists(state: State<'_, AppState>) -> Result<Vec<Playlist>,
     Ok(db::list_playlists(&conn))
 }
 
+/// 按需加载单个播放列表的完整曲目明细（进入歌单详情页或右键整单下载时调用）
+#[tauri::command]
+pub async fn get_playlist_entries(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+) -> Result<Vec<crate::models::PlaylistEntryMeta>, String> {
+    let conn = state.db.lock();
+    Ok(db::get_playlist_entries_meta(&conn, playlist_id))
+}
+
 #[tauri::command]
 pub async fn create_playlist(state: State<'_, AppState>, name: String) -> Result<i64, String> {
     let name = name.trim().to_string();
@@ -524,6 +534,76 @@ pub async fn add_online_to_playlist(
     );
     db::add_online_to_playlist(&conn, playlist_id, &kind, &rid)?;
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlinePlaylistBatchItem {
+    pub kind: String,
+    pub rid: String,
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub cover: String,
+    #[serde(default)]
+    pub duration_ms: i64,
+    #[serde(default)]
+    pub media_mid: String,
+    #[serde(default)]
+    pub vip: bool,
+}
+
+/// 单事务批量添加在线曲目到播放列表（替代前端逐首串行 IPC + N 次全表刷新）
+#[tauri::command]
+pub async fn add_online_tracks_to_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    rows: Vec<OnlinePlaylistBatchItem>,
+) -> Result<usize, String> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let conn = state.db.lock();
+    let mut pos: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(position), 0) FROM playlist_tracks WHERE playlist_id = ?1",
+            rusqlite::params![playlist_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let mut added = 0usize;
+    for row in &rows {
+        db::upsert_online_track(
+            &tx,
+            &row.kind,
+            &row.rid,
+            &row.title,
+            &row.artist,
+            &row.album,
+            &row.cover,
+            row.duration_ms,
+            &row.media_mid,
+            row.vip,
+        );
+        pos += 1;
+        let inserted = tx
+            .execute(
+                "INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position, kind, online_id)
+                 VALUES(?1, 0, ?2, ?3, ?4)",
+                rusqlite::params![playlist_id, pos, row.kind, row.rid],
+            )
+            .map(|n| n > 0)
+            .unwrap_or(false);
+        if inserted {
+            added += 1;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(added)
 }
 
 #[tauri::command]

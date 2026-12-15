@@ -71,6 +71,8 @@ export const api = {
   deleteTrack: (id: number) => invoke<void>("delete_track", { id }),
   deleteTracks: (ids: number[]) => invoke<number>("delete_tracks", { ids }),
   listPlaylists: () => invoke<Playlist[]>("list_playlists"),
+  getPlaylistEntries: (playlistId: number) =>
+    invoke<import("./types").PlaylistEntryMeta[]>("get_playlist_entries", { playlistId }),
   createPlaylist: (name: string) => invoke<number>("create_playlist", { name }),
   deletePlaylist: (id: number) => invoke<void>("delete_playlist", { id }),
   deletePlaylists: (ids: number[]) => invoke<void>("delete_playlists", { ids }),
@@ -375,6 +377,20 @@ export const api = {
     mediaMid: string;
     vip: boolean;
   }) => invoke<void>("add_online_to_playlist", req),
+  addOnlineTracksToPlaylist: (
+    playlistId: number,
+    rows: {
+      kind: string;
+      rid: string;
+      title: string;
+      artist: string;
+      album: string;
+      cover: string;
+      durationMs: number;
+      mediaMid: string;
+      vip: boolean;
+    }[]
+  ) => invoke<number>("add_online_tracks_to_playlist", { playlistId, rows }),
   removePlaylistEntry: (rowid: number) =>
     invoke<void>("remove_playlist_entry", { rowid }),
   removePlaylistEntries: (rowids: number[]) =>

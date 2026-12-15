@@ -17,7 +17,7 @@ export function BiliPlaylistPickerModal({
   const { tr } = useI18n();
   const playlists = useStore((s) => s.playlists);
   const createPlaylist = useStore((s) => s.createPlaylist);
-  const addOnlineToPlaylist = useStore((s) => s.addOnlineToPlaylist);
+  const addOnlineTracksToPlaylist = useStore((s) => s.addOnlineTracksToPlaylist);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const [newPlName, setNewPlName] = useState("");
@@ -41,17 +41,15 @@ export function BiliPlaylistPickerModal({
             key={p.id}
             className="h-10 px-3 rounded-lg text-left text-[13px] text-[var(--ink)] hover:bg-[var(--shade)] flex items-center justify-between transition-colors"
             onClick={async () => {
-              if (rows) {
-                for (const r of rows) {
-                  await addOnlineToPlaylist(p.id, toRow(r));
-                }
+              if (rows?.length) {
+                await addOnlineTracksToPlaylist(p.id, rows.map(toRow));
               }
               onClose();
             }}
           >
             <span className="truncate">{p.name}</span>
             <span className="text-[11px] text-[var(--ink-2)]">
-              {tr(`${p.entries.length} 首`, `${p.entries.length} ${p.entries.length === 1 ? "track" : "tracks"}`)}
+              {tr(`${p.entryCount ?? p.entries.length} 首`, `${p.entryCount ?? p.entries.length} ${(p.entryCount ?? p.entries.length) === 1 ? "track" : "tracks"}`)}
             </span>
           </button>
         ))}
@@ -82,9 +80,7 @@ export function BiliPlaylistPickerModal({
             try {
               const pid = await createPlaylist(newPlName.trim());
               if (pid >= 0) {
-                for (const r of rows) {
-                  await addOnlineToPlaylist(pid, toRow(r));
-                }
+                await addOnlineTracksToPlaylist(pid, rows.map(toRow));
               }
             } finally {
               setCreatingPl(false);

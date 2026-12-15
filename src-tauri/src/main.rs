@@ -374,6 +374,9 @@ fn main() {
             // 定期检查并在过半后用 refresh_key/refresh_token 静默换新
             commands::spawn_qq_keepalive(handle.clone());
 
+            // 监控目录实时变更自动监听：外部拷入/删除音频或 .lrc 歌词自动增量入库
+            library::spawn_folder_watcher(handle.clone());
+
             setup_tray(&handle)?;
 
             // AppState 与主窗口均已就绪，开启单实例唤醒监听并把守卫交给 Tauri 托管至进程退出
@@ -405,6 +408,7 @@ fn main() {
             commands::delete_track,
             commands::delete_tracks,
             commands::list_playlists,
+            commands::get_playlist_entries,
             commands::create_playlist,
             commands::delete_playlist,
             commands::delete_playlists,
@@ -506,6 +510,7 @@ fn main() {
             commands::save_dir_get,
             commands::save_dir_set,
             commands::add_online_to_playlist,
+            commands::add_online_tracks_to_playlist,
             commands::remove_playlist_entry,
             commands::remove_playlist_entries,
             commands::save_manual_order,

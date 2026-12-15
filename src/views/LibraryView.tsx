@@ -115,7 +115,7 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
   // 批量操作（本地 + 在线条目统一处理）
   const addToPlaylist = useStore((s) => s.addToPlaylist);
   const addTracksToPlaylist = useStore((s) => s.addTracksToPlaylist);
-  const addOnlineToPlaylist = useStore((s) => s.addOnlineToPlaylist);
+  const addOnlineTracksToPlaylist = useStore((s) => s.addOnlineTracksToPlaylist);
   const addToQueue = useStore((s) => s.addToQueue);
   const downloadOnline = useStore((s) => s.downloadOnline);
   const createPlaylist = useStore((s) => s.createPlaylist);
@@ -581,28 +581,25 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
   };
 
   const batchAddToPlaylist = async (pid: number) => {
-    // 本地部分批量单事务入库；在线条目逐条（各源元数据不同）
+    // 本地与在线条目均走单事务批量入库，消除百首级逐条串行 IPC 与重复刷新卡顿
     const localIds = selectedBatch
       .filter((r) => r.type === "local")
       .map((r) => (r as { type: "local"; t: TrackMeta }).t.id);
     if (localIds.length) await addTracksToPlaylist(pid, localIds);
-    for (const r of selectedBatch) {
-      if (r.type === "local") {
-        continue;
-      } else {
-        await addOnlineToPlaylist(pid, {
-          kind: r.e.kind,
-          id: r.e.onlineId ?? "",
-          name: r.e.title,
-          artist: r.e.artist,
-          album: r.e.album,
-          cover: r.e.cover,
-          durationMs: Math.round(r.e.duration * 1000),
-          mediaMid: r.e.mediaMid ?? "",
-          vip: r.e.vip ?? false,
-        });
-      }
-    }
+    const onlineRows = selectedBatch
+      .filter((r): r is Extract<typeof r, { type: "online" }> => r.type === "online")
+      .map((r) => ({
+        kind: r.e.kind,
+        id: r.e.onlineId ?? "",
+        name: r.e.title,
+        artist: r.e.artist,
+        album: r.e.album,
+        cover: r.e.cover,
+        durationMs: Math.round(r.e.duration * 1000),
+        mediaMid: r.e.mediaMid ?? "",
+        vip: r.e.vip ?? false,
+      }));
+    if (onlineRows.length) await addOnlineTracksToPlaylist(pid, onlineRows);
     setPickerOpen(false);
     setSel(new Set());
     setBatchMode(false);
@@ -1279,8 +1276,8 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
               <span className="truncate">{p.name}</span>
               <span className="text-[11px] text-[var(--ink-2)]">
                 {tr(
-                  `${p.entries.length} 首`,
-                  `${p.entries.length} ${p.entries.length === 1 ? "track" : "tracks"}`
+                  `${p.entryCount ?? p.entries.length} 首`,
+                  `${p.entryCount ?? p.entries.length} ${(p.entryCount ?? p.entries.length) === 1 ? "track" : "tracks"}`
                 )}
               </span>
             </button>
