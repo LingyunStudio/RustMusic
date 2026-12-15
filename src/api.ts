@@ -565,6 +565,7 @@ export const api = {
   exitMiniMode: () => invoke<void>("exit_mini_mode"),
   trimMemory: () => invoke<void>("trim_memory"),
   mainPaintReady: () => invoke<void>("main_paint_ready"),
+  drainWakeEvents: () => invoke<[string, unknown][]>("drain_wake_events"),
   /** 菜单栏歌词（Linux）：当前行写入运行时文件，GNOME 扩展轮询显示。
    *  color 为空 = 顶栏主题默认色 */
   dlyricsMenubarLine: (line: string, color: string) =>

@@ -117,6 +117,30 @@ pub fn main_paint_ready(app: AppHandle) {
     crate::webview_suspend::notify_main_paint_ready(&app);
 }
 
+/// 原子拉取主窗挂起期间缓存在 Rust 侧的确定性唤醒事件队列（player://ended、media://control 等）。
+/// 前端在 webview://resumed 同步完播放快照后立即调用，确保状态先对齐、事件不丢失不乱序。
+#[tauri::command]
+pub fn drain_wake_events(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Vec<(String, serde_json::Value)> {
+    let events: Vec<(String, serde_json::Value)> = {
+        let mut q = state.pending_wake_events.lock();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        q.drain(..).collect()
+    };
+    let hidden = app
+        .get_webview_window("main")
+        .map(|w| !w.is_visible().unwrap_or(true))
+        .unwrap_or(false);
+    if hidden {
+        crate::webview_suspend::schedule_resuspend(&app);
+    }
+    events
+}
+
 // ---------- 主窗口位置与尺寸持久化 ----------
 
 static MAIN_GEOM_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> =
@@ -138,8 +162,8 @@ fn capture_main_geom(app: &AppHandle) -> Option<(i32, i32, u32, u32, bool)> {
     let pos = w.outer_position().ok()?;
     let lw = size.width as f64 / sf;
     let lh = size.height as f64 / sf;
-    // 迷你模式窗口尺寸远小于主窗最小宽度，绝不覆盖主窗位置记忆
-    if !is_max && (lw < 1200.0 || lh < 600.0) {
+    // 迷你模式窗口尺寸远小于主窗最小宽度（880x600），高于 760x520 的窄窗/半屏贴靠均正常持久化
+    if !is_max && (lw < 760.0 || lh < 520.0) {
         return None;
     }
     Some((pos.x, pos.y, size.width, size.height, is_max))

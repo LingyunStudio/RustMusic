@@ -263,8 +263,8 @@ function applyPlayState(set: SetFn, get: GetFn, p: PlayState, posOverride?: numb
 }
 
 /** 主动拉取后端播放状态快照（挂起恢复 / 引擎静默看门狗共用） */
-function pullPlayState(set: SetFn, get: GetFn) {
-  api
+function pullPlayState(set: SetFn, get: GetFn): Promise<void> {
+  return api
     .getPlayState()
     .then((p) => {
       if (p) applyPlayState(set, get, p, p.pos);
@@ -531,44 +531,80 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
       })
     );
 
-    unbinds.push(
-      await listenEvent("player://ended", () => {
-        const s = get();
-        // 睡眠定时“播完当前曲停止”：一次性消费
-        if (s.sleepStopAfterTrack) {
-          set({ sleepStopAfterTrack: false });
+    const handlePlayerEnded = () => {
+      const s = get();
+      // 睡眠定时“播完当前曲停止”：一次性消费
+      if (s.sleepStopAfterTrack) {
+        set({ sleepStopAfterTrack: false });
+        api.stop().catch(() => {});
+        set({ playing: false, pos: 0 });
+        get().toast(tr("定时停止：当前歌曲已播完", "Sleep timer: stopped after track"), "info");
+        return;
+      }
+      // 睡眠定时“播完列表停止”：按已播计数判定——随机播放不按序到尾、
+      // 自动续页会追加队列，按位置判定可能永不触发
+      if (s.sleepStopAfterQueue) {
+        s.bumpSleepQueueCount();
+        const reached =
+          s.sleepQueueReached() ||
+          s.repeat === "one" ||
+          (!s.shuffle && s.qIndex >= s.queue.length - 1);
+        if (reached) {
+          set({ sleepStopAfterQueue: false });
           api.stop().catch(() => {});
           set({ playing: false, pos: 0 });
-          get().toast(tr("定时停止：当前歌曲已播完", "Sleep timer: stopped after track"), "info");
+          get().toast(tr("定时停止：列表已播完", "Sleep timer: stopped after queue"), "info");
           return;
         }
-        // 睡眠定时“播完列表停止”：按已播计数判定——随机播放不按序到尾、
-        // 自动续页会追加队列，按位置判定可能永不触发
-        if (s.sleepStopAfterQueue) {
-          s.bumpSleepQueueCount();
-          const reached =
-            s.sleepQueueReached() ||
-            s.repeat === "one" ||
-            (!s.shuffle && s.qIndex >= s.queue.length - 1);
-          if (reached) {
-            set({ sleepStopAfterQueue: false });
-            api.stop().catch(() => {});
-            set({ playing: false, pos: 0 });
-            get().toast(tr("定时停止：列表已播完", "Sleep timer: stopped after queue"), "info");
-            return;
+      }
+      // 音频下载失败导致的"播完"：按播放失败处理（计入连跳与熔断），
+      // 避免断网时"取链→下载失败→跳下一首"无限循环刷屏（issue#8-3）
+      if (pendingDownloadFail) {
+        const msg = pendingDownloadFail;
+        pendingDownloadFail = null;
+        get().reportPlaybackFailure(msg);
+        return;
+      }
+      get().next(true, true);
+    };
+
+    const handleDownloadFailed = (p: { error: string; wasStreaming?: boolean }) => {
+      if (p.wasStreaming) {
+        pendingDownloadFail = p.error;
+      } else {
+        pendingDownloadFail = null;
+        get().reportPlaybackFailure(p.error);
+      }
+    };
+
+    const handleSleepEnded = () => {
+      if (get().sleepAt != null) {
+        set({ sleepAt: null, playing: false, pos: 0 });
+        get().toast(tr("定时时间到，已停止播放", "Sleep timer ended, playback stopped"), "info");
+      }
+    };
+
+    const replayWakeEvents = async () => {
+      try {
+        const queued = await api.drainWakeEvents();
+        for (const [ev, payload] of queued) {
+          if (ev === "player://download-failed") {
+            handleDownloadFailed(payload as { error: string; wasStreaming?: boolean });
+          } else if (ev === "player://ended") {
+            handlePlayerEnded();
+          } else if (ev === "player://sleep-ended") {
+            handleSleepEnded();
+          } else if (ev === "media://control") {
+            const p = payload as { action: string; value?: number };
+            if (p?.action) get().applyMediaControl(p.action, p.value);
           }
         }
-        // 音频下载失败导致的"播完"：按播放失败处理（计入连跳与熔断），
-        // 避免断网时"取链→下载失败→跳下一首"无限循环刷屏（issue#8-3）
-        if (pendingDownloadFail) {
-          const msg = pendingDownloadFail;
-          pendingDownloadFail = null;
-          get().reportPlaybackFailure(msg);
-          return;
-        }
-        get().next(true, true);
-      })
-    );
+      } catch {
+        // 忽略
+      }
+    };
+
+    unbinds.push(await listenEvent("player://ended", handlePlayerEnded));
 
     // 播放中的音频下载失败：
     // - 已开始边下边播（wasStreaming=true）：紧随其后的 ended 事件会消费 pendingDownloadFail；
@@ -576,26 +612,12 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
     unbinds.push(
       await listenEvent<{ error: string; wasStreaming?: boolean }>(
         "player://download-failed",
-        (p) => {
-          if (p.wasStreaming) {
-            pendingDownloadFail = p.error;
-          } else {
-            pendingDownloadFail = null;
-            get().reportPlaybackFailure(p.error);
-          }
-        }
+        handleDownloadFailed
       )
     );
 
     // 后端睡眠定时到期：即使窗口隐藏挂起期间已停播，恢复/可见时同步清空定时状态
-    unbinds.push(
-      await listenEvent("player://sleep-ended", () => {
-        if (get().sleepAt != null) {
-          set({ sleepAt: null, playing: false, pos: 0 });
-          get().toast(tr("定时时间到，已停止播放", "Sleep timer ended, playback stopped"), "info");
-        }
-      })
-    );
+    unbinds.push(await listenEvent("player://sleep-ended", handleSleepEnded));
 
     // 独占模式协商失败回退共享模式时，明确告知用户（否则无声降级难以察觉）
     unbinds.push(
@@ -739,7 +761,10 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
         if (get().sleepAt != null && Date.now() >= get().sleepAt!) {
           set({ sleepAt: null });
         }
-        pullPlayState(set, get);
+        // 先拉取后端最新播放快照对齐 current/playSeq，再顺序排空挂起期间累积的确定性唤醒事件
+        void pullPlayState(set, get).finally(() => {
+          void replayWakeEvents();
+        });
         // 桌面歌词窗口在挂起期间可能被托盘开启或直接关闭：每次唤醒必校准“词”按钮
         syncDesktopLyricsOpen();
         if (!visible) return;

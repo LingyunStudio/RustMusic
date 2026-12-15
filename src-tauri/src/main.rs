@@ -73,6 +73,8 @@ pub struct AppState {
     pub library_rev: AtomicU64,
     /// 在线“最近播放”版本号（在线起播入库时自增），主窗恢复按需刷新
     pub recent_rev: AtomicU64,
+    /// 主窗挂起期间需要前端处理的确定性事件队列（消除 180ms/400ms 固定延迟竞态）
+    pub pending_wake_events: Mutex<Vec<(String, serde_json::Value)>>,
 }
 
 /// 是否运行在虚拟机里（VMware/VirtualBox/QEMU/Hyper-V 等常见厂商）。
@@ -363,6 +365,7 @@ fn main() {
                 dlyrics_state: Mutex::new(serde_json::json!({})),
                 library_rev: AtomicU64::new(0),
                 recent_rev: AtomicU64::new(0),
+                pending_wake_events: Mutex::new(Vec::new()),
             });
 
             let mhandle = handle.clone();
@@ -544,6 +547,7 @@ fn main() {
             commands::exit_mini_mode,
             commands::trim_memory,
             commands::main_paint_ready,
+            commands::drain_wake_events,
             commands::desktop_lyrics_set_always_top,
             commands::dlyrics_menubar_line,
             commands::menubar_extension_install,

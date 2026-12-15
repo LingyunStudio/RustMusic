@@ -85,13 +85,17 @@ export function resetDesktopLyricsFrame() {
   lastMetaKey = "";
 }
 
-/** 场景切换内存回收（防抖）：从高内存场景（大壁纸、皮肤选择器、液态/拟物主题、播放页、大列表）
- *  切回轻场景后延迟触发一次 Rust/WebView2 工作集裁剪，让任务管理器内存迅速回落而不阻塞动画过渡 */
+/** 场景切换内存回收（防抖 + 20s 前台冷却）：从高内存场景切回轻场景后延迟触发一次
+ *  工作集裁剪，配合后端缓存 PID 列表避免频繁切换视图造成缺页与进程枚举开销 */
 let trimTimer: ReturnType<typeof setTimeout> | null = null;
-export function scheduleMemoryTrim(delayMs = 900) {
+let lastTrimIssuedAt = 0;
+export function scheduleMemoryTrim(delayMs = 1400) {
   if (trimTimer) clearTimeout(trimTimer);
   trimTimer = setTimeout(() => {
     trimTimer = null;
+    const now = performance.now();
+    if (now - lastTrimIssuedAt < 18_000) return;
+    lastTrimIssuedAt = now;
     void api.trimMemory().catch(() => {});
   }, delayMs);
 }

@@ -17,6 +17,24 @@ static MAIN_PAINT_READY: AtomicBool = AtomicBool::new(true);
 static MAIN_REVEAL_WANTED: AtomicBool = AtomicBool::new(false);
 /// 本次显窗唤醒是否尚未补发 webview://resumed 与 resync_ui
 static MAIN_RESYNC_PENDING: AtomicBool = AtomicBool::new(false);
+/// 唤醒通知代次：防止多次快速唤醒叠加重复补发 webview://resumed
+static WAKE_NOTIFY_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// 往挂起唤醒事件队列追加事件：同类型 `player://ended` 连续去重，总容量上限 32 条防堆积。
+pub(crate) fn enqueue_wake_event(
+    queue: &mut Vec<(String, serde_json::Value)>,
+    event: String,
+    payload: serde_json::Value,
+) {
+    if event == "player://ended" && queue.last().map(|(e, _)| e.as_str()) == Some("player://ended")
+    {
+        return;
+    }
+    if queue.len() >= 32 {
+        queue.remove(0);
+    }
+    queue.push((event, payload));
+}
 
 fn emit_resumed(app: &AppHandle, force_visible: bool) {
     let (library_rev, recent_rev) = if let Some(st) = app.try_state::<AppState>() {
@@ -192,6 +210,10 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
                     MAIN_PAINT_READY.store(true, Ordering::SeqCst);
                     return;
                 };
+                let mut bpid = 0u32;
+                if core.BrowserProcessId(&mut bpid).is_ok() && bpid != 0 {
+                    record_browser_pid(bpid);
+                }
                 let Ok(cwv3) = core.cast::<ICoreWebView2_3>() else {
                     eprintln!("[webview] cast ICoreWebView2_3 失败");
                     if let Some(st) = app_for_cb.try_state::<AppState>() {
@@ -309,40 +331,40 @@ pub(crate) fn trim_if_main_hidden(app: &AppHandle) {
         }
     }
 }
-/// 把本应用及派生的全部 WebView2 子进程（浏览器/GPU/渲染/实用工具）的工作集
-/// 换出到待命列表。TrySuspend 冻结进程或重场景切回轻场景后，Windows 要几十秒才惰性裁剪完物理页，
-/// EmptyWorkingSet 立即完成这一步；恢复/重用时页面从待命列表软错误换回，代价可忽略
+/// 缓存已知 WebView2 浏览器主 PID 与子进程快照（30s TTL），避免前台常规场景裁剪频繁全系统枚举进程。
 #[cfg(windows)]
-pub(crate) fn trim_webview_working_sets(include_host: bool) {
+static CACHED_BROWSER_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(windows)]
+static CACHED_WEBVIEW_PIDS: std::sync::OnceLock<
+    parking_lot::Mutex<(std::time::Instant, Vec<u32>)>,
+> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+fn record_browser_pid(pid: u32) {
+    if pid != 0 {
+        CACHED_BROWSER_PID.store(pid, Ordering::Relaxed);
+    }
+}
+
+#[cfg(windows)]
+fn enumerate_webview_pids() -> Vec<u32> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
-    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
-    use windows::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
-    };
-
-    // 仅在显式大内存释放（如大图壁纸解码后）裁剪本 Rust 宿主进程工作集；
-    // 托盘挂起时宿主仍在运行音频引擎/监控/托盘消息循环，保留热工作集可减少软缺页与唤醒抖动。
-    if include_host {
-        unsafe {
-            let _ = EmptyWorkingSet(GetCurrentProcess());
-        }
-    }
 
     let snapshot = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
         Ok(s) => s,
-        Err(_) => return,
+        Err(_) => return Vec::new(),
     };
     let mut entry = PROCESSENTRY32W::default();
     entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-    let mut webview_procs: Vec<(u32, u32)> = Vec::new(); // (pid, ppid)
+    let mut webview_procs: Vec<(u32, u32)> = Vec::new();
     unsafe {
         if Process32FirstW(snapshot, &mut entry).is_ok() {
             loop {
-                // 必须按首个 NUL 截断：复用 entry 时短进程名后面会残留上一条长进程名的尾字节
                 let nul = entry
                     .szExeFile
                     .iter()
@@ -360,11 +382,11 @@ pub(crate) fn trim_webview_working_sets(include_host: bool) {
         let _ = CloseHandle(snapshot);
     }
 
-    // 归属判定：浏览器进程父 PID = 本应用，渲染/GPU/工具进程父 PID = 浏览器进程
     let my_pid = std::process::id();
+    let known_browser = CACHED_BROWSER_PID.load(Ordering::Relaxed);
     let mut targets: Vec<u32> = webview_procs
         .iter()
-        .filter(|(_, ppid)| *ppid == my_pid)
+        .filter(|(pid, ppid)| *ppid == my_pid || (known_browser != 0 && *pid == known_browser))
         .map(|(pid, _)| *pid)
         .collect();
     loop {
@@ -378,8 +400,76 @@ pub(crate) fn trim_webview_working_sets(include_host: bool) {
             break;
         }
     }
+    targets
+}
+
+/// 把本应用及派生的全部 WebView2 子进程（浏览器/GPU/渲染/实用工具）的工作集
+/// 换出到待命列表。优先复用 30s 内缓存的 WebView2 PID 列表直接裁剪（零全系统进程快照枚举），
+/// 仅在缓存过期或任一进程重启失效时执行一次 ToolHelp 快照刷新。
+#[cfg(windows)]
+pub(crate) fn trim_webview_working_sets(include_host: bool) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    if include_host {
+        unsafe {
+            let _ = EmptyWorkingSet(GetCurrentProcess());
+        }
+    }
+
+    let cache = CACHED_WEBVIEW_PIDS.get_or_init(|| {
+        parking_lot::Mutex::new((
+            std::time::Instant::now() - Duration::from_secs(60),
+            Vec::new(),
+        ))
+    });
 
     let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA;
+    let cached_targets: Option<Vec<u32>> = {
+        let guard = cache.lock();
+        if !guard.1.is_empty() && guard.0.elapsed() < Duration::from_secs(30) {
+            Some(guard.1.clone())
+        } else {
+            None
+        }
+    };
+
+    let mut targets = if let Some(list) = cached_targets {
+        let mut all_ok = true;
+        let mut trimmed = 0usize;
+        for &pid in &list {
+            if let Ok(h) = unsafe { OpenProcess(rights, false, pid) } {
+                unsafe {
+                    if EmptyWorkingSet(h).is_ok() {
+                        trimmed += 1;
+                    }
+                    let _ = CloseHandle(h);
+                }
+            } else {
+                all_ok = false;
+                break;
+            }
+        }
+        if all_ok {
+            eprintln!("[webview] 工作集裁剪完成（缓存命中），进程数 {trimmed}");
+            return;
+        }
+        enumerate_webview_pids()
+    } else {
+        enumerate_webview_pids()
+    };
+
+    targets.sort_unstable();
+    targets.dedup();
+    {
+        let mut guard = cache.lock();
+        guard.0 = std::time::Instant::now();
+        guard.1 = targets.clone();
+    }
+
     let mut trimmed = 0;
     for pid in targets {
         if let Ok(h) = unsafe { OpenProcess(rights, false, pid) } {
@@ -394,9 +484,8 @@ pub(crate) fn trim_webview_working_sets(include_host: bool) {
     eprintln!("[webview] 工作集裁剪完成，进程数 {trimmed}");
 }
 
-/// 主动裁剪应用及 WebView2 子进程物理工作集（带 1.5s 冷却节流，异步执行不阻塞 UI）：
-/// 用于高内存场景（大壁纸/液态或拟物主题/播放页/皮肤选择器/在线图墙）切回低内存场景后
-/// 立刻回收闲置物理页，避免任务管理器内存长期停留在峰值。
+/// 主动裁剪应用及 WebView2 子进程物理工作集（前台 20s 冷却节流，异步执行不阻塞 UI）：
+/// 避免高频切换页面反复抖动内存页表与触发缺页，托盘隐藏挂起仍走无冷却即时裁剪通道。
 pub(crate) fn trim_app_memory() {
     #[cfg(windows)]
     {
@@ -407,7 +496,7 @@ pub(crate) fn trim_app_memory() {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         let prev = LAST_TRIM_MS.load(Ordering::Relaxed);
-        if now_ms.saturating_sub(prev) < 1500 {
+        if now_ms.saturating_sub(prev) < 20_000 {
             return;
         }
         if LAST_TRIM_MS
@@ -446,6 +535,10 @@ fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
                 let Ok(core) = controller.CoreWebView2() else {
                     return;
                 };
+                let mut bpid = 0u32;
+                if core.BrowserProcessId(&mut bpid).is_ok() && bpid != 0 {
+                    record_browser_pid(bpid);
+                }
                 let Ok(cwv3) = core.cast::<ICoreWebView2_3>() else {
                     return;
                 };
@@ -457,11 +550,27 @@ fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
         let _ = win;
     }
     if notify {
+        let notify_gen = WAKE_NOTIFY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
         let app2 = app.clone();
         std::thread::spawn(move || {
-            // 后台唤醒（切歌/播完/安全网聚焦）等 WebView 恢复后再补发，避免事件丢失
-            std::thread::sleep(Duration::from_millis(180));
+            // 首次短延迟通知前端恢复；若页面曾被换出磁盘导致 120ms 时 JS 尚未醒来，
+            // pending_wake_events 仍非空，550ms 自动重发一次确保确定性排空不丢事件。
+            std::thread::sleep(Duration::from_millis(120));
+            if WAKE_NOTIFY_GEN.load(Ordering::SeqCst) != notify_gen {
+                return;
+            }
             emit_resumed(&app2, for_show);
+            std::thread::sleep(Duration::from_millis(430));
+            if WAKE_NOTIFY_GEN.load(Ordering::SeqCst) != notify_gen {
+                return;
+            }
+            let still_pending = app2
+                .try_state::<AppState>()
+                .map(|st| !st.pending_wake_events.lock().is_empty())
+                .unwrap_or(false);
+            if still_pending {
+                emit_resumed(&app2, for_show);
+            }
         });
     }
 }
@@ -482,4 +591,27 @@ pub(crate) fn schedule_resuspend(app: &AppHandle) {
             suspend_main_webview(&app2);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wake_event_queue_dedupes_ended_and_caps_fifo() {
+        let mut q = Vec::new();
+        enqueue_wake_event(&mut q, "player://ended".into(), serde_json::json!({}));
+        enqueue_wake_event(&mut q, "player://ended".into(), serde_json::json!({}));
+        assert_eq!(q.len(), 1);
+
+        for i in 0..40 {
+            enqueue_wake_event(
+                &mut q,
+                "media://control".into(),
+                serde_json::json!({ "action": "next", "seq": i }),
+            );
+        }
+        assert_eq!(q.len(), 32);
+        assert_eq!(q.last().unwrap().1["seq"], 39);
+    }
 }
