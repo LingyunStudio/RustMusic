@@ -500,3 +500,21 @@ pub async fn set_cache_limit(state: State<'_, AppState>, bytes: u64) -> Result<(
     })
     .await
 }
+
+/// 获取系统级全局快捷键当前配置与注册状态（含冲突键列表）
+#[tauri::command]
+pub async fn global_hotkeys_get(
+    app: tauri::AppHandle,
+) -> Result<crate::global_hotkey::GlobalHotkeysStatus, String> {
+    Ok(crate::global_hotkey::current_status(&app))
+}
+
+/// 更新并立即重注册系统级全局快捷键（持久化至 settings 表）
+#[tauri::command]
+pub async fn global_hotkeys_set(
+    app: tauri::AppHandle,
+    config: crate::global_hotkey::GlobalHotkeysConfig,
+) -> Result<crate::global_hotkey::GlobalHotkeysStatus, String> {
+    let task_app = app.clone();
+    super::blocking(move || Ok(crate::global_hotkey::update(&task_app, config))).await
+}

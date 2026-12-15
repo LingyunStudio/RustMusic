@@ -19,6 +19,7 @@ const SettingsView = lazy(() => import("./views/SettingsView"));
 const OnlineLibraryView = lazy(() => import("./views/NeteaseView"));
 const RecognizeView = lazy(() => import("./views/RecognizeView"));
 const ArtistAlbumView = lazy(() => import("./views/ArtistAlbumView"));
+const QuickSearchModal = lazy(() => import("./components/QuickSearchModal"));
 import { coverSrc } from "./api";
 import { extractColor, extractCoverPaletteCached, isRemoteCover } from "./utils";
 import { applySkin, skinSupportsFx, skinUri } from "./skins";
@@ -223,6 +224,7 @@ export default function App() {
   const nowPlayingOpen = useStore((s) => s.nowPlayingOpen);
   const fullscreen = useStore((s) => s.fullscreen);
   const [isDragging, setIsDragging] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
 
   useEffect(() => {
     useStore.getState().init();
@@ -262,6 +264,14 @@ export default function App() {
       // 正在设置页录制快捷键时让路，不触发播放控制
       if (isShortcutRecording()) return;
 
+      const sc = getShortcuts();
+      // 跨源聚合快搜（默认 Ctrl+K）：即使焦点位于输入框也可直接呼出/关闭
+      if (!e.repeat && matchShortcut(e, sc.quickSearch)) {
+        e.preventDefault();
+        setQuickSearchOpen((v) => !v);
+        return;
+      }
+
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
@@ -284,8 +294,6 @@ export default function App() {
         useStore.getState().toggleFullscreen(false);
         return;
       }
-
-      const sc = getShortcuts();
 
       // 支持长按连续步进的快捷键（快退/快进/音量调节）
       if (matchShortcut(e, sc.seekBackward)) {
@@ -357,8 +365,13 @@ export default function App() {
         else s.closeDesktopLyrics();
       }
     };
+    const openQuickSearch = () => setQuickSearchOpen(true);
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener("rm:open-quick-search", openQuickSearch);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener("rm:open-quick-search", openQuickSearch);
+    };
   }, []);
 
   // 拖拽文件 / 文件夹导入
@@ -542,6 +555,13 @@ export default function App() {
 
       {/* 自动更新弹窗：启动检查到新版本时自动弹出，设置页也可手动触发 */}
       <UpdateDialog />
+
+      {/* Ctrl+K 跨源聚合快搜面板（按需懒加载） */}
+      {quickSearchOpen && (
+        <Suspense fallback={null}>
+          <QuickSearchModal open={quickSearchOpen} onClose={() => setQuickSearchOpen(false)} />
+        </Suspense>
+      )}
 
       {/* 拖拽文件/文件夹悬停视觉提示 */}
       {isDragging && (

@@ -1,6 +1,8 @@
-import { Ban, Check, Heart, ListMusic, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Ban, Check, Heart, ListMusic, MoreHorizontal, Pause, Play, Tag, Trash2 } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+const TagEditorModal = lazy(() => import("./TagEditorModal"));
 import { useStore } from "../store";
 import { useI18n } from "../i18n";
 import { useDragList } from "../hooks/useDragList";
@@ -87,6 +89,7 @@ export default function TrackList({
   const { tr } = useI18n();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [pickerFor, setPickerFor] = useState<TrackMeta | null>(null);
+  const [editingTags, setEditingTags] = useState<TrackMeta | null>(null);
   const [pickerOnline, setPickerOnline] = useState<PlaylistEntryMeta | null>(null);
   const [onlineMenu, setOnlineMenu] = useState<{
     x: number;
@@ -1046,6 +1049,15 @@ export default function TrackList({
           >
             <ListMusic size={13} /> {tr("添加到播放列表…", "Add to Playlist…")}
           </button>
+          <button
+            className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
+            onClick={() => {
+              setEditingTags(menu.track);
+              setMenu(null);
+            }}
+          >
+            <Tag size={13} /> {tr("编辑标签信息…", "Edit Tags…")}
+          </button>
           {onDeleteTrack && (
             <>
               <div className="my-1 mx-2 border-t border-[var(--line)]" />
@@ -1175,6 +1187,12 @@ export default function TrackList({
           </button>
         </div>
       </Modal>
+
+      {editingTags && (
+        <Suspense fallback={null}>
+          <TagEditorModal track={editingTags} onClose={() => setEditingTags(null)} />
+        </Suspense>
+      )}
     </>
   );
 }

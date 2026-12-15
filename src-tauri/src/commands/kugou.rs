@@ -247,28 +247,31 @@ pub async fn kugou_lyric(
     state: State<'_, AppState>,
     hash: String,
 ) -> Result<LyricsPayload, String> {
-    // 歌词近乎静态（含逐字）：命中缓存免全部网络往返
+    // 歌词近乎静态（含逐字 + KRC 官方译文）：使用 "kugou2" 命名空间自动刷新旧版无译文缓存
     let cached = {
         let conn = state.db.lock();
-        db::get_lyrics_cache(&conn, "kugou", &hash)
+        db::get_lyrics_cache(&conn, "kugou2", &hash)
     };
     if let Some(json) = cached {
         if let Ok(p) = serde_json::from_str::<LyricsPayload>(&json) {
             return Ok(p);
         }
     }
-    let text = super::blocking({
+    let res = super::blocking({
         let hash = hash.clone();
         move || crate::kugou::lyric(&hash)
     })
     .await?;
-    let text = match text {
-        Some(t) if !t.is_empty() => t,
-        _ => {
-            return Ok(LyricsPayload::new(false, vec![]));
-        }
+    let Some(kl) = res else {
+        return Ok(LyricsPayload::new(false, vec![]));
     };
-    let p = lyrics::parse(&text);
+    if kl.lrc.is_empty() {
+        return Ok(LyricsPayload::new(false, vec![]));
+    }
+    let mut p = lyrics::parse(&kl.lrc);
+    if let Some(trans_lines) = &kl.trans_lines {
+        lyrics::attach_translation_lines(&mut p, trans_lines);
+    }
     // KRC 通道成功与否由 kugou::lyric 内部落 stderr 日志；来源按解析结果区分
     let word_level = p.lines.iter().any(|l| l.words.is_some());
     let mut payload = LyricsPayload::new(p.synced, p.lines);
@@ -285,7 +288,7 @@ pub async fn kugou_lyric(
     if !payload.lines.is_empty() {
         if let Ok(json) = serde_json::to_string(&payload) {
             let conn = state.db.lock();
-            db::set_lyrics_cache(&conn, "kugou", &hash, &json);
+            db::set_lyrics_cache(&conn, "kugou2", &hash, &json);
         }
     }
     Ok(payload)

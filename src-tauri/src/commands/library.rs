@@ -317,3 +317,147 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<u32, String> {
 
     Ok(successful_ids.len() as u32)
 }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateTrackTagsReq {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub track_no: i64,
+    pub year: i64,
+}
+
+/// 编辑本地音频文件内嵌标签（ID3 / VorbisComment / MP4 atoms）并同步刷新 SQLite 元数据。
+#[tauri::command]
+pub async fn update_track_tags(
+    app: AppHandle,
+    req: UpdateTrackTagsReq,
+) -> Result<TrackMeta, String> {
+    let task_app = app.clone();
+    super::blocking(move || update_track_tags_task(&task_app, req)).await
+}
+
+fn update_track_tags_task(app: &AppHandle, req: UpdateTrackTagsReq) -> Result<TrackMeta, String> {
+    use lofty::config::WriteOptions;
+    use lofty::prelude::*;
+    use lofty::probe::Probe;
+    use lofty::tag::Tag;
+
+    let state = app.state::<AppState>();
+    let existing = {
+        let conn = state.db.lock();
+        db::get_track(&conn, req.id)
+    }
+    .ok_or_else(|| crate::i18n::pick("曲目不存在", "Track not found").to_string())?;
+
+    let path = std::path::PathBuf::from(&existing.path);
+    if !path.is_file() {
+        return Err(crate::i18n::pick("本地音频文件不存在", "Local audio file does not exist").into());
+    }
+
+    let title = req.title.trim().to_string();
+    if title.is_empty() {
+        return Err(crate::i18n::pick("歌曲标题不能为空", "Track title cannot be empty").into());
+    }
+    let artist = req.artist.trim().to_string();
+    let album = req.album.trim().to_string();
+    let album_artist = req.album_artist.trim().to_string();
+    let track_no = req.track_no.max(0);
+    let year = req.year.max(0);
+
+    let mut tagged_file = Probe::open(&path)
+        .and_then(|p| p.read())
+        .map_err(|e| {
+            crate::i18n::pick(
+                format!("读取音频标签失败（格式可能不支持写入）：{e}"),
+                format!("Failed to read audio tags: {e}"),
+            )
+        })?;
+
+    let primary_type = tagged_file.primary_tag_type();
+    if tagged_file.primary_tag().is_none() && tagged_file.first_tag().is_none() {
+        tagged_file.insert_tag(Tag::new(primary_type));
+    }
+    let tag = if tagged_file.primary_tag().is_some() {
+        tagged_file.primary_tag_mut()
+    } else {
+        tagged_file.first_tag_mut()
+    }
+    .ok_or_else(|| {
+            crate::i18n::pick("该音频容器不支持标签写入", "This audio container does not support tag editing")
+                .to_string()
+        })?;
+
+    tag.set_title(title.clone());
+    if artist.is_empty() {
+        tag.remove_artist();
+    } else {
+        tag.set_artist(artist.clone());
+    }
+    if album.is_empty() {
+        tag.remove_album();
+    } else {
+        tag.set_album(album.clone());
+    }
+    if album_artist.is_empty() {
+        tag.remove_key(&ItemKey::AlbumArtist);
+    } else {
+        tag.insert_text(ItemKey::AlbumArtist, album_artist.clone());
+    }
+    if track_no > 0 {
+        tag.set_track(track_no as u32);
+    } else {
+        tag.remove_track();
+    }
+    if year > 0 {
+        tag.set_year(year as u32);
+    } else {
+        tag.remove_year();
+    }
+
+    tag.save_to_path(&path, WriteOptions::default()).map_err(|e| {
+        crate::i18n::pick(
+            format!("写入音频标签失败（若该曲目正在播放请先暂停或切歌后重试）：{e}"),
+            format!("Failed to write audio tags (if currently playing, switch tracks and retry): {e}"),
+        )
+    })?;
+
+    let (size, mtime) = match std::fs::metadata(&path) {
+        Ok(m) => {
+            let sz = m.len() as i64;
+            let mt = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(existing.mtime);
+            (sz, mt)
+        }
+        Err(_) => (existing.size, existing.mtime),
+    };
+
+    let updated = {
+        let conn = state.db.lock();
+        db::update_track_tags(
+            &conn,
+            req.id,
+            &title,
+            &artist,
+            &album,
+            &album_artist,
+            track_no,
+            year,
+            size,
+            mtime,
+        )
+    }
+    .ok_or_else(|| crate::i18n::pick("更新数据库元数据失败", "Failed to update database metadata").to_string())?;
+
+    state
+        .library_rev
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(updated)
+}

@@ -336,13 +336,16 @@ fn fetch_candidate_lyric_blocking(
             Ok(payload)
         }
         "kugou" => {
-            let Some(text) = crate::kugou::lyric(rid)? else {
+            let Some(kl) = crate::kugou::lyric(rid)? else {
                 return Ok(LyricsPayload::new(false, vec![]));
             };
-            if text.is_empty() {
+            if kl.lrc.is_empty() {
                 return Ok(LyricsPayload::new(false, vec![]));
             }
-            let p = lyrics::parse(&text);
+            let mut p = lyrics::parse(&kl.lrc);
+            if let Some(trans_lines) = &kl.trans_lines {
+                lyrics::attach_translation_lines(&mut p, trans_lines);
+            }
             let word_level = p.lines.iter().any(|l| l.words.is_some());
             let mut payload = LyricsPayload::new(p.synced, p.lines);
             if p.synced {

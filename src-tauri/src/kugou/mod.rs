@@ -421,8 +421,8 @@ mod tests {
         // 热门歌曲应有 KRC 逐字歌词：歌词接口返回增强 LRC，解析出词级时间轴
         let songs = search("晴天", 1).unwrap();
         let free = songs.iter().find(|s| !s.vip).expect("有免费曲目");
-        let lrc = lyric(&free.id).unwrap().expect("有歌词");
-        let p = crate::lyrics::parse(&lrc);
+        let kl = lyric(&free.id).unwrap().expect("有歌词");
+        let p = crate::lyrics::parse(&kl.lrc);
         assert!(p.synced);
         assert!(
             p.lines.iter().any(|l| l.words.is_some()),
@@ -519,9 +519,9 @@ mod tests {
         // 七里香（VIP 正版）的歌词：应返回 KRC 转换的增强 LRC
         let r = lyric("9218d81686c6ac681bc7ca621958ad6d");
         match r {
-            Ok(Some(text)) => println!(
+            Ok(Some(kl)) => println!(
                 "lyric ok, head: {}",
-                text.chars().take(200).collect::<String>()
+                kl.lrc.chars().take(200).collect::<String>()
             ),
             Ok(None) => println!("lyric: None（无歌词）"),
             Err(e) => println!("lyric error: {e}"),

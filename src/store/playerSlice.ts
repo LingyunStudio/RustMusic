@@ -1649,6 +1649,59 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         break;
       case "show":
         break;
+      case "volume_sync":
+        if (value != null && Number.isFinite(value)) {
+          set({ volume: Math.max(0, Math.min(1, value)) });
+        }
+        break;
+      case "like_current": {
+        const cur = s.current;
+        if (!cur) break;
+        if (cur.kind === "track" && cur.id != null) {
+          s.toggleLike(cur.id);
+        } else if (cur.kind === "netease" && cur.nid != null) {
+          void s.toggleLikeOnline({
+            kind: "netease",
+            id: cur.nid,
+            name: cur.title,
+            artist: cur.artist,
+            album: cur.album,
+            cover: cur.cover,
+            durationMs: cur.durationMs,
+          });
+        } else if (cur.kind === "qq" && cur.qid != null) {
+          void s.toggleLikeOnline({
+            kind: "qq",
+            id: cur.qid,
+            name: cur.title,
+            artist: cur.artist,
+            album: cur.album,
+            cover: cur.cover,
+            durationMs: cur.durationMs,
+          });
+        } else if (cur.kind === "kugou" && cur.kgid != null) {
+          void s.toggleLikeOnline({
+            kind: "kugou",
+            id: cur.kgid,
+            name: cur.title,
+            artist: cur.artist,
+            album: cur.album,
+            cover: cur.cover,
+            durationMs: cur.durationMs,
+          });
+        } else if ((cur.kind === "bilibili" || cur.kind === "navidrome") && cur.qid != null) {
+          void s.toggleLikeOnline({
+            kind: cur.kind,
+            id: cur.qid,
+            name: cur.title,
+            artist: cur.artist,
+            album: cur.album,
+            cover: cur.cover,
+            durationMs: cur.durationMs,
+          });
+        }
+        break;
+      }
       case "dlyrics_toggle":
         if (!s.desktopLyricsOn) {
           s.openDesktopLyrics();

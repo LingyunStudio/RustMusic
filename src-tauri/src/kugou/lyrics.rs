@@ -43,9 +43,15 @@ fn decrypt_krc(content_b64: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// 歌词：krcs 检索 → 优先下载 KRC 逐字（解密转增强 LRC），失败回落
-/// LRC（content 为 base64）。无歌词返回 Ok(None)
-pub fn lyric(hash: &str) -> Result<Option<String>, String> {
+/// 酷狗歌词结果：正文（增强 LRC 或标准 LRC）+ KRC 内嵌逐行官方译文
+pub struct KugouLyric {
+    pub lrc: String,
+    pub trans_lines: Option<Vec<String>>,
+}
+
+/// 歌词：krcs 检索 → 优先下载 KRC 逐字（解密转增强 LRC 并提取 [language:] 译文），
+/// 失败回落 LRC（content 为 base64）。无歌词返回 Ok(None)
+pub fn lyric(hash: &str) -> Result<Option<KugouLyric>, String> {
     let search_url = format!(
         "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash={}",
         form_encode(hash)
@@ -80,7 +86,7 @@ pub fn lyric(hash: &str) -> Result<Option<String>, String> {
     let krc_url = format!(
         "https://krcs.kugou.com/download?ver=1&client=mobi&fmt=krc&charset=utf8&id={id}&accesskey={accesskey}"
     );
-    match (|| -> Result<String, String> {
+    match (|| -> Result<KugouLyric, String> {
         let text = get_text(&krc_url, "https://krcs.kugou.com/", UA)?;
         let v = parse_json(&text, crate::i18n::pick("酷狗 KRC 下载", "KuGou KRC download"))?;
         let content = v
@@ -90,10 +96,15 @@ pub fn lyric(hash: &str) -> Result<Option<String>, String> {
             .ok_or_else(|| "KRC content empty".to_string())?;
         let krc = decrypt_krc(content)?;
         let trimmed = krc.trim_start_matches('\u{feff}').trim().to_string();
-        crate::lyrics::krc_to_enhanced_lrc(&trimmed)
-            .ok_or_else(|| "KRC conversion failed".to_string())
+        let trans_lines = crate::lyrics::krc_extract_translations(&trimmed);
+        let enhanced = crate::lyrics::krc_to_enhanced_lrc(&trimmed)
+            .ok_or_else(|| "KRC conversion failed".to_string())?;
+        Ok(KugouLyric {
+            lrc: enhanced,
+            trans_lines,
+        })
     })() {
-        Ok(enhanced) => return Ok(Some(enhanced)),
+        Ok(kl) => return Ok(Some(kl)),
         Err(e) => eprintln!("[kugou] {id} KRC 通道失败，回落 LRC: {e}"),
     }
 
@@ -121,6 +132,9 @@ pub fn lyric(hash: &str) -> Result<Option<String>, String> {
     if trimmed.is_empty() {
         Ok(None)
     } else {
-        Ok(Some(trimmed))
+        Ok(Some(KugouLyric {
+            lrc: trimmed,
+            trans_lines: None,
+        }))
     }
 }

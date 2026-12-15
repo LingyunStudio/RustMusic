@@ -18,6 +18,7 @@ import {
   Pencil,
   Plus,
   Radio,
+  Search,
   Settings,
   DiscAlbum,
   Trash2,
@@ -232,6 +233,30 @@ export default function Sidebar() {
 
       {/* 导航 + 播放列表（可滚动区） */}
       <div className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-3 ${isLiquid ? "pr-0.5" : ""}`}>
+        {/* Ctrl+K 跨源聚合快搜入口 */}
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent("rm:open-quick-search"))}
+          title={tr("跨源聚合快搜 (Ctrl+K)", "Quick Search All Sources (Ctrl+K)")}
+          className={
+            sidebarCollapsed
+              ? "w-full h-9 mb-2.5 rounded-xl flex items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink)] bg-[var(--shade)] hover:bg-[var(--shade-hover)] border border-[var(--line)] transition-colors"
+              : isSkeuo
+                ? "skeuo-well w-full h-9 mb-3 px-3 rounded-xl flex items-center gap-2 text-[12px] text-[var(--ink-3)] hover:text-[var(--ink)] transition-colors"
+                : "w-full h-9 mb-3 px-3 rounded-xl flex items-center gap-2 text-[12px] text-[var(--ink-3)] hover:text-[var(--ink)] bg-[var(--shade)] hover:bg-[var(--shade-hover)] border border-[var(--line)] transition-colors"
+          }
+        >
+          <Search size={14} className="shrink-0 text-[var(--accent)]" />
+          {!sidebarCollapsed && (
+            <>
+              <span className="truncate">{tr("全库 / 在线快搜…", "Quick search…")}</span>
+              <kbd className="ml-auto text-[10px] px-1.5 py-0.5 rounded bg-[var(--shade-strong)] text-[var(--ink-3)] font-mono shrink-0">
+                Ctrl+K
+              </kbd>
+            </>
+          )}
+        </button>
+
         <nav className="flex flex-col gap-1.5">
           {NAV.map(({ key, zh, en, icon: Icon }) => {
             const label = tr(zh, en);

@@ -490,6 +490,26 @@ pub fn upsert_track(conn: &Connection, t: &NewTrack) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn update_track_tags(
+    conn: &Connection,
+    id: i64,
+    title: &str,
+    artist: &str,
+    album: &str,
+    album_artist: &str,
+    track_no: i64,
+    year: i64,
+    size: i64,
+    mtime: i64,
+) -> Option<TrackMeta> {
+    let _ = conn.execute(
+        "UPDATE tracks SET title=?2, artist=?3, album=?4, album_artist=?5, track_no=?6, year=?7, size=?8, mtime=?9 WHERE id=?1",
+        params![id, title, artist, album, album_artist, track_no, year, size, mtime],
+    );
+    get_track(conn, id)
+}
+
 pub fn track_paths(conn: &Connection) -> Vec<(String, i64, i64, f64)> {
     let mut stmt = match conn.prepare("SELECT path, mtime, size, duration FROM tracks") {
         Ok(s) => s,

@@ -653,7 +653,7 @@ fn download_to_dest(
         .flatten()
         .map(|t| t.lrc),
         "qq" => crate::qq::lyric(&req.id).ok().flatten().map(|lt| lt.lrc),
-        "kugou" => crate::kugou::lyric(&req.id).ok().flatten(),
+        "kugou" => crate::kugou::lyric(&req.id).ok().flatten().map(|kl| kl.lrc),
         _ => None,
     };
     if req.kind != "bilibili" {

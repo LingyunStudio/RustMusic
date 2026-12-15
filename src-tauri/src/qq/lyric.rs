@@ -99,9 +99,21 @@ pub fn lyric_qrc(
     if enhanced.is_empty() {
         return Ok(None);
     }
-    // 响应同步带回的官方翻译（base64 LRC；trans=1 时与逐字数据并列）
-    let trans = resp
-        .pointer("/req_1/data/trans")
-        .and_then(|v| decode_b64_lrc(v));
+    // 响应同步带回的官方翻译：支持 base64 标准 LRC 及加密 QRC 译文载荷双格式回退
+    let trans = resp.pointer("/req_1/data/trans").and_then(|v| {
+        if let Some(raw) = v.as_str().filter(|s| !s.is_empty()) {
+            // 优先判断是否为加密 hex QRC（全十六进制且长度较大），否则按 base64 LRC 解码
+            if raw.len() >= 32 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+                if let Ok(dec) = crate::qrc::decrypt(raw) {
+                    let s = crate::qrc::extract_lyric_content(&dec).unwrap_or(dec);
+                    let s = s.replace("\\n", "\n").trim().to_string();
+                    if !s.is_empty() {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+        decode_b64_lrc(v)
+    });
     Ok(Some((enhanced, trans)))
 }

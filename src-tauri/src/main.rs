@@ -7,6 +7,7 @@ mod db;
 mod engine;
 mod eq;
 mod fx;
+mod global_hotkey;
 mod i18n;
 mod kugou;
 mod library;
@@ -377,6 +378,9 @@ fn main() {
             // 监控目录实时变更自动监听：外部拷入/删除音频或 .lrc 歌词自动增量入库
             library::spawn_folder_watcher(handle.clone());
 
+            // 系统级全局快捷键（Windows 原生 RegisterHotKey 线程，后台托盘期间可用）
+            global_hotkey::init(handle.clone());
+
             setup_tray(&handle)?;
 
             // AppState 与主窗口均已就绪，开启单实例唤醒监听并把守卫交给 Tauri 托管至进程退出
@@ -407,6 +411,9 @@ fn main() {
             commands::like_tracks,
             commands::delete_track,
             commands::delete_tracks,
+            commands::update_track_tags,
+            commands::global_hotkeys_get,
+            commands::global_hotkeys_set,
             commands::list_playlists,
             commands::get_playlist_entries,
             commands::create_playlist,

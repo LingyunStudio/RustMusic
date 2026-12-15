@@ -11,7 +11,8 @@ export type ShortcutAction =
   | "volumeDown"
   | "toggleMute"
   | "toggleDesktopLyrics"
-  | "focusSearch";
+  | "focusSearch"
+  | "quickSearch";
 
 export interface ShortcutMeta {
   id: ShortcutAction;
@@ -32,6 +33,7 @@ export const SHORTCUT_LIST: ShortcutMeta[] = [
   { id: "toggleMute", zh: "静音切换", en: "Toggle Mute", defaultCombo: "KeyM" },
   { id: "toggleDesktopLyrics", zh: "桌面歌词开关 / 解锁", en: "Toggle / Unlock Desktop Lyrics", defaultCombo: "KeyL" },
   { id: "focusSearch", zh: "聚焦搜索框", en: "Focus Search", defaultCombo: "Mod+KeyF" },
+  { id: "quickSearch", zh: "跨源聚合快搜面板", en: "Quick Search Palette", defaultCombo: "Mod+KeyK" },
 ];
 
 export type ShortcutMap = Record<ShortcutAction, string>;

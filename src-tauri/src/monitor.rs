@@ -9,7 +9,12 @@ use crate::AppState;
 
 /// 发送需要前端主窗口处理的事件。挂起中可丢的事件（如进度帧）直接跳过；
 /// 必须处理的事件（如“播完自动切歌”）先唤醒 WebView 再延迟投递。
-fn emit_to_frontend(app: &AppHandle, event: &str, payload: serde_json::Value, wake: bool) {
+pub(crate) fn emit_to_frontend(
+    app: &AppHandle,
+    event: &str,
+    payload: serde_json::Value,
+    wake: bool,
+) {
     let suspended = app
         .state::<AppState>()
         .webview_suspended

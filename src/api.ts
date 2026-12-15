@@ -437,6 +437,29 @@ export const api = {
     invoke<import("./types").LanguagePref>("set_language", { lang, systemHint }),
   syncSystemLang: (hint: "zh" | "en") =>
     invoke<void>("sync_system_lang", { hint }),
+  updateTrackTags: (req: {
+    id: number;
+    title: string;
+    artist: string;
+    album: string;
+    albumArtist: string;
+    trackNo: number;
+    year: number;
+  }) => invoke<TrackMeta>("update_track_tags", { req }),
+  globalHotkeysGet: () =>
+    invoke<{
+      supported: boolean;
+      enabled: boolean;
+      bindings: Record<string, string>;
+      failed: string[];
+    }>("global_hotkeys_get"),
+  globalHotkeysSet: (config: { enabled: boolean; bindings: Record<string, string> }) =>
+    invoke<{
+      supported: boolean;
+      enabled: boolean;
+      bindings: Record<string, string>;
+      failed: string[];
+    }>("global_hotkeys_set", { config }),
   // ---------- 自动更新（GitHub Release） ----------
   /** 前端就绪后触发一次启动自动检查（结果通过 update://available 事件推送） */
   autoCheckUpdate: () => invoke<void>("auto_check_update"),

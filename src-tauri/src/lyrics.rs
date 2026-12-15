@@ -74,8 +74,39 @@ pub fn parse(text: &str) -> Parsed {
     }
 
     out.sort_by_key(|l| l.time_ms.unwrap_or(u64::MAX));
+    fold_same_timestamp_translations(&mut out);
     let synced = out.iter().any(|l| l.time_ms.is_some());
     Parsed { synced, lines: out }
+}
+
+/// 标准双语本地 `.lrc` 合并：同一毫秒时间戳相邻的两行（首行原文 + 次行译文）自动折成
+/// `LyricLine.trans`，让网易云/QQ/音乐标签工具导出的双语本地 LRC 直接支持双行排版与「译」开关。
+fn fold_same_timestamp_translations(lines: &mut Vec<LyricLine>) {
+    if lines.len() < 2 {
+        return;
+    }
+    let mut merged: Vec<LyricLine> = Vec::with_capacity(lines.len());
+    for line in lines.drain(..) {
+        if let Some(prev) = merged.last_mut() {
+            if prev.time_ms.is_some()
+                && prev.time_ms == line.time_ms
+                && prev.trans.is_none()
+                && line.words.is_none()
+                && !prev.text.is_empty()
+            {
+                let trimmed = line.text.trim();
+                if trimmed.is_empty() || trimmed == "//" {
+                    continue;
+                }
+                if line.text != prev.text {
+                    prev.trans = Some(line.text);
+                    continue;
+                }
+            }
+        }
+        merged.push(line);
+    }
+    *lines = merged;
 }
 
 /// 解析增强 LRC 的逐字标签：形如 [00:01.00]<00:01.00>你<00:01.50>好
@@ -323,9 +354,73 @@ pub fn krc_to_enhanced_lrc(krc: &str) -> Option<String> {
     }
 }
 
+/// 从酷狗 KRC 解密文本的 `[language:<base64>]` 元数据头提取逐行官方中文译文。
+/// KRC language JSON 结构：`{ "content": [ { "type": 1, "lyricContent": [["译文1"], ["译文2"], ...] } ] }`
+/// 其中 `type == 1` 为意译翻译，`type == 0` 为罗马音/音译。
+pub fn krc_extract_translations(krc: &str) -> Option<Vec<String>> {
+    use base64::Engine;
+    for line in krc.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        let Some(rest) = line.strip_prefix("[language:") else {
+            continue;
+        };
+        let Some(b64) = rest.strip_suffix(']') else {
+            continue;
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .ok()?;
+        let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        let arr = v.get("content")?.as_array()?;
+        let trans_obj = arr
+            .iter()
+            .find(|item| item.get("type").and_then(|t| t.as_i64()) == Some(1))?;
+        let rows = trans_obj.get("lyricContent")?.as_array()?;
+        let lines: Vec<String> = rows
+            .iter()
+            .map(|r| {
+                r.as_array()
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .filter_map(|p| p.as_str())
+                            .collect::<Vec<_>>()
+                            .join("")
+                            .trim()
+                            .to_string()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect();
+        if lines.iter().any(|s| !s.is_empty() && s != "//") {
+            return Some(lines);
+        }
+        return None;
+    }
+    None
+}
+
+/// 将按行号一一对应的译文列表（如酷狗 KRC `[language:...]`）附加到已解析的同步歌词行。
+pub fn attach_translation_lines(parsed: &mut Parsed, trans_lines: &[String]) {
+    let mut idx = 0usize;
+    for line in parsed.lines.iter_mut() {
+        if line.time_ms.is_none() {
+            continue;
+        }
+        if let Some(tr) = trans_lines.get(idx) {
+            let trimmed = tr.trim();
+            if !trimmed.is_empty() && trimmed != "//" {
+                line.trans = Some(trimmed.to_string());
+            }
+        }
+        idx += 1;
+    }
+}
+
 /// 把行级翻译（标准 LRC：[mm:ss.xx]文本）按时间就近合并进歌词行。
 /// 翻译与原文出自同一来源打点，时间戳通常严格一致；±800ms 容差兜底
 /// 逐字行头与翻译行的取整差。每条翻译只消费一次，就近优先。
+/// 过滤 QQ 音乐常见的 `//` 无译文占位行。
 pub fn attach_translations(parsed: &mut Parsed, trans: &str) {
     if trans.trim().is_empty() {
         return;
@@ -334,7 +429,10 @@ pub fn attach_translations(parsed: &mut Parsed, trans: &str) {
         .lines
         .into_iter()
         .filter_map(|l| l.time_ms.map(|t| (t, l.text)))
-        .filter(|(_, t)| !t.trim().is_empty())
+        .filter(|(_, t)| {
+            let s = t.trim();
+            !s.is_empty() && s != "//"
+        })
         .collect();
     cand.sort_by_key(|(t, _)| *t);
     for line in parsed.lines.iter_mut() {
@@ -458,5 +556,30 @@ mod tests {
         let out = yrc_to_enhanced_lrc(yrc).expect("yrc parsed");
         let p = parse(&out);
         assert_eq!(p.lines[0].text, "Hello (Live) (合)World");
+    }
+
+    #[test]
+    fn krc_language_translation_and_bilingual_lrc() {
+        use base64::Engine;
+        let lang_json = r#"{"content":[{"type":0,"lyricContent":[["ro","ma"]]},{"type":1,"lyricContent":[["第一句译文"],["//"],["第三句译文"]]}],"version":1}"#;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(lang_json.as_bytes());
+        let krc = format!(
+            "[language:{b64}]\n[1000,1000]<0,500,0>Hello\n[2000,1000]<0,500,0>Interlude\n[3000,1000]<0,500,0>World\n"
+        );
+        let enhanced = krc_to_enhanced_lrc(&krc).expect("enhanced");
+        let trans = krc_extract_translations(&krc).expect("trans");
+        let mut parsed = parse(&enhanced);
+        attach_translation_lines(&mut parsed, &trans);
+        assert_eq!(parsed.lines[0].trans.as_deref(), Some("第一句译文"));
+        assert_eq!(parsed.lines[1].trans, None); // "//" 占位符过滤
+        assert_eq!(parsed.lines[2].trans.as_deref(), Some("第三句译文"));
+
+        // 同时间戳本地双语 LRC 自动折叠为原文 + 译文
+        let local_lrc = "[00:05.00]Hello world\n[00:05.00]你好世界\n[00:10.00]Bye\n[00:10.00]//\n";
+        let p2 = parse(local_lrc);
+        assert_eq!(p2.lines.len(), 2);
+        assert_eq!(p2.lines[0].text, "Hello world");
+        assert_eq!(p2.lines[0].trans.as_deref(), Some("你好世界"));
+        assert_eq!(p2.lines[1].text, "Bye");
     }
 }
