@@ -81,14 +81,14 @@ export default function AudioFxLayer() {
         if (disp[i] - base > 0.004) anyActive = true;
         const el = barsRef.current[i];
         if (!el) continue;
-        // 量化到 1/256 并严格钳制在 [base, 1]：亚像素级变化不值得触发一次样式写入，且绝不溢出顶缘
+        // 量化到 1/256 并严格钳制在 [base, 1]：使用原生 SVG transform="scale(1 q)" 绕局部底边 y=0 向上生长
         const q = Math.min(1, Math.max(base, Math.round(disp[i] * 256) / 256));
-        const t = `scaleY(${q.toFixed(3)})`;
+        const t = `scale(1 ${q.toFixed(3)})`;
         if (t !== lastBar[i]) {
           lastBar[i] = t;
-          el.style.transform = t;
+          el.setAttribute("transform", t);
           const op = (0.2 + Math.min(0.5, q * 0.45)).toFixed(2);
-          el.style.opacity = op;
+          el.setAttribute("opacity", op);
         }
       }
 
@@ -99,7 +99,7 @@ export default function AudioFxLayer() {
         const q = (Math.round(dispLevel * 50) / 50).toFixed(2);
         if (q !== lastGlow) {
           lastGlow = q;
-          glow.style.opacity = q;
+          glow.setAttribute("opacity", q);
         }
       }
 
@@ -118,7 +118,7 @@ export default function AudioFxLayer() {
         if (life >= 1) {
           if (lastRipple[i] !== "h") {
             lastRipple[i] = "h";
-            el.style.opacity = "0";
+            el.setAttribute("opacity", "0");
           }
           continue;
         }
@@ -129,8 +129,11 @@ export default function AudioFxLayer() {
         const t = `${s}|${o}`;
         if (t !== lastRipple[i]) {
           lastRipple[i] = t;
-          el.style.transform = `scale(${1 + (RIPPLE_K - 1) * Number(s)})`;
-          el.style.opacity = o;
+          el.setAttribute(
+            "transform",
+            `scale(${(1 + (RIPPLE_K - 1) * Number(s)).toFixed(3)})`
+          );
+          el.setAttribute("opacity", o);
         }
       }
       // 暂停/静音回落到基线后停止 60fps 空转，等恢复播放或窗口回到前台再唤醒
@@ -188,10 +191,6 @@ export default function AudioFxLayer() {
           ))}
         </clipPath>
       </defs>
-      <style>{`
-        .fx-tb { transform-box: fill-box; transform-origin: 50% 100%; }
-        .fx-tc { transform-box: fill-box; transform-origin: 50% 50%; }
-      `}</style>
       {/* 总能量光晕（呼吸） */}
       <circle
         ref={glowRef}
@@ -201,41 +200,44 @@ export default function AudioFxLayer() {
         fill="url(#fx-glow)"
         opacity="0"
       />
-      {/* 节拍涟漪池：基础半径上 scale 放大（无几何属性变更） */}
-      {[0, 1, 2].map((i) => (
-        <circle
-          key={i}
-          ref={(el) => {
-            rippleRefs.current[i] = el;
-          }}
-          className="fx-tc"
-          cx="1120"
-          cy="500"
-          r="185"
-          fill="none"
-          stroke="#ffc98f"
-          strokeWidth="2"
-          opacity="0"
-        />
-      ))}
-      {/* 频谱柱：真实频段驱动；静态几何与背景刻度柱 1:1 等高，scaleY 压缩并硬裁剪防溢出 */}
-      <g fill="url(#fx-bars)" clipPath="url(#fx-bars-clip)">
-        {BAR_X.map((x, i) => (
-          <rect
+      {/* 节拍涟漪池：外层平移至黑胶盘心 (1120, 500)，内层原生 SVG scale 绕 (0,0) 同心外扩 */}
+      <g transform="translate(1120 500)">
+        {[0, 1, 2].map((i) => (
+          <circle
             key={i}
             ref={(el) => {
-              barsRef.current[i] = el;
+              rippleRefs.current[i] = el;
             }}
-            className="fx-tb"
-            x={x}
-            y={1000 - BAR_MAX[i]}
-            width={22}
-            height={BAR_MAX[i]}
-            rx={4}
-            opacity={0.2}
-            style={{ transform: `scaleY(${(BAR_MIN / BAR_MAX[i]).toFixed(3)})` }}
+            cx="0"
+            cy="0"
+            r="185"
+            fill="none"
+            stroke="#ffc98f"
+            strokeWidth="2"
+            opacity="0"
           />
         ))}
+      </g>
+      {/* 频谱柱：外层硬裁剪至背景静态刻度柱圆角矩形；内层平移至底边 y=1000，
+          每柱在局部坐标 [-h, 0] 绘制并由原生 SVG transform="scale(1 q)" 严格自下而上生长 */}
+      <g fill="url(#fx-bars)" clipPath="url(#fx-bars-clip)">
+        <g transform="translate(0 1000)">
+          {BAR_X.map((x, i) => (
+            <rect
+              key={i}
+              ref={(el) => {
+                barsRef.current[i] = el;
+              }}
+              x={x}
+              y={-BAR_MAX[i]}
+              width={22}
+              height={BAR_MAX[i]}
+              rx={4}
+              opacity={0.2}
+              transform={`scale(1 ${(BAR_MIN / BAR_MAX[i]).toFixed(3)})`}
+            />
+          ))}
+        </g>
       </g>
     </svg>
   );

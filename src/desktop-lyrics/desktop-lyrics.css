@@ -43,6 +43,41 @@ html[data-ui="skeuo"] {
   flex-direction: column;
   user-select: none;
   position: relative;
+  padding: 4px;
+}
+
+/* 悬停桌面歌词窗口时浮现高对比度深色半透明圆角框与柔和阴影：
+   无论下方是纯白网页还是深色桌面壁纸，拖动边界与右下角缩放手柄都一目了然 */
+.dl-frame {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.dl-frame.is-hover {
+  background: rgba(16, 15, 18, 0.48);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.dl-frame.is-opaque {
+  background: #1a1510;
+  border-color: rgba(255, 244, 220, 0.08);
+}
+
+.dl-frame.is-opaque.is-hover {
+  background: #241d15;
+  border-color: rgba(255, 244, 220, 0.22);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 
 .dl-stage {
@@ -51,7 +86,7 @@ html[data-ui="skeuo"] {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding-bottom: 6px;
+  padding: 4px 12px 10px;
   pointer-events: none;
 }
 
@@ -151,14 +186,31 @@ html[data-ui="skeuo"] {
 
 .dl-resize {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 20px;
-  height: 20px;
+  right: 6px;
+  bottom: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
   cursor: nwse-resize;
-  z-index: 10;
+  z-index: 12;
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: auto;
+  background: rgba(14, 13, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.92);
+  opacity: 0;
+  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.dl-frame.is-hover .dl-resize {
+  opacity: 1;
+}
+
+.dl-resize:hover {
+  background: rgba(14, 13, 16, 0.92);
+  border-color: rgba(255, 196, 94, 0.85);
+  color: #ffc45e;
 }

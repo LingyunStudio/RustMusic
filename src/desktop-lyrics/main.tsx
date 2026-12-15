@@ -515,8 +515,10 @@ function DesktopLyrics() {
     })().catch(() => {});
   };
 
+  const showChrome = !locked && (hover || DEBUG_HOVER);
+
   return (
-    // 全窗拖拽热区（含歌词上方空白）；hover 才浮现半透明底与控制条。
+    // 全窗拖拽热区（含歌词上方空白）；hover 才浮现半透明圆角阴影框、控制条与清晰缩放手柄。
     // 拖动走系统 WM 协议（data-tauri-drag-region）——原生、零 IPC 压力
     <div
       data-tauri-drag-region
@@ -524,18 +526,14 @@ function DesktopLyrics() {
       onMouseLeave={() => setHover(false)}
       onMouseMove={() => setHover(true)}
       className="dl-root"
-      style={{
-        background: TRANSPARENT
-          ? "transparent"
-          : hover
-            ? "#241d15"
-            : "#1a1510",
-        border: TRANSPARENT ? undefined : "1px solid rgba(255, 244, 220, 0.06)",
-      }}
     >
+      <div
+        data-tauri-drag-region
+        className={`dl-frame${!TRANSPARENT ? " is-opaque" : ""}${showChrome ? " is-hover" : ""}`}
+      >
       <div className="dl-stage">
         <div className="dl-group">
-        {!locked && (hover || DEBUG_HOVER) && (
+        {showChrome && (
           <div
             data-tauri-drag-region
             className="dl-controls"
@@ -685,25 +683,26 @@ function DesktopLyrics() {
           </div>
         )}
         </div>
-        {/* 缩放手柄：贴在歌词框自身右下角（跟随歌词框而非窗口角）；
-            macOS 上 tao 的 drag_resize_window 返回 NotSupported，隐藏以免误导 */}
-        {!locked && PLATFORM !== "macos" && (
-          <div
-            onMouseDown={startResize}
-            className="dl-resize"
-            title={tr("拖动缩放", "Drag to resize")}
-          >
-            <svg width="10" height="10" viewBox="0 0 10 10" style={{ opacity: hover || DEBUG_HOVER ? 0.9 : 0 }}>
-              <path
-                d="M9 1.5 L9 9 L1.5 9"
-                stroke="rgba(255,255,255,0.6)"
-                strokeWidth="1.5"
-                fill="none"
-              />
-            </svg>
-          </div>
-        )}
         </div>
+      </div>
+      {/* 缩放手柄：固定在悬停阴影框右下角，深色圆角底座 + 双斜线高对比抓手，白底/深底均清晰可见；
+          macOS 上 tao 的 drag_resize_window 返回 NotSupported，隐藏以免误导 */}
+      {!locked && PLATFORM !== "macos" && (
+        <div
+          onMouseDown={startResize}
+          className="dl-resize"
+          title={tr("拖动调节歌词窗口大小", "Drag to resize lyrics window")}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
+            <path
+              d="M10.5 3.5 L3.5 10.5 M10.5 7.5 L7.5 10.5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+        </div>
+      )}
       </div>
     </div>
   );
