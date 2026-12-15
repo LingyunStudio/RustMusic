@@ -503,6 +503,7 @@ export const api = {
   stop: () => invoke<void>("stop"),
   seek: (ms: number) => invoke<void>("seek", { ms }),
   setVolume: (v: number) => invoke<void>("set_volume", { v }),
+  setVolumeLive: (v: number) => invoke<void>("set_volume_live", { v }),
   setSpeed: (v: number) => invoke<void>("set_speed", { v }),
   setEq: (gains: number[], enabled: boolean, preamp?: number, antiClip?: boolean) =>
     invoke<void>("set_eq", { gains, enabled, preamp, antiClip }),

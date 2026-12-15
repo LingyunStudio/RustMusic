@@ -554,6 +554,7 @@ fn main() {
             commands::stop,
             commands::seek,
             commands::set_volume,
+            commands::set_volume_live,
             commands::fx_set_enabled,
             commands::sleep_timer_set,
             commands::set_speed,

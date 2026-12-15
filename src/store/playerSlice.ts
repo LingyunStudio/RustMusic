@@ -20,6 +20,8 @@ type Fields = Pick<
   | "playSeq"
   | "queue"
   | "qIndex"
+  | "upNextCount"
+  | "shuffleOrder"
   | "history"
   | "volume"
   | "speed"
@@ -76,6 +78,8 @@ type Fields = Pick<
   | "addManyToQueue"
   | "playNext"
   | "removeQueueItem"
+  | "reorderQueue"
+  | "saveQueueAsPlaylist"
   | "clearQueue"
   | "jumpTo"
   | "loadLyricsByKey"
@@ -84,6 +88,112 @@ type Fields = Pick<
 >;
 
 let volumeTimer: ReturnType<typeof setTimeout> | null = null;
+let volumeLiveTimer: ReturnType<typeof setTimeout> | null = null;
+let lastVolumeLiveAt = 0;
+let pendingVolumeLive: number | null = null;
+/** 冷启动恢复上次播放会话标记：首次点击“播放”时先加载曲目并自动跳转到上次保存的毫秒进度 */
+let coldRestoredSession = false;
+let pendingColdSeekMs: number | null = null;
+
+export const PLAY_SESSION_STORAGE_KEY = "rustmusic.playSession.v1";
+
+/** 生成以 startIdx 为首项的 Fisher-Yates 随机洗牌排列（保证一轮内零重复） */
+export function buildShuffleOrder(length: number, startIdx: number, avoidFirstIdx?: number): number[] {
+  if (length <= 0) return [];
+  const clampedStart = startIdx >= 0 && startIdx < length ? startIdx : -1;
+  const rest: number[] = [];
+  for (let i = 0; i < length; i++) {
+    if (i !== clampedStart) rest.push(i);
+  }
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = rest[i];
+    rest[i] = rest[j];
+    rest[j] = tmp;
+  }
+  const order = clampedStart >= 0 ? [clampedStart, ...rest] : rest;
+  // 新一轮循环重洗牌时，避免新轮第一首与刚播完的上一轮末首撞车连播两遍
+  if (
+    avoidFirstIdx != null &&
+    order.length > 1 &&
+    order[0] === avoidFirstIdx
+  ) {
+    const swapIdx = 1 + Math.floor(Math.random() * (order.length - 1));
+    const t = order[0];
+    order[0] = order[swapIdx];
+    order[swapIdx] = t;
+  }
+  return order;
+}
+
+export function markColdRestoredSession(posMs: number) {
+  coldRestoredSession = true;
+  pendingColdSeekMs = posMs > 1000 ? posMs : null;
+}
+
+export function clearColdRestoredSession() {
+  coldRestoredSession = false;
+  pendingColdSeekMs = null;
+}
+
+/** 持久化当前播放会话（循环/随机模式、队列、当前曲目及播放进度、队列引用的在线元数据） */
+export function persistPlaySession(st: Store) {
+  try {
+    const MAX_SAVED_QUEUE = 1500;
+    let queueSlice = st.queue;
+    let savedQIndex = st.qIndex;
+    if (queueSlice.length > MAX_SAVED_QUEUE) {
+      const half = Math.floor(MAX_SAVED_QUEUE / 2);
+      const start = Math.max(
+        0,
+        Math.min(st.qIndex - half, queueSlice.length - MAX_SAVED_QUEUE)
+      );
+      queueSlice = queueSlice.slice(start, start + MAX_SAVED_QUEUE);
+      savedQIndex = Math.max(0, st.qIndex - start);
+    }
+    const netease: Record<number, import("../types").NeteaseTrack> = {};
+    const qq: Record<string, import("../types").QqSong> = {};
+    const kugou: Record<string, import("../types").KgSong> = {};
+    const bili: Record<string, import("../types").BiliTrack> = {};
+    const nd: Record<
+      string,
+      { title: string; artist: string; album: string; cover: string; durationMs: number }
+    > = {};
+    for (const q of queueSlice) {
+      if (q.kind === "netease") {
+        const v = st.neteaseCache[q.id as number];
+        if (v) netease[q.id as number] = v;
+      } else if (q.kind === "qq") {
+        const v = st.qqCache[q.id as string];
+        if (v) qq[q.id as string] = v;
+      } else if (q.kind === "kugou") {
+        const v = st.kugouCache[q.id as string];
+        if (v) kugou[q.id as string] = v;
+      } else if (q.kind === "bilibili") {
+        const v = st.biliCache[q.id as string];
+        if (v) bili[q.id as string] = v;
+      } else if (q.kind === "navidrome") {
+        const v = st.ndCache[q.id as string];
+        if (v) nd[q.id as string] = v;
+      }
+    }
+    const payload = {
+      v: 1,
+      repeat: st.repeat,
+      shuffle: st.shuffle,
+      queue: queueSlice,
+      qIndex: savedQIndex,
+      upNextCount: Math.min(st.upNextCount, Math.max(0, queueSlice.length - 1 - savedQIndex)),
+      current: st.current,
+      pos: Math.max(0, Math.round(st.pos)),
+      dur: Math.max(0, Math.round(st.dur)),
+      caches: { netease, qq, kugou, bili, nd },
+    };
+    localStorage.setItem(PLAY_SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // localStorage 满额或隐私模式不可用时静默忽略
+  }
+}
 let sleepTimerRef: ReturnType<typeof setTimeout> | null = null;
 /** 睡眠定时“播完列表”模式的已播计数与目标（启用时快照队列长度；
  *  随机播放不按序到尾、续页会追加——按计数判定才能保证触发） */
@@ -131,14 +241,16 @@ function titleOfQueueItem(
   return caches.sources.find((s) => s.id === item.id)?.title ?? tr(`音源 #${item.id}`, `Source #${item.id}`);
 }
 
-/** 下一曲索引选择（纯函数，无副作用）：next() 与引擎预载共用同一套判定，
- *  逻辑只能改这里。返回 null = 队列按当前模式已尽（或单曲循环重播场景）。
- *  shuffle 在计划时掷骰——与推进时掷骰语义等价（预载路径下随机结果固定为
- *  计划值，队列/状态变化都会触发重算）。 */
+/** 下一曲索引选择（纯函数，无副作用）：next() 与引擎预载共用同一套判定。
+ *  1. 单曲循环（auto && !bypassRepeatOne）优先原曲重播；
+ *  2. 用户显式点击「下一首播放」插入的优先队列（upNextCount > 0）**在随机播放模式下也严格按序优先消费**；
+ *  3. 随机模式走确定性 Fisher-Yates shuffleOrder 序列（一轮内绝不重复，且与预载完全一致；repeat=off 播完一轮自然停止）。 */
 export function peekNextIdx(
   s: {
     queue: QueueItem[];
     qIndex: number;
+    upNextCount?: number;
+    shuffleOrder?: number[];
     repeat: "off" | "all" | "one";
     shuffle: boolean;
     unavailable: Record<string, string>;
@@ -148,20 +260,56 @@ export function peekNextIdx(
   auto = false,
   bypassRepeatOne = false,
 ): number | null {
-  const { queue, qIndex, repeat, shuffle, unavailable, failStreak, current } = s;
+  const { queue, qIndex, repeat, shuffle, unavailable, current } = s;
   if (!queue.length) return null;
   if (auto && !bypassRepeatOne && repeat === "one" && current) {
     // 单曲循环：重新播放当前曲目（qIndex 可能为 -1——当前项刚被删除，取 0）
     return Math.max(0, qIndex);
   }
-  let idx: number;
-  if (shuffle && queue.length > 1) {
-    do {
-      idx = Math.floor(Math.random() * queue.length);
-    } while (idx === qIndex);
-  } else {
-    idx = qIndex + 1;
+  const upNext = s.upNextCount ?? 0;
+  if (upNext > 0 && qIndex + 1 < queue.length) {
+    const limit = Math.min(queue.length - 1, qIndex + upNext);
+    for (let cand = Math.max(0, qIndex + 1); cand <= limit; cand++) {
+      if (unavailable[`${queue[cand].kind}:${queue[cand].id}`] == null) {
+        return cand;
+      }
+    }
   }
+  if (shuffle && queue.length > 1) {
+    const order =
+      s.shuffleOrder && s.shuffleOrder.length === queue.length
+        ? s.shuffleOrder
+        : null;
+    if (order) {
+      const curPos = order.indexOf(qIndex);
+      let step = curPos >= 0 ? curPos + 1 : 0;
+      let guard = order.length;
+      while (guard-- > 0) {
+        if (step >= order.length) {
+          if (repeat === "all") step = 0;
+          else return null;
+        }
+        const cand = order[step];
+        if (
+          cand >= 0 &&
+          cand < queue.length &&
+          (cand !== qIndex || queue.length === 1) &&
+          unavailable[`${queue[cand].kind}:${queue[cand].id}`] == null
+        ) {
+          return cand;
+        }
+        step++;
+      }
+      return null;
+    }
+    // 兜底：shuffleOrder 尚未同步时找一个非当前可播项
+    for (let step = 1; step < queue.length; step++) {
+      const cand = (Math.max(0, qIndex) + step) % queue.length;
+      if (unavailable[`${queue[cand].kind}:${queue[cand].id}`] == null) return cand;
+    }
+    return null;
+  }
+  let idx = qIndex + 1;
   // 跳过已知失败的在线曲目（无版权/下架），最多检查一整圈防止死循环
   let guard = queue.length;
   while (guard-- > 0) {
@@ -186,6 +334,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   queue: [],
   queueExtender: null,
   qIndex: 0,
+  upNextCount: 0,
+  shuffleOrder: [],
   history: [],
   volume: 0.8,
   sleepAt: null,
@@ -211,12 +361,15 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
 
   playTracks(tracks, idx) {
     if (!tracks.length) return;
+    clearColdRestoredSession();
     vipFailStreak = 0;
     const queue: QueueItem[] = tracks.map((t) => ({ kind: "track", id: t.id }));
     const target = Math.max(0, Math.min(idx, queue.length - 1));
-    set(() => ({
+    set((s) => ({
       queue,
       qIndex: target,
+      upNextCount: 0,
+      shuffleOrder: s.shuffle ? buildShuffleOrder(queue.length, target) : [],
       history: [],
       failStreak: 0,
       failToastId: null,
@@ -228,6 +381,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   },
   enqueueAndPlay(tracks) {
     if (!tracks.length) return;
+    clearColdRestoredSession();
     const newItems: QueueItem[] = tracks.map((t) => ({ kind: "track", id: t.id }));
     const { queue, qIndex, history, tracks: existingTracks } = get();
 
@@ -242,22 +396,28 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     }
 
     const target = queue.length;
-    set({
+    const nextQueue = [...queue, ...newItems];
+    set((s) => ({
       tracks: mergedTracks,
-      queue: [...queue, ...newItems],
+      queue: nextQueue,
       qIndex: target,
+      upNextCount: 0,
+      shuffleOrder: s.shuffle ? buildShuffleOrder(nextQueue.length, target) : [],
       history: [...history.slice(-50), qIndex],
       failStreak: 0,
       failToastId: null,
-    });
+    }));
     get().playQueueIndex(target);
   },
   playSourceItem(s) {
+    clearColdRestoredSession();
     const queue: QueueItem[] = [{ kind: "url", id: s.id }];
     set(() => ({
       playingSourceId: s.id,
       queue,
       qIndex: 0,
+      upNextCount: 0,
+      shuffleOrder: [0],
       history: [],
       failStreak: 0,
       failToastId: null,
@@ -268,6 +428,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       .catch((e) => get().toast(tr(`播放音源失败：${e}`, `Failed to play source: ${e}`), "error"));
   },
   playEntries(entries: PlaylistEntryMeta[], idx: number) {
+    clearColdRestoredSession();
     vipFailStreak = 0;
     const queue: QueueItem[] = [];
     // 按需懒克隆：纯本地列表不克隆/淘汰 5 份在线元数据缓存，避免无谓的 GC 与对象拷贝
@@ -366,6 +527,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         : {}),
       queue,
       qIndex: target,
+      upNextCount: 0,
+      shuffleOrder: s.shuffle ? buildShuffleOrder(queue.length, target) : [],
       history: [],
       failStreak: 0,
       failToastId: null,
@@ -530,6 +693,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     }
   },
   playQueueIndex(i) {
+    if (coldRestoredSession) clearColdRestoredSession();
     const { queue } = get();
     const item = queue[i];
     if (!item) return;
@@ -670,6 +834,9 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     const ok = () => {
       if (myPlayGen !== playRequestGen) return;
       vipFailStreak = 0;
+      const resumeMs = pendingColdSeekMs;
+      pendingColdSeekMs = null;
+      coldRestoredSession = false;
       set((s) => {
         const key = `${item.kind}:${item.id}`;
         if (s.unavailable[key] == null)
@@ -677,6 +844,9 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         const { [key]: _cleared, ...rest } = s.unavailable;
         return { unavailable: rest, failStreak: 0, failToastId: null };
       });
+      if (resumeMs != null && resumeMs > 1000) {
+        get().seek(resumeMs);
+      }
     };
 
     if (item.kind === "track") {
@@ -784,46 +954,78 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     const { current, queue, qIndex, tracks } = get();
     if (!current) {
       if (queue.length) {
-        // qIndex=-1（当前播放项刚被删除）时 playQueueIndex(-1) 会静默
-        // 返回，播放按钮彻底无响应——夹回 0 从队首开播
         get().playQueueIndex(Math.max(0, qIndex));
       } else if (tracks.length) {
         get().playTracks(tracks, 0);
       }
       return;
     }
-    // 队列已自然播完：按“播放”= 从队列第一首重新开始（可见、可理解），
-    // 不再走引擎的 resume()——那条路径会无声重播最后一首
+    // 冷启动恢复的上次听歌现场：后端引擎尚未装载音频流，首次点播放直接按当前索引装载并跳转至上次进度
+    if (coldRestoredSession && !get().playing && queue.length) {
+      coldRestoredSession = false;
+      const savedPos = get().pos;
+      pendingColdSeekMs = savedPos > 1000 ? savedPos : null;
+      get().playQueueIndex(Math.max(0, Math.min(qIndex, queue.length - 1)));
+      return;
+    }
+    // 队列已自然播完：按“播放”= 从队列第一首（随机模式为洗牌首项）重新开始
     if (get().queueFinished && queue.length) {
-      set({ qIndex: 0 });
-      get().playQueueIndex(0);
+      const st = get();
+      const firstIdx =
+        st.shuffle && queue.length > 1
+          ? buildShuffleOrder(queue.length, -1, st.qIndex)[0] ?? 0
+          : 0;
+      set((s) => ({
+        qIndex: firstIdx,
+        shuffleOrder: s.shuffle ? buildShuffleOrder(queue.length, firstIdx) : [],
+      }));
+      get().playQueueIndex(firstIdx);
       return;
     }
     api.playPause().catch((e) => get().toast(String(e), "error"));
   },
 
   next(auto = false, ended = false, bypassRepeatOne = false) {
-    const { queue } = get();
+    clearColdRestoredSession();
+    const st0 = get();
+    const { queue } = st0;
     if (!queue.length) return;
 
-    const idx = peekNextIdx(get(), auto, bypassRepeatOne);
+    const idx = peekNextIdx(st0, auto, bypassRepeatOne);
     if (idx == null) {
-      // 引擎可能仍在放换队列前的歌（在线播放失败场景），此时不能
-      // 把 playing/pos 一把清掉；引擎空闲时该分支本就是幂等复位。
-      // ended=true 表示由"自然播完"事件驱动、引擎已空闲：立即复位，
-      // 不必等看门狗数秒后纠正（否则按钮卡"播放中"、进度冻结）
       if (ended || !get().playing) set({ playing: false, pos: 0 });
       if (ended) {
-        // 自然播完：彻底收停引擎（stopped=true、清流式关联、SMTC 同步）。
-        // 此前引擎停在"空闲但未停"的暧昧态——媒体键/系统浮窗的"播放"
-        // 会让 resume() 无声无息把最后一首从头重播（用户感知就是
-        // "歌单明明播完了还在响，界面又没在放什么"）
         set({ queueFinished: true });
         api.stop().catch(() => {});
       }
       return;
     }
-    set((s) => ({ qIndex: idx, history: [...s.history.slice(-50), s.qIndex] }));
+    set((s) => {
+      let nextUpNext = s.upNextCount;
+      if (nextUpNext > 0 && idx > s.qIndex && idx <= s.qIndex + nextUpNext) {
+        nextUpNext = Math.max(0, nextUpNext - (idx - s.qIndex));
+      } else {
+        nextUpNext = 0;
+      }
+      // 随机模式下若走完了一整轮洗牌并因 repeat="all" 回到 shuffleOrder[0]，生成新一轮洗牌防止每轮顺序雷同
+      let nextShuffleOrder = s.shuffleOrder;
+      if (
+        s.shuffle &&
+        s.upNextCount === 0 &&
+        s.repeat === "all" &&
+        s.shuffleOrder.length === s.queue.length &&
+        s.shuffleOrder[0] === idx &&
+        s.qIndex !== idx
+      ) {
+        nextShuffleOrder = buildShuffleOrder(s.queue.length, idx);
+      }
+      return {
+        qIndex: idx,
+        upNextCount: nextUpNext,
+        shuffleOrder: nextShuffleOrder,
+        history: [...s.history.slice(-50), s.qIndex],
+      };
+    });
     get().playQueueIndex(idx);
   },
   prev() {
@@ -867,6 +1069,14 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   },
 
   seek(ms) {
+    if (coldRestoredSession) {
+      // 冷恢复暂停态下用户先拖了进度条：更新待恢复起点，点播放时直达新位置
+      pendingColdSeekMs = Math.max(0, Math.round(ms));
+      set({ pos: ms, scrubbing: false });
+      pushDesktopLyrics(get());
+      persistPlaySession(get());
+      return;
+    }
     const mySeekGen = ++seekRequestGen;
     // scrubbing 保持锁定直到本次后端 seek 完成（FLAC 重建耗时数百 ms）；
     // 若期间开始了新一轮拖动，旧请求的 finally 不会误解新锁
@@ -900,10 +1110,37 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   setVolume(v) {
     const vol = Math.max(0, Math.min(1, v));
     set({ volume: vol });
+    // 1) 实时音频增益：30ms 节流（首尾双触发），拖动滑块与长按快捷键期间音量实时丝滑跟随，零 SQLite 锁竞争
+    const now = performance.now();
+    const elapsed = now - lastVolumeLiveAt;
+    if (elapsed >= 30) {
+      lastVolumeLiveAt = now;
+      pendingVolumeLive = null;
+      if (volumeLiveTimer) {
+        clearTimeout(volumeLiveTimer);
+        volumeLiveTimer = null;
+      }
+      api.setVolumeLive(vol).catch(() => {});
+    } else {
+      pendingVolumeLive = vol;
+      if (!volumeLiveTimer) {
+        volumeLiveTimer = setTimeout(() => {
+          volumeLiveTimer = null;
+          lastVolumeLiveAt = performance.now();
+          if (pendingVolumeLive != null) {
+            const target = pendingVolumeLive;
+            pendingVolumeLive = null;
+            api.setVolumeLive(target).catch(() => {});
+          }
+        }, 30 - elapsed);
+      }
+    }
+    // 2) SQLite 持久化：400ms 尾部防抖落盘，仅在停止拖动后写一次数据库
     if (volumeTimer) clearTimeout(volumeTimer);
     volumeTimer = setTimeout(() => {
+      volumeTimer = null;
       api.setVolume(vol).catch(() => {});
-    }, 300);
+    }, 400);
   },
 
   setSleepTimer(min) {
@@ -972,19 +1209,61 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
 
   setRepeat(m) {
     set({ repeat: m });
+    persistPlaySession(get());
   },
 
   toggleShuffle() {
-    set((s) => ({ shuffle: !s.shuffle }));
+    set((s) => {
+      const next = !s.shuffle;
+      return {
+        shuffle: next,
+        shuffleOrder: next ? buildShuffleOrder(s.queue.length, s.qIndex) : [],
+      };
+    });
+    persistPlaySession(get());
   },
   addToQueue(item) {
-    set((s) => ({ queue: [...s.queue, item] }));
+    set((s) => {
+      const newIdx = s.queue.length;
+      const nextQueue = [...s.queue, item];
+      let nextOrder = s.shuffleOrder;
+      if (s.shuffle) {
+        if (nextOrder.length === s.queue.length) {
+          nextOrder = [...nextOrder];
+          const curPos = Math.max(0, nextOrder.indexOf(s.qIndex));
+          const insertPos = curPos + 1 + Math.floor(Math.random() * (nextOrder.length - curPos));
+          nextOrder.splice(insertPos, 0, newIdx);
+        } else {
+          nextOrder = buildShuffleOrder(nextQueue.length, s.qIndex);
+        }
+      }
+      return { queue: nextQueue, shuffleOrder: nextOrder };
+    });
     get().toast(tr("已加入播放队列", "Added to queue"), "success");
   },
 
   addManyToQueue(items) {
     if (!items.length) return;
-    set((s) => ({ queue: [...s.queue, ...items] }));
+    set((s) => {
+      const oldLen = s.queue.length;
+      const nextQueue = [...s.queue, ...items];
+      let nextOrder = s.shuffleOrder;
+      if (s.shuffle) {
+        if (nextOrder.length === oldLen) {
+          const added = items.map((_, k) => oldLen + k);
+          for (let i = added.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const t = added[i];
+            added[i] = added[j];
+            added[j] = t;
+          }
+          nextOrder = [...nextOrder, ...added];
+        } else {
+          nextOrder = buildShuffleOrder(nextQueue.length, s.qIndex);
+        }
+      }
+      return { queue: nextQueue, shuffleOrder: nextOrder };
+    });
     get().toast(
       tr(
         `已把 ${items.length} 首加入队列`,
@@ -997,35 +1276,188 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   playNext(item) {
     set((s) => {
       const q = [...s.queue];
-      q.splice(s.qIndex + 1, 0, item);
-      return { queue: q };
+      const insertAt = Math.min(q.length, Math.max(0, s.qIndex + 1));
+      q.splice(insertAt, 0, item);
+      const history = s.history.map((h) => (h >= insertAt ? h + 1 : h));
+      let shuffleOrder = s.shuffleOrder;
+      if (s.shuffle) {
+        if (shuffleOrder.length === s.queue.length) {
+          const shifted = shuffleOrder.map((idx) => (idx >= insertAt ? idx + 1 : idx));
+          const curPos = Math.max(0, shifted.indexOf(s.qIndex));
+          shifted.splice(curPos + 1, 0, insertAt);
+          shuffleOrder = shifted;
+        } else {
+          shuffleOrder = buildShuffleOrder(q.length, s.qIndex);
+        }
+      }
+      return {
+        queue: q,
+        upNextCount: s.upNextCount + 1,
+        history,
+        shuffleOrder,
+      };
     });
-    get().toast(tr("将在当前曲目后播放", "Playing next"), "success");
+    get().toast(tr("将在当前曲目后优先播放", "Queued to play next"), "success");
   },
 
   removeQueueItem(i) {
     set((s) => {
       const q = s.queue.filter((_, idx) => idx !== i);
-      // 删除当前播放项（i === qIndex）时 qIndex 回退一位（可为 -1），
-      // 使播完后的 next() 恰好落在原下一首上，避免跳歌；同步修正 history 下标
       let qIndex = s.qIndex;
+      let upNextCount = s.upNextCount;
+      if (i > s.qIndex && i <= s.qIndex + s.upNextCount) {
+        upNextCount = Math.max(0, upNextCount - 1);
+      }
       if (i <= s.qIndex) qIndex = Math.max(-1, qIndex - 1);
       const history = s.history
         .filter((h) => h !== i)
         .map((h) => (h > i ? h - 1 : h));
-      return { queue: q, qIndex, history };
+      const shuffleOrder = s.shuffle
+        ? s.shuffleOrder
+            .filter((idx) => idx !== i)
+            .map((idx) => (idx > i ? idx - 1 : idx))
+        : [];
+      return { queue: q, qIndex, upNextCount, history, shuffleOrder };
     });
+  },
+
+  reorderQueue(from, to) {
+    set((s) => {
+      if (
+        from === to ||
+        from < 0 ||
+        to < 0 ||
+        from >= s.queue.length ||
+        to >= s.queue.length
+      ) {
+        return {};
+      }
+      const remap = (idx: number): number => {
+        if (idx === from) return to;
+        if (from < to && idx > from && idx <= to) return idx - 1;
+        if (to < from && idx >= to && idx < from) return idx + 1;
+        return idx;
+      };
+      const q = [...s.queue];
+      const [moved] = q.splice(from, 1);
+      q.splice(to, 0, moved);
+      const qIndex = s.qIndex >= 0 ? remap(s.qIndex) : s.qIndex;
+      const history = s.history.map(remap);
+      const shuffleOrder = s.shuffle
+        ? s.shuffleOrder.length === s.queue.length
+          ? s.shuffleOrder.map(remap)
+          : buildShuffleOrder(q.length, qIndex)
+        : [];
+      // 用户在队列面板把某首歌拖到紧贴当前歌曲下方时，视同显式插队，确保随机模式下也紧接着播
+      let upNextCount = s.upNextCount;
+      if (to === qIndex + 1 && from !== qIndex) {
+        upNextCount = Math.max(1, upNextCount);
+      }
+      return { queue: q, qIndex, upNextCount, history, shuffleOrder };
+    });
+  },
+
+  async saveQueueAsPlaylist(name) {
+    const clean = name.trim();
+    const st = get();
+    if (!clean || !st.queue.length) return;
+    const pid = await st.createPlaylist(clean);
+    if (pid < 0) return;
+    const localIds: number[] = [];
+    const onlineRows: Parameters<Store["addOnlineTracksToPlaylist"]>[1] = [];
+    for (const item of st.queue) {
+      if (item.kind === "track") {
+        localIds.push(item.id);
+      } else if (item.kind === "netease") {
+        const t = st.neteaseCache[item.id];
+        if (t) {
+          onlineRows.push({
+            kind: "netease",
+            id: t.id,
+            name: t.name,
+            artist: t.ar.map((a) => a.name).join(" / "),
+            album: t.al?.name ?? "",
+            cover: t.al?.picUrl ?? "",
+            durationMs: t.dt,
+            vip: t.fee === 1,
+          });
+        }
+      } else if (item.kind === "qq") {
+        const t = st.qqCache[item.id];
+        if (t) {
+          onlineRows.push({
+            kind: "qq",
+            id: t.id,
+            name: t.name,
+            artist: t.singer,
+            album: t.album,
+            cover: t.albumMid
+              ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${t.albumMid}.jpg`
+              : "",
+            durationMs: t.durationMs,
+            mediaMid: t.mediaMid,
+            vip: t.vip,
+          });
+        }
+      } else if (item.kind === "kugou") {
+        const t = st.kugouCache[item.id];
+        if (t) {
+          onlineRows.push({
+            kind: "kugou",
+            id: t.id,
+            name: t.name,
+            artist: t.singer,
+            album: t.album,
+            cover: t.cover,
+            durationMs: t.durationMs,
+            mediaMid: t.albumAudioId ? String(t.albumAudioId) : "",
+            vip: t.vip,
+          });
+        }
+      } else if (item.kind === "bilibili") {
+        const t = st.biliCache[item.id];
+        if (t) {
+          onlineRows.push({
+            kind: "bilibili",
+            id: t.rid,
+            name: t.title,
+            artist: t.artist,
+            album: t.album,
+            cover: t.cover,
+            durationMs: t.durationMs,
+          });
+        }
+      } else if (item.kind === "navidrome") {
+        const t = st.ndCache[item.id];
+        if (t) {
+          onlineRows.push({
+            kind: "navidrome",
+            id: item.id,
+            name: t.title,
+            artist: t.artist,
+            album: t.album,
+            cover: t.cover,
+            durationMs: t.durationMs,
+          });
+        }
+      }
+    }
+    if (localIds.length) await st.addTracksToPlaylist(pid, localIds);
+    if (onlineRows.length) await st.addOnlineTracksToPlaylist(pid, onlineRows);
   },
 
   clearQueue() {
     const { current } = get();
     const keep = current ? [get().queue[get().qIndex]] : [];
-    set({
-      queue: keep.filter(Boolean),
+    const filtered = keep.filter(Boolean);
+    set((s) => ({
+      queue: filtered,
       qIndex: 0,
+      upNextCount: 0,
+      shuffleOrder: s.shuffle && filtered.length ? [0] : [],
       history: [],
       queueExtender: null,
-    });
+    }));
     get().toast(tr("已清空播放队列（保留正在播放的曲目）", "Queue cleared (kept current track)"), "info");
   },
 
@@ -1045,7 +1477,12 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       return;
     }
     const removed = queue.length - 1 - qIndex;
-    set({ queue: queue.slice(0, qIndex + 1) });
+    const nextQueue = queue.slice(0, qIndex + 1);
+    set((s) => ({
+      queue: nextQueue,
+      upNextCount: 0,
+      shuffleOrder: s.shuffle ? buildShuffleOrder(nextQueue.length, qIndex) : [],
+    }));
     get().toast(
       tr(`已清除当前之后的 ${removed} 首队列项`, `Cleared ${removed} upcoming track(s)`),
       "info"
@@ -1075,20 +1512,28 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       return;
     }
     const removed = queue.length - next.length;
-    // 当前曲目的新位置：保留了原项则用落点；原项是重复项（未保留）
-    // 则落到同曲目的首次出现位置
     const newQIndex = cur
       ? idxMap[qIndex] >= 0
         ? idxMap[qIndex]
         : (firstIdxOf.get(`${cur.kind}:${cur.id}`) ?? 0)
       : 0;
-    set({ queue: next, qIndex: newQIndex });
+    set((s) => ({
+      queue: next,
+      qIndex: newQIndex,
+      upNextCount: 0,
+      shuffleOrder: s.shuffle ? buildShuffleOrder(next.length, newQIndex) : [],
+    }));
     get().toast(tr(`已去重：移除 ${removed} 首重复项`, `Deduplicated: removed ${removed} item(s)`), "success");
   },
 
   jumpTo(i) {
+    clearColdRestoredSession();
     vipFailStreak = 0;
-    set({ qIndex: i, history: [...get().history.slice(-50), get().qIndex] });
+    set((s) => ({
+      qIndex: i,
+      upNextCount: 0,
+      history: [...s.history.slice(-50), s.qIndex],
+    }));
     get().playQueueIndex(i);
   },
   setEq(gains, enabled, preamp, antiClip) {
@@ -1171,10 +1616,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     switch (action) {
       case "play":
         if (!s.playing) {
-          // 与 togglePlay 同语义：队列播完后的“播放”从第一首重开
-          if (s.queueFinished && s.queue.length) {
-            set({ qIndex: 0 });
-            s.playQueueIndex(0);
+          if (coldRestoredSession || (s.queueFinished && s.queue.length)) {
+            s.togglePlay();
           } else {
             api.resume().catch(() => {});
           }

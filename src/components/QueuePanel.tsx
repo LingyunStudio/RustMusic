@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { ChevronsDown, CopyX, ListMusic, Play, Trash2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronsDown, CopyX, FolderPlus, GripVertical, ListMusic, Play, Trash2, X } from "lucide-react";
 import { useStore } from "../store";
 import { tr as trStatic, useI18n } from "../i18n";
 import { useLocatePill } from "../hooks/useLocatePill";
+import { useDragList } from "../hooks/useDragList";
 import LocateCurrentPill from "./LocateCurrentPill";
+import { InputModal } from "./Dialogs";
 import { fmtTime } from "../utils";
 import CoverImg from "./CoverImg";
 import { useVirtualWindow } from "../hooks/useVirtualWindow";
@@ -118,13 +120,17 @@ export default function QueuePanel() {
   const queue = useStore((s) => s.queue);
   const unavailable = useStore((s) => s.unavailable);
   const qIndex = useStore((s) => s.qIndex);
+  const upNextCount = useStore((s) => s.upNextCount);
   const playing = useStore((s) => s.playing);
   const jumpTo = useStore((s) => s.jumpTo);
   const removeQueueItem = useStore((s) => s.removeQueueItem);
+  const reorderQueue = useStore((s) => s.reorderQueue);
+  const saveQueueAsPlaylist = useStore((s) => s.saveQueueAsPlaylist);
   const clearQueue = useStore((s) => s.clearQueue);
   const clearQueueFromCurrent = useStore((s) => s.clearQueueFromCurrent);
   const dedupeQueue = useStore((s) => s.dedupeQueue);
   const setQueueOpen = useStore((s) => s.setQueueOpen);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
@@ -173,9 +179,15 @@ export default function QueuePanel() {
 
   const upcomingCount = Math.max(0, queue.length - 1 - qIndex);
 
-  // 队列可达全库规模（“播放全部”）：窗口化渲染，只挂可视区行
+  // 队列可达全库规模（“播放全部”）：窗口化渲染，只挂可视区行；overscan=20 让可视区上下长按拖拽同样顺畅
   const ROW_H = 48;
-  const win = useVirtualWindow(queue.length, ROW_H);
+  const win = useVirtualWindow(queue.length, ROW_H, 20);
+  const winStartRef = useRef(win.start);
+  winStartRef.current = win.start;
+  const { rowProps } = useDragList((from, to) => {
+    const base = winStartRef.current;
+    reorderQueue(base + from, base + to);
+  });
 
   // 面板是条件挂载（打开 = 挂载）：打开即定位到当前播放行
   useLayoutEffect(() => {
@@ -204,8 +216,9 @@ export default function QueuePanel() {
 
   const asideRef = useRef<HTMLElement | null>(null);
 
-  // 点击队列面板外部或按 Esc 自动关闭（不拦截目标点击；忽略点击播放条队列切换按钮本身，由按钮自行切换）
+  // 点击队列面板外部或按 Esc 自动关闭（保存歌单弹窗打开期间暂停外部点击关闭，避免点输入框误关面板）
   useEffect(() => {
+    if (saveModalOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
@@ -222,7 +235,7 @@ export default function QueuePanel() {
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("keydown", onKey);
     };
-  }, [setQueueOpen]);
+  }, [setQueueOpen, saveModalOpen]);
 
   const asideClass = isLiquid
     ? "fixed bottom-[86px] right-2 z-[61] w-[340px] max-h-[min(64vh,520px)] flex flex-col liquid-card shadow-2xl anim-menu overflow-hidden"
@@ -241,7 +254,16 @@ export default function QueuePanel() {
             {tr(`${queue.length} 首`, `${queue.length}`)}
           </span>
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
+          {queue.length > 0 && (
+            <button
+              className="btn-ghost w-8 h-8"
+              onClick={() => setSaveModalOpen(true)}
+              title={tr("将当前队列保存为播放列表", "Save current queue as playlist")}
+            >
+              <FolderPlus size={14} />
+            </button>
+          )}
           <button
             className="btn-ghost w-8 h-8"
             onClick={dedupeQueue}
@@ -278,36 +300,42 @@ export default function QueuePanel() {
           className="flex-1 overflow-y-auto px-2.5 py-1.5"
         >
           {queue.length === 0 && (
-            <div className="text-[12.5px] text-[var(--ink-3)] text-center pt-10">
+            <div data-drag-skip="" className="text-[12.5px] text-[var(--ink-3)] text-center pt-10">
               {tr("队列是空的", "Queue is empty")}
             </div>
           )}
-          <div style={{ height: win.start * ROW_H }} aria-hidden />
+          <div data-drag-skip="" style={{ height: win.start * ROW_H }} aria-hidden />
           {queue.slice(win.start, win.end).map((item, k) => {
             const i = win.start + k;
             const { title, artist, cover } = queueLabel(item, labelCtx, tr);
             const active = i === qIndex;
+            const isUpNext = upNextCount > 0 && i > qIndex && i <= qIndex + upNextCount;
             const dead = unavailable[`${item.kind}:${item.id}`] != null;
             const rowClass = isSkeuo
-              ? `${i < 24 ? "anim-row" : ""} skeuo-row group flex items-center gap-3 h-12 px-2.5 rounded-xl cursor-pointer ${
+              ? `${i < 24 ? "anim-row" : ""} skeuo-row group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none ${
                   active ? "active" : ""
                 } ${dead ? "opacity-45" : ""}`
               : isLiquid
-                ? `${i < 24 ? "anim-row" : ""} group flex items-center gap-3 h-12 px-2.5 rounded-xl cursor-pointer transition-colors ${
+                ? `${i < 24 ? "anim-row" : ""} group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none transition-colors ${
                     active ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm" : "hover:bg-[var(--shade-hover)] border border-transparent"
                   } ${dead ? "opacity-45" : ""}`
-                : `${i < 24 ? "anim-row" : ""} group flex items-center gap-3 h-12 px-2.5 rounded-xl cursor-pointer transition-colors ${
+                : `${i < 24 ? "anim-row" : ""} group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none transition-colors ${
                     active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
                   } ${dead ? "opacity-45" : ""}`;
 
             return (
               <div
                 key={keySeq[i]}
+                {...rowProps(k)}
                 style={{ ["--row-idx" as string]: Math.min(i, 12) }}
                 className={rowClass}
-                title={dead ? tr(`无法播放：${unavailable[`${item.kind}:${item.id}`]}`, `Unplayable: ${unavailable[`${item.kind}:${item.id}`]}`) : undefined}
+                title={dead ? tr(`无法播放：${unavailable[`${item.kind}:${item.id}`]}`, `Unplayable: ${unavailable[`${item.kind}:${item.id}`]}`) : tr("点击播放 · 长按拖动调整顺序", "Click to play · Hold and drag to reorder")}
                 onClick={() => jumpTo(i)}
               >
+                <GripVertical
+                  size={12}
+                  className="text-[var(--ink-3)] opacity-0 group-hover:opacity-60 transition-opacity shrink-0 -mr-1 cursor-grab"
+                />
                 <div className="relative w-9 h-9 rounded-lg overflow-hidden shrink-0">
                   <CoverImg src={cover} seed={title} small className="w-9 h-9" iconSize={13} />
                   {/* 播放意图反馈：hover 显示播放/暂停，当前行播放中叠均衡器动画 */}
@@ -326,12 +354,25 @@ export default function QueuePanel() {
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div
-                    className={`text-[12.5px] truncate ${
-                      active ? "text-[var(--accent-strong)]" : "text-[var(--ink)]"
-                    }`}
-                  >
-                    {title}
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <div
+                      className={`text-[12.5px] truncate ${
+                        active ? "text-[var(--accent-strong)]" : "text-[var(--ink)]"
+                      }`}
+                    >
+                      {title}
+                    </div>
+                    {isUpNext && (
+                      <span
+                        className="shrink-0 text-[9.5px] leading-none px-1.5 py-0.5 rounded-full font-medium"
+                        style={{
+                          background: "var(--accent-weak)",
+                          color: "var(--accent-strong)",
+                        }}
+                      >
+                        {tr("插队", "Next")}
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-[var(--ink-3)] truncate mt-0.5">{artist}</div>
                 </div>
@@ -347,7 +388,7 @@ export default function QueuePanel() {
               </div>
             );
           })}
-          <div style={{ height: Math.max(0, queue.length - win.end) * ROW_H }} aria-hidden />
+          <div data-drag-skip="" style={{ height: Math.max(0, queue.length - win.end) * ROW_H }} aria-hidden />
         </div>
         <LocateCurrentPill
           show={pill.show}
@@ -361,13 +402,33 @@ export default function QueuePanel() {
       {queue.length > 0 && (
         <div className="px-5 py-3 border-t border-[var(--line)] text-[11px] text-[var(--ink-3)] flex items-center justify-between shrink-0">
           <span>
-            {upcomingCount > 0
-              ? tr(`接下来 ${upcomingCount} 首`, `${upcomingCount} up next`)
-              : tr("播放到列表末尾", "End of queue")}
+            {upNextCount > 0
+              ? tr(
+                  `优先插队 ${upNextCount} 首 · 接下来 ${upcomingCount} 首`,
+                  `${upNextCount} prioritized · ${upcomingCount} up next`
+                )
+              : upcomingCount > 0
+                ? tr(`接下来 ${upcomingCount} 首`, `${upcomingCount} up next`)
+                : tr("播放到列表末尾", "End of queue")}
           </span>
           <QueueFooterTime />
         </div>
       )}
+
+      <InputModal
+        open={saveModalOpen}
+        title={tr("将播放队列保存为歌单", "Save Queue as Playlist")}
+        placeholder={tr("输入新歌单名称", "Enter playlist name")}
+        initialValue={tr(
+          `队列歌单 ${new Date().toLocaleDateString("zh-CN")}`,
+          `Queue ${new Date().toISOString().slice(0, 10)}`
+        )}
+        confirmText={tr("保存", "Save")}
+        onClose={() => setSaveModalOpen(false)}
+        onConfirm={(name) => {
+          void saveQueueAsPlaylist(name);
+        }}
+      />
     </aside>
   );
 }

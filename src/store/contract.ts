@@ -48,6 +48,10 @@ export interface Store {
   playSeq: number;
   queue: QueueItem[];
   qIndex: number;
+  /** 显式“下一首播放”插队计数：位于 (qIndex, qIndex + upNextCount] 的项无论是否开启随机播放都严格按序优先播放 */
+  upNextCount: number;
+  /** Fisher-Yates 预洗牌索引序列：确保随机播放一轮内零重复且前后可预测 */
+  shuffleOrder: number[];
   history: number[];
   volume: number;
   speed: number;
@@ -302,6 +306,8 @@ export interface Store {
   addManyToQueue(items: QueueItem[]): void;
   playNext(item: QueueItem): void;
   removeQueueItem(i: number): void;
+  reorderQueue(from: number, to: number): void;
+  saveQueueAsPlaylist(name: string): Promise<void>;
   clearQueue(): void;
   /** 清除当前曲目之后的所有队列项（保留当前与已播过的） */
   clearQueueFromCurrent(): void;

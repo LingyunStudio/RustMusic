@@ -265,6 +265,12 @@ pub async fn seek(state: State<'_, AppState>, ms: u64) -> Result<(), String> {
     .await
 }
 
+/// 实时调节引擎输出音量（纯原子写 + sink 增益更新，不锁 SQLite，供拖动滑块/长按快捷键高频节流调用）
+#[tauri::command]
+pub fn set_volume_live(state: State<'_, AppState>, v: f32) {
+    engine_clone(&state).set_volume(v);
+}
+
 #[tauri::command]
 pub async fn set_volume(state: State<'_, AppState>, v: f32) -> Result<(), String> {
     engine_clone(&state).set_volume(v);
