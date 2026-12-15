@@ -2,9 +2,9 @@
 
 # RustMusic 🎵
 
-A high-performance, crafted desktop music player built with **Rust + Tauri 2 + React**.
+A high-performance, crafted cross-platform desktop music player built with **Rust + Tauri 2 + React**.
 
-![Rust](https://img.shields.io/badge/Rust-1.87%2B-DEA584?logo=rust&logoColor=white) ![Tauri](https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black) ![Node](https://img.shields.io/badge/Node-20%2B-5FA04E?logo=nodedotjs&logoColor=white) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)
+![Rust](https://img.shields.io/badge/Rust-1.87%2B-DEA584?logo=rust&logoColor=white) ![Tauri](https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black) ![Node](https://img.shields.io/badge/Node-20%2B-5FA04E?logo=nodedotjs&logoColor=white) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6) ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ![image-20261023115804740](https://cdn.jsdelivr.net/gh/LingyunStudio/LingyunImg@master/2026/10/upgit_20261023_1792727886.png)
 
@@ -12,108 +12,123 @@ A high-performance, crafted desktop music player built with **Rust + Tauri 2 + R
 
 ### Playback Engine (Pure Rust)
 
-- **Full-Format Decoding**: MP3 / FLAC / WAV / OGG (Vorbis) / M4A (AAC) / AAC / ALAC (Apple Lossless), plus MP4 / M4B containers (detected by file header with automatic selection of decodable audio tracks), decoded in pure Rust via `symphonia` with no FFmpeg dependency.
-- **Playback Controls**: Play / Pause / Previous / Next, arbitrary timeline seeking, ±5s skip, volume, playback speed (5 presets from 0.75x to 2x), and sleep timer.
-- **Play Modes**: Sequential / Repeat All / Repeat One / Shuffle.
-- **Audio Output Device**: Select a specific output device or follow the system default device automatically (switches seamlessly when headphones are plugged/unplugged).
-- **WASAPI Exclusive Mode** (optional, disabled by default, Windows only): Bypasses the Windows system mixer for direct hardware output at the source file's native sample rate without system resampling or effects, preserving original fidelity. Supported uniformly for both local and online tracks (including Bilibili DASH streams); seek, playback speed, and device switching take effect immediately inside the exclusive session. Requires audio driver support (Bluetooth / network speakers typically do not support exclusive mode and fall back to shared mode with an explanation). Disabling exclusive mode immediately releases the device back to other apps. Automatically hidden on Linux (where PipeWire/PulseAudio manages mixing).
-- **10-Band Equalizer**: Real-time DSP (RBJ biquad filters) with built-in Pop / Rock / Classical / Jazz / Electronic / Vocal presets and full custom tuning.
-- **Play Queue**: Play Next, Add to Queue, jump to track, remove single tracks, clear queue; automatically loads and appends the next page when reaching the end of paginated NetEase / QQ / Kugou, Bilibili, or Navidrome lists.
-- **Shortcuts**: `Space` Play / Pause, `←` / `→` Seek ±5s (hold to step continuously), `L` Toggle / Unlock Desktop Lyrics, `Esc` Exit Now Playing view.
+- **Full-Format Decoding & Instant Seeking**: Native support for MP3 / FLAC / WAV / OGG (Vorbis) / M4A (AAC) / AAC / ALAC (Apple Lossless), plus MP4 / M4B containers (including Bilibili DASH fMP4, detected by file header with automatic selection of decodable audio tracks), decoded in pure Rust via `symphonia` with no FFmpeg dependency. Supports `O(1)` instant seeking across all formats and seamless low-level next-track preloading for local files.
+- **Playback Controls & Speed**: Play / Pause / Previous / Next, instant timeline seeking, ±5s skip, smooth volume control, playback speed (5 presets from 0.75x to 2x with **WSOLA pitch-preserving time-stretching** toggle), and sleep timer.
+- **10-Band Equalizer & Real-Time DSP**: Real-time 10-band parametric EQ (RBJ biquad filters) with built-in Pop / Rock / Classical / Jazz / Electronic / Vocal presets and full custom tuning, plus **Preamp gain**, **transparent soft-knee anti-clipping protection**, and **ReplayGain loudness normalization**.
+- **Output Devices & WASAPI Exclusive Mode**: Select a specific output device or follow the system default device automatically (hot-switches when headphones are plugged/unplugged). On Windows, optional **WASAPI Exclusive Mode** (disabled by default) bypasses the system mixer to output at the source's native sample rate across both local and online tracks (including Bilibili DASH streams), with instant seek / speed / device switching and automatic fallback with explanations on unsupported drivers (e.g. Bluetooth / network speakers). Automatically hidden on Linux.
+- **Play Queue & Session Persistence**: Sequential / Repeat All / Repeat One / Shuffle modes; Play Next priority insertion, drag-to-reorder queue, Save Queue as Playlist, automatic pagination continuation for online sources, and full playback session persistence (restores last track, position, and queue across restarts).
+- **Customizable Shortcuts & System Global Hotkeys**:
+  - **In-app shortcuts (all customizable)**: Default `Space` Play/Pause, `Ctrl/⌘ + ←/→` Previous/Next, `←/→` Seek ±5s, `↑/↓` Volume, `M` Mute, `L` Toggle/Unlock Desktop Lyrics, `Ctrl/⌘ + F` Focus Search, `Ctrl/⌘ + K` Cross-Source Quick Search, `Esc` Exit Now Playing; track lists also support `Ctrl/⌘ + A` Select All and `Ctrl/⌘ + D` Clear Selection.
+  - **Windows Global Hotkeys**: Native Win32 `RegisterHotKey` implementation (zero third-party dependencies) with customizable enable toggle and key bindings; works globally from any foreground app even when minimized to tray with WebView2 suspended (Play/Pause, Previous/Next, Volume Up/Down, Desktop Lyrics, and Like Current).
 
-### Music Sources
+### Music Sources & Song Recognition
 
-- **NetEase Cloud Music**: Built-in NetEase Cloud API (`weapi` protocol). Instant search and playback; scan QR code to sign in with your own account and stream according to your account entitlements (standard quality for free tracks / VIP quality for subscribed accounts; credentials stored locally only). Supports Top Charts, Playlists ("Discover"), Daily Mix, Personal FM, playlist import, and "Favorites" sync.
-- **QQ Music**: Search / Playback / Top Charts / Playlists ("Discover") / Playlist Import / QR Sign-In. Free tracks play anonymously; VIP tracks resolve according to your signed-in account entitlements.
-- **Kugou Music**: Search / Top Charts (TOP500, etc.) / Playlists ("Discover") / Playlist Import; QR sign-in for VIP entitlements, supporting Lossless (FLAC) and Hi-Res audio quality.
-- **Navidrome (Subsonic API)**: Connect to self-hosted servers (primarily targeting Navidrome) for Album browsing / All Songs / Search / Lyrics (prefers OpenSubsonic synchronized lyrics with automatic fallback to legacy endpoints) / Download; passwords are stored securely in the OS credential store; view state is preserved across tab switches without reconnecting.
-- **Bilibili**: Paste a video URL / BV ID / `b23.tv` short link to extract audio; browse creator spaces (sort uploads, collections & series) and your signed-in favorite folders; load video subtitles as lyrics; download tracks to your library; QR sign-in.
-- **Local Library**: Multi-folder parallel scanning, SQLite storage, incremental updates (skips unchanged files by `mtime`/`size`), and automatic cleanup of missing files; supports deleting files directly from disk (with confirmation).
-- **Metadata Tags**: Parses ID3v2 / FLAC / MP4 tags (title, artist, album, year, track number) with smart filename fallback when tags are missing.
-- **Cover Art**: Extracts embedded cover art with compressed caching (uses compact thumbnails in lists to reduce memory footprint), showing dynamic gradient placeholders when unavailable.
-- **Online Sources (Direct URL)**: Add any direct HTTP/HTTPS audio stream URL for playback (`m3u8` / HLS not yet supported).
-- **Unified Playback Pipeline**: All online sources share the same stream-while-downloading cache feeding into the playback engine (supporting WASAPI Exclusive Mode / Equalizer / Playback Speed). Uncached tracks pre-buffer ~512 KB for instant start while downloading in the background, and completed tracks are cached locally with LRU eviction (one-click clear in Settings). Supports Play Next, Add to Queue, Favorite, Add to Playlist, and Batch Download.
-- **Streaming Quality**: Configurable in Settings; actual quality depends on account entitlements, with clear notifications showing the delivered quality and reason if downgraded.
+- **Cross-Source Quick Search (`Ctrl/⌘ + K`)**: Open the command-style quick search palette anywhere to search local library and online sources in one place and play or queue immediately.
+- **NetEase / QQ Music / Kugou Online Libraries**:
+  - Multi-category search across **Songs / Artists / Lyrics / Albums / Playlists**, live search suggestions & search history management, and drill-down views for artist top tracks, albums, and playlists with strict isolation across platforms.
+  - Supports Top Charts, curated Playlists ("Discover"), Daily Mix & Personal FM (NetEase), playlist import, and "Favorites" sync; **per-source audio quality selection** (Standard 128k / HQ 320k / SQ Lossless FLAC / Hi-Res 24bit) based on your account entitlements with graceful fallback notifications.
+  - QR code sign-in: app QR login for NetEase and Kugou; **dual QQ / WeChat QR login** with automatic token renewal for QQ Music.
+- **Song Recognition (Dual Engine + 3-Source Matching)**: Built-in **Identify** view listening to system playback audio (Windows WASAPI Loopback) or microphone input; powered by a pure-Rust **NetEase native audio fingerprint primary engine** (`hyai_1.2.0`) with **Shazam cooldown fallback** (anti-aliasing low-pass resampling + AGC), returning matches in as fast as ~3.5 seconds and automatically finding playable tracks across NetEase, QQ Music, and Kugou in parallel.
+- **Bilibili**: Direct keyword search (works without login, with Relevance / Most Played / Latest / Most Favorited sorting and pagination), paste video URL / BV ID / `b23.tv` short link to extract audio, browse creator spaces (uploads, collections & series) and signed-in favorite folders, load subtitles as lyrics, QR sign-in, and download to library; true progressive stream-on-download for DASH fMP4 (`.m4s`).
+- **Navidrome (Subsonic API)**: Connect to self-hosted servers for Album browsing / All Songs / Search / Lyrics (prefers OpenSubsonic synchronized lyrics with legacy fallback) / Download; preserves view state across tab switches without reconnecting.
+- **Local Library**:
+  - Multi-folder parallel scanning (`rayon`), SQLite (WAL) persistence, incremental updates by `mtime`/`size`, automatic cleanup of missing files, and **real-time folder monitoring** (compatible with local disks and SMB/NAS network shares).
+  - Supports **subfolder tree browsing** with resizable folder rail, pinning folders to the sidebar Playlists section, **List / Album Grid / Artist Grid views**, persistent sorting, and deleting files from disk (with confirmation).
+  - **Metadata Parsing & Tag Editor**: Parses ID3v2 / FLAC / MP4 tags with smart filename fallback, plus a built-in **local audio tag editor** to update title, artist, album, album artist, track number, and year directly in the audio file.
+  - **Smart Cover Art**: Extracts embedded artwork, auto-crops scanned white margins, deduplicates cached covers by content hash with orphan cleanup, and uses compact thumbnails in lists to minimize memory footprint.
+- **Direct URLs, Unified Stream Cache & Batch Download**: Play arbitrary HTTP/HTTPS direct audio URLs (`m3u8` / HLS not yet supported); all online sources share the same stream-while-downloading cache feeding the audio engine (customizable cache directory with auto-migration and LRU eviction); supports single-track and **full-playlist batch downloading** (auto-created unique subfolders, rate limiting, and circuit-breaker protection).
 
 ### Lyrics
 
-- Supports sidecar `.lrc` files and embedded lyrics tags.
-- **Word-by-Word Lyrics**: QQ QRC (encrypted & decrypted), NetEase `yrc`, and Kugou `KRC` are converted into word-level timestamps that highlight syllable-by-syllable during playback; malformed lines are skipped cleanly without discarding the whole track.
-- **Lyrics Translation**: Displays official translations beneath each line for NetEase tracks (QQ / Kugou not yet supported).
-- **Online Lyrics Cache**: Caches NetEase / QQ / Kugou lyrics (including word-level timing and translations) in the local SQLite database for instant display on replay.
-- Full-screen Now Playing view with smooth scrolling, active-line highlight, and click-to-seek; adapts colors dynamically from cover art and displays the active lyrics source badge (Word-by-Word KRC / YRC / QRC / Line LRC / Subtitles).
-- **Desktop Lyrics**: Standalone transparent floating overlay with customizable sung / unsung / next-line colors, dragging, resizing, always-on-top, and click-through lock (`L` in main window or tray menu to toggle / unlock).
+- **Word-by-Word & Bilingual Translations**: Supports sidecar `.lrc` files (auto-detecting UTF-8 / GBK / GB18030) and embedded lyrics tags; NetEase `yrc`, QQ `QRC` (encrypted/decrypted), and Kugou `KRC` decode into word-level karaoke timelines; **official bilingual translations are supported across all three sources (NetEase, QQ Music, and Kugou)** and cached locally in SQLite for instant replay.
+- **Auto Lyrics Matching for Local Tracks**: Automatically searches NetEase, QQ, and Kugou in parallel, caches matched lyrics internally, allows manual candidate switching and timing offset adjustment, and optionally exports to sidecar `.lrc` files or embedded tags.
+- **Four Lyrics Display Modes**:
+  - **Full-Screen Now Playing**: Smooth scrolling, word-level highlighting, click-to-seek, 12-bucket cover-art adaptive backdrop with high-contrast typography, and lyrics source badges.
+  - **Floating Desktop Lyrics**: Standalone transparent overlay with customizable sung / unsung / next-line colors, drag, resize, always-on-top, and click-through lock (`L` or tray menu to toggle/unlock); receives progress frames directly from Rust so it stays fluid even while the main window is suspended.
+  - **Windows Taskbar Lyrics**: Native DirectWrite + Direct2D rendering embedded into the Windows taskbar, supporting all / specific monitor selection, automatic tray-width & theme adaptation, custom colors, and zero freeze during background sleep.
+  - **Linux GNOME Top-Bar Lyrics**: Built-in GNOME Shell extension (compatible with GNOME 45–50), one-click install from Settings, docked cleanly next to tray icons with custom color support.
 
-### Desktop Integration
+### Interface, Themes & Mini Player
 
-- **System Media Controls**: Windows uses SMTC (media keys and OS media overlay with title / artist / cover / progress); Linux uses MPRIS (GNOME/KDE media widgets and `playerctl`); macOS integrates with Now Playing and media keys.
-- **System Tray**: Tray menu lets you show main window, toggle / unlock desktop lyrics, Play / Pause / Previous / Next, and Quit; left-click restores the main window. Close button can be configured in Settings to minimize to tray or quit immediately.
-- **Auto-Updater** (Windows / Linux AppImage; macOS requires manual download): Checks GitHub Releases for updates, selects the matching installer for your platform and CPU architecture (`*setup*.exe` on Windows / `.AppImage` on Linux), downloads in-app with progress and SHA-256 verification, and installs silently; Linux `.deb` installs or missing platform assets guide you to the Releases page.
-- **Credential Management**: Login tokens and Navidrome passwords are stored in the OS credential manager (Windows Credential Manager / macOS Keychain / Linux Secret Service via `keyring`).
-- **Window**: Borderless custom-drawn titlebar and drag-and-drop file/folder import into the library.
+- **Three UI Themes × Light / Dark Modes**: Switch freely between **Standard** (clean modern layout), **Skeuomorphic** (precision Hi-Fi hardware chassis, direct-drive vinyl turntable Now Playing page, sculpted CNC tonearm, and dual analog VU meters), and **Liquid Glass** (floating crystalline cards with optical edge-refraction filters), each tuned for both Light and Dark modes.
+- **Deep Personalization**: 15 accent presets + custom color picker; **15 built-in skins** (13 vector scenes including the audio-reactive Vinyl Room skin + 2 illustrated holiday skins: Christmas Eve & Yule Hearth) + custom background image skins; adjustable skin opacity and text tone (`Auto / Light / Dark`); audio-reactive Vinyl skin driven by real-time Rust FFT (36 spectrum bars, beat ripples, and ambient glow).
+- **Mini Player Mode**: One-click switch to a lightweight floating desktop mini window with free dragging, free resizing with **persistent window size & position**, always-on-top pin, and double-click restore; shows a real-time single-line lyric bar in compact mode and automatically expands into multi-line synced scrolling lyrics when resized taller across all three UI themes.
+- **Responsive Ergonomics**: Narrow-window support with collapsible sidebar, balanced Bento two-column layout on wide Settings screens; sidebar unifies `Ctrl+K` quick search, Library / Liked / Recently Played / NetEase / QQ Music / Kugou / Identify / Online Sources (Bilibili · Navidrome · Direct URLs), and Playlists (with pinned local folders and batch management); Play Queue auto-tracks the active song and long lists show a floating "Locate Current" pill; Simplified Chinese / English UI with automatic OS language detection.
 
-### Interface
+### Desktop Integration & Security
 
-- Light / Dark themes + 15 accent colors (including custom picker), frosted glassmorphism in dark mode with dynamic cover-extracted ambient glow; 13 built-in themes/skins (including an audio-reactive Vinyl skin driven by real-time engine FFT spectrum bars, beat ripples, ambient glow, spinning disc, and floating notes) + custom background image skins.
-- Sidebar: Library / Favorites / Recently Played / Playlists / NetEase / QQ Music / Kugou / Sources (Bilibili · Navidrome · Direct URL) / Settings (with Simplified Chinese / English UI and automatic system language detection).
-- Library search (tracks / artists / albums), per-source search, multi-column sorting, context menus, batch multi-select actions, Play Queue drawer, and full-screen Now Playing view.
-- Playlists support batch management (multi-select, select all, batch delete playlists / batch remove tracks).
-- Opening the Play Queue automatically scrolls to the current track and follows track changes; a "Locate Current" floating pill appears whenever the playing track scrolls out of view in playlists or online lists.
+- **System Media Controls**: Windows SMTC (media keys & OS overlay with title / artist / cover / progress), Linux MPRIS (pure-Rust `zbus` for GNOME/KDE widgets & `playerctl`), and macOS Now Playing / media keys.
+- **System Tray & Single-Instance Guard**: Cross-platform single-instance mutex prevents duplicate launches and brings the existing window to focus; tray menu provides window toggle, playback controls, desktop lyrics toggle/unlock, and Quit; close button can minimize to tray or quit directly, with automatic geometry persistence for main, mini, and desktop lyrics windows.
+- **OS Credential Storage**: Login tokens (NetEase / QQ / Kugou / Bilibili) and Navidrome passwords are stored exclusively in the OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service via `keyring`), never in plaintext.
+- **Ed25519-Verified Auto-Updater** (Windows / Linux AppImage; macOS and Linux `.deb` guide to manual download): Checks GitHub Releases, selects the matching OS/architecture package, verifies both **SHA-256 and Ed25519 digital signature (`.sig`)**, and silently installs & restarts (atomic in-place replacement for AppImage); includes cross-platform proxy auto-detection (domestic music APIs bypass VPN proxies while GitHub update requests prefer system proxy with direct fallback).
+- **Borderless Window & Drag-and-Drop**: Custom-drawn titlebar and drag-and-drop file/folder import directly into the library.
 
 ## 🏗️ Architecture
 
-```
-├── index.html               # Main window entry
-├── desktop-lyrics.html      # Desktop lyrics overlay entry (Vite multi-page build)
-├── .github/workflows/       # CI (3-platform test) and Release (multi-platform packaging)
-├── src/                     # React frontend
-│   ├── components/          # PlayerBar, NowPlaying, QueuePanel, AudioFxLayer, shared UI
-│   ├── views/               # Library / PlaylistDetail / Settings / Sources, etc.
-│   │   └── online/          # Online source components (QR login, modals, row menu, track row)
-│   ├── desktop-lyrics/      # Desktop lyrics window frontend
-│   ├── hooks/               # Shared hooks (drag-to-reorder, virtual window, locate pill)
-│   ├── store/               # Zustand store: full contract + domain slices
-│   │   └──                  # (player / queue / online / playlist / settings / ui)
-│   ├── api.ts               # Tauri invoke / event wrappers
-│   ├── fx.ts                # Audio reactive bridge: fx://spectrum listener & backend gate
-│   ├── i18n.ts              # Language state & zh/en translation helpers
-│   ├── types.ts / utils.ts  # Shared TypeScript types and utilities
-│   ├── theme.ts             # Themes and accent colors
-│   └── skins.ts             # Built-in skins and custom image skins
-├── scripts/icon-tool/       # Icon generator tool (SVG source → master → multi-platform icons)
-├── installer/               # Windows packaging: Inno Setup script + build script + release notes
-└── src-tauri/               # Rust backend
-    ├── examples/            # Debug examples (WASAPI probe, Bilibili audio decode)
+```text
+├── index.html                   # Main window entry
+├── desktop-lyrics.html          # Desktop lyrics overlay entry (Vite multi-page build)
+├── .github/workflows/           # CI (3-platform tests) and Release (Linux / macOS cloud builds)
+├── src/                         # React + TypeScript frontend
+│   ├── components/              # PlayerBar / MiniPlayer / Sidebar / TrackList / NowPlaying (Standard & Skeuo)
+│   │   ├── miniPlayer/          #   Mini lyric bar, multi-line lyrics, progress bar & responsive metrics
+│   │   ├── playerBar/           #   Playhead, volume/sleep popovers, download strip
+│   │   ├── sidebar/             #   Sidebar playlists & pinned local folders
+│   │   ├── trackList/           #   Track list rows & context menus
+│   │   └── ...                  #   AudioFxLayer, QuickSearchModal, TagEditorModal, LyricMatchModal, PlaylistPickerModal
+│   ├── views/                   # Views (Library / OnlineLibrary / Recognize / PlaylistDetail / Settings / Sources)
+│   │   ├── library/             #   Library header, folder filter bar & batch action bar
+│   │   ├── online/              #   Online discover home, search header, multi-category results, QR login & row menu
+│   │   ├── playlist/            #   Playlist header & track row items
+│   │   ├── settings/            #   Domain-split Settings sections (General / Playback / Audio / Appearance / Storage / About)
+│   │   └── sources/             #   Bilibili toolbar/space/follows/QR, Navidrome panel & Downloads panel
+│   ├── desktop-lyrics/          # Standalone desktop lyrics window frontend
+│   ├── hooks/                   # Shared hooks (NowPlaying controller, cross-source like, virtual list, drag reorder, locate pill)
+│   ├── store/                   # Zustand store (full contract + playSession + domain folders)
+│   │   ├── player/              #   Core playback, queue/play-next & audio settings slices
+│   │   ├── ui/                  #   App bootstrap, playback state sync, session restore & UI slice
+│   │   ├── online/              #   Online search, Bilibili & download actions slices
+│   │   └── ...                  #   librarySlice, playlistSlice, settingsSlice, taskbar, menubar
+│   ├── utils/                   # Shared utilities (formatting, cover color/cache, lyrics, menu positioning, online mappers, folders)
+│   ├── skins/                   # 15 built-in skins & custom image skin management
+│   ├── themes/                  # Three UI theme stylesheets (standard.css / skeuo.css / liquid.css)
+│   ├── api.ts / fx.ts / i18n.ts / shortcuts.ts / theme.ts / types.ts
+├── scripts/icon-tool/           # Icon generator tool (SVG source → master → multi-platform icons)
+├── installer/                   # Windows packaging: Inno Setup script + build script + release notes
+└── src-tauri/                   # Rust backend
+    ├── examples/                # Debug & tooling examples (WASAPI probe, Bilibili decode, taskbar probe, Ed25519 signer)
     └── src/
-        ├── main.rs          # Application wiring (window events, DWM styling, plugins)
-        ├── models.rs        # Shared backend/frontend data models
-        ├── i18n.rs          # Backend zh/en translation helper & system locale detection
-        ├── engine/          # Audio engine
-        │   ├── mod.rs       #   Core playback (rodio sink, seek rebuild, state events)
-        │   ├── output.rs    #   Output device management (open / hot-swap / enumerate)
-        │   ├── exclusive.rs #   WASAPI exclusive session coordinator
-        │   └── cache.rs     #   Online stream download cache (stream-on-download, LRU eviction)
-        ├── commands/        # Tauri command handlers split by domain (app / library / player /
-        │   └──              #   playlist / lyrics / netease / qq / kugou / bilibili / navidrome / source / download / settings / updater)
-        ├── webview_suspend.rs # Main WebView2 suspend/resume (TrySuspend memory reclamation)
-        ├── tray.rs          # System tray + unified media command forwarding
-        ├── monitor.rs       # Playback progress event emitter & output device hot-plug monitor
-        ├── eq.rs            # 10-band equalizer (biquad) + position tracking + FX sample tap
-        ├── fx.rs            # Audio-reactive skin pipeline: ring buffer → FFT → 36 bands/beat → fx://spectrum
-        ├── wasapi_out.rs    # WASAPI exclusive output (format negotiation, alignment recovery, event-driven feed)
-        ├── symdec.rs        # Direct symphonia decoder source (MP4/M4A/M4B, Bilibili DASH/fMP4, packet seek)
-        ├── streaming.rs     # Progressive streaming cache reader (pre-buffer start while downloading)
-        ├── library.rs       # Library scanner (rayon parallel scan, batched transactions) & lofty tags/covers
-        ├── lyrics.rs        # LRC / yrc / QRC / KRC → word-synced LRC & merged translations
-        ├── db.rs            # SQLite (rusqlite, WAL) persistence + migration tests
-        ├── netease.rs       # NetEase API client (weapi, search, stream URL, charts, Daily/FM, QR login)
-        ├── qq.rs            # QQ Music API client (search, stream URL, lyrics, charts, playlists, QR login)
-        ├── kugou.rs         # Kugou API client (search, charts, playlists, lossless URLs, QR login)
-        ├── navidrome.rs     # Navidrome / Subsonic API client (keyring password storage)
-        ├── bilibili.rs      # Bilibili API client (video audio, creator space/collections/favorites, subtitles, QR login)
-        ├── qrc.rs           # QQ QRC encrypted lyrics decoder → word-synced LRC (from MIT-licensed upstream)
-        ├── smtc.rs          # System media controls (souvlaki: Windows SMTC / Linux MPRIS / macOS Control Center)
-        └── updater.rs       # GitHub Release auto-updater (download + SHA-256 verification + silent install)
+        ├── main.rs              # Application wiring (window lifecycle, DWM styling, command registration, background tasks)
+        ├── models.rs / i18n.rs  # Shared frontend/backend data models & backend zh/en localization
+        ├── engine/              # Audio engine (mod core / output hot-swap / exclusive WASAPI / cache streaming LRU)
+        ├── eq/                  # Real-time DSP (10-band biquad / preamp anti-clip / ReplayGain / wsola pitch-preserving speed)
+        ├── commands/            # Tauri command handlers split by domain (zero cross-sibling imports: window / skin / cover /
+        │   ├── download/        #   Single & playlist batch downloads (tag writing, rate limiting, filesystem safety)
+        │   └── ...              #   desktop_lyrics / quality / playback / library / playlists / lyrics / netease / qq /
+        │                        #   kugou / bilibili / navidrome / sources / recognize / settings / updater)
+        ├── db/                  # SQLite (rusqlite, WAL) persistence layer (tracks / playlists / online / settings)
+        ├── library/             # Local scanner (rayon parallel), lofty tags/covers, hash-deduped cache & folder watcher
+        ├── netease/             # NetEase API client (weapi crypto, search, URLs, charts, Daily/FM, playlists, lyrics, login)
+        ├── qq/                  # QQ Music API client (search, URLs, QRC/bilingual lyrics, charts, playlists, QQ/WeChat login)
+        ├── kugou/               # Kugou API client (device ID, search, charts, lossless URLs, KRC/bilingual lyrics, QR login)
+        ├── bilibili/            # Bilibili API client (keyword search, stream URLs, space/collections/favorites, subtitles, QR)
+        ├── navidrome.rs         # Navidrome / Subsonic API client
+        ├── recognize/           # Song recognition (WASAPI loopback/mic capture, NetEase native AFP primary, Shazam fallback)
+        ├── taskbar_lyric/       # Windows taskbar lyrics (DirectWrite/Direct2D rendering, multi-monitor & anchor tracking)
+        ├── desktop_lyrics.rs    # Desktop lyrics window management & geometry persistence
+        ├── window_geom.rs       # Main & mini window geometry debounced persistence & multi-monitor DPI safeguards
+        ├── webview_suspend.rs   # Main WebView2 suspend/resume (TrySuspend reclamation & queued wake delivery)
+        ├── global_hotkey.rs     # Windows native RegisterHotKey system global hotkey thread
+        ├── media_control.rs     # Unified media control & cross-window dispatch
+        ├── smtc.rs / tray.rs    # System media controls (souvlaki: SMTC/MPRIS/Now Playing) & system tray
+        ├── monitor.rs           # Playback progress emitter, track-end detection, taskbar/desktop lyric feed & hot-plug monitor
+        ├── fx.rs                # Audio-reactive pipeline: PCM ring buffer → 2048-pt FFT → 36 bands/beat → fx://spectrum
+        ├── wasapi_out.rs        # WASAPI exclusive output (format negotiation, alignment recovery, event-driven feed)
+        ├── symdec.rs            # Direct symphonia decoder source (MP4/M4A/M4B, Bilibili DASH fMP4, instant packet seek)
+        ├── streaming.rs         # Progressive stream-while-downloading cache reader
+        ├── lyrics.rs / qrc.rs   # LRC / yrc / QRC / KRC word-synced parsing & bilingual translation merge
+        ├── cover.rs / fs_util.rs / net.rs / credentials.rs / provider_auth.rs / quality_audit.rs / single_instance.rs
+        └── updater.rs           # GitHub Release auto-updater (SHA-256 + Ed25519 verification + silent install / AppImage swap)
 ```
 
 **Why Tauri 2**: Rust backend performance + Web-rendered polished UI; cross-platform builds target Windows, macOS (Apple Silicon / Intel), and Linux (x64 / arm64).
@@ -129,22 +144,22 @@ Desktop apps built on hybrid frameworks (Tauri / Electron) commonly face a trade
 
 RustMusic implements an **event-driven state wake + delayed re-suspend** architecture:
 
-1. **Deep Freeze & Instant Memory Reclamation**: When the main window minimizes to the system tray, the backend invokes Windows' native `ICoreWebView2_3::TrySuspend` to freeze the renderer process and calls `EmptyWorkingSet` to reclaim physical memory down to single-digit MBs (while pure Rust audio threads continue decoding and playing with zero glitches).
-2. **Precision Event-Driven Wake on Track Switch**: Queue ordering and play mode logic live in frontend Zustand. When the Rust monitor detects track completion (or receives a tray / SMTC skip command), `resume_main_webview` wakes the WebView in milliseconds and safely delivers `player://ended` or the media action once the JS runtime unfreezes.
-3. **Automatic Delayed Re-Suspend**: Once Zustand dispatches the next track to the backend engine, `schedule_resuspend` quietly waits ~8 seconds of inactivity before re-suspending the WebView, delivering seamless continuous background playback with minimal memory footprint.
-4. **Flicker-Free Restore**: When clicking the tray icon to restore the window, WebView2 wakes off-screen and allows ~500 ms for backdrop blur and cover art re-rendering to settle before presenting the window, eliminating white flashes and transition artifacts.
-5. **Low-Memory Foreground Footprint**: WebView2 launches with `--memory-usage-target-level=low`; visual skin animations and FX layers run strictly on compositor properties (`transform`/`opacity`, 60 fps with zero layout thrashing), while FFT analysis runs in Rust (2048-point FFT @ 30 Hz, ~0.3% single-core CPU), keeping JS heap resident around ~10 MB.
+1. **Deep Freeze & Multi-Stage Memory Reclamation**: When the main window minimizes to the system tray, the backend invokes Windows' native `ICoreWebView2_3::TrySuspend` to freeze the renderer process and trims working sets (`EmptyWorkingSet`) to reclaim physical memory to a minimal footprint. Audio decoding, taskbar lyrics, desktop lyrics progress streaming, and Windows global hotkeys all run independently in Rust without touching the suspended UI.
+2. **Precision Event-Driven Wake on Track Switch**: Queue ordering and play mode logic live in frontend Zustand. When the Rust monitor detects track completion (or receives a tray / SMTC / global hotkey skip command), `resume_main_webview` wakes the WebView and drains queued events (`player://ended`, etc.) once the JS runtime is ready—eliminating fixed-delay races.
+3. **Automatic Delayed Re-Suspend**: Once Zustand dispatches the next track to the backend engine, `schedule_resuspend` quietly waits for inactivity before re-suspending the WebView, delivering seamless continuous background playback with minimal memory footprint.
+4. **First-Paint Flicker-Free Restore**: When restoring from the tray, WebView2 wakes off-screen and waits for the frontend's first two painted frames handshake (`main_paint_ready`) before presenting and focusing the window, eliminating white flashes and transition artifacts.
+5. **Low-Memory Foreground Footprint**: WebView2 launches with `--memory-usage-target-level=low`, paired with hash-deduplicated cover caches and on-demand thumbnail disposal; visual skin animations and FX layers run strictly on compositor properties (`transform`/`opacity`), while FFT analysis runs in Rust (2048-point FFT @ 30 Hz, ~0.3% single-core CPU).
 
 ## 📦 Download & Install
 
-Head to [Releases](https://github.com/LingyunStudio/RustMusic/releases/latest) to download the installer for your platform (see [DOWNLOAD.en.md](DOWNLOAD.en.md) for a detailed guide):
+Head to [Releases](https://github.com/LingyunStudio/RustMusic/releases/latest) to download the installer for your platform (see [DOWNLOAD.en.md](DOWNLOAD.en.md) for a detailed file selection guide):
 
 - **Windows** (10/11 x64): `RustMusic_<version>_x64-setup.exe` (Inno Setup installer)
 - **macOS** (Apple Silicon / Intel, experimental): `RustMusic_<version>_aarch64.dmg` / `RustMusic_<version>_x64.dmg`
 - **Linux** x64: `RustMusic_<version>_amd64.deb` (Debian/Ubuntu) or `RustMusic_<version>_amd64.AppImage` (portable, `chmod +x` to run)
-- **Linux** arm64: `RustMusic_<version>_arm64.deb` or `RustMusic_<version>_aarch64.AppImage` (CI builds)
+- **Linux** arm64: `RustMusic_<version>_arm64.deb` or `RustMusic_<version>_aarch64.AppImage`
 
-Existing installations receive in-app update prompts (automatically matching your platform/architecture, verifying SHA-256, and silently restarting on Windows and AppImage; Linux `.deb` and macOS link to the Releases page).
+Existing installations receive in-app update prompts (automatically matching your platform/architecture, verifying both SHA-256 and Ed25519 `.sig` signature, and silently restarting on Windows and AppImage; Linux `.deb` and macOS link to the Releases page).
 
 > **macOS Note (Experimental / Community Testing)**: macOS bundles are built via GitHub Actions without full local Mac regression testing or Apple code signing / notarization. If Gatekeeper blocks first launch: right-click `RustMusic.app` in Finder and choose **Open**; on newer macOS versions (such as Sequoia 15+) without that option, dismiss the dialog, open **System Settings → Privacy & Security**, and click **Open Anyway** at the bottom (or run `xattr -cr /Applications/RustMusic.app` in Terminal). Issue reports on macOS testing are welcome.
 
@@ -192,7 +207,7 @@ Additional notes:
 
 - **Custom update repository**: Defaults to `LingyunStudio/RustMusic`; override with `RUSTMUSIC_UPDATE_REPO` (`owner/name`) for staging or internal repos.
 - **Windows installer**: Install [Inno Setup 6](https://jrsoftware.org/isinfo.php), point `$Iscc` in `installer/build.ps1` to your local `ISCC.exe` (default `D:\InnoSetup6\ISCC.exe`), and run `powershell -ExecutionPolicy Bypass -File installer\build.ps1` (outputs to `installer/output/`; pass `-SkipBuild` to repackage existing binaries).
-- **Release workflow**: Windows x64 and Linux x64 builds are packaged locally/in VMs and signed offline (`installer/signing.key` never leaves the maintainer machine). Pushing a `v<version>` tag triggers `release.yml` to build macOS (Apple Silicon / Intel) and Linux arm64 artifacts as a draft Release, to which local packages (and optional offline arm64 `.sig` files) are uploaded before publishing.
+- **Release workflow**: Windows x64 packages are built and signed offline on the maintainer's machine (`installer/signing.key` never leaves local storage). Pushing a `v<version>` tag triggers `release.yml` to build **Linux (x64 / arm64) and macOS (Apple Silicon / Intel)** artifacts in the cloud and upload them to a draft Release; local Windows builds and offline `.sig` signatures are attached before publishing.
 
 ## ⚖️ Sources & Copyright
 
@@ -201,8 +216,12 @@ NetEase Cloud Music, QQ Music, and Kugou integrations access each platform solel
 ## 📌 Roadmap
 
 - [ ] HLS / m3u8 streaming support
-- [ ] Lyrics translations for QQ Music / Kugou / Navidrome (NetEase already supported)
+- [ ] Lyrics translations for Navidrome
 - [ ] Audio transcoding / batch tag editor
+- [ ] Global hotkeys & auto-update polish for macOS / Linux
+- [x] Bilingual lyrics translations for QQ Music / Kugou
+- [x] Local audio tag editor
+- [x] System-wide global hotkeys (Windows)
 - [x] Linux builds (x64 / arm64)
 - [x] macOS builds (experimental: Apple Silicon / Intel)
 
@@ -210,4 +229,4 @@ NetEase Cloud Music, QQ Music, and Kugou integrations access each platform solel
 
 Released under the [Apache-2.0](LICENSE) license.
 
-`src-tauri/src/qrc.rs` (QQ QRC encrypted lyrics decoder) is adapted from the open-source [navidrome-lyrics-plugin](https://github.com/J0R6IT0/navidrome-lyrics-plugin) (MIT), relicensed/integrated under Apache-2.0 while preserving the original copyright header.
+`src-tauri/src/qrc.rs` (QQ QRC encrypted lyrics decoder) is adapted from the open-source [navidrome-lyrics-plugin](https://github.com/J0R6IT0/navidrome-lyrics-plugin) (MIT), integrated under Apache-2.0 while preserving the original copyright header.
