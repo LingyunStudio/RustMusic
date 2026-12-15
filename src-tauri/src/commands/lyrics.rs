@@ -19,82 +19,8 @@ fn unmatched_local_cache() -> &'static Mutex<HashSet<i64>> {
     S.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// 读取文本文件：UTF-8（剥 BOM）优先，非法 UTF-8 时按 GB18030 解码
-/// （GBK 的超集；Windows 记事本时代的中文 .lrc / 外部工具导出的 m3u
-/// 大量是 GBK——read_to_string 遇到会直接报错，内容静默消失）。
-/// .lrc 歌词与 m3u 歌单导入共用
-pub(crate) fn read_text_file_decoded(path: &std::path::Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    let bytes = match bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]) {
-        Some(rest) => rest.to_vec(),
-        None => bytes,
-    };
-    if let Ok(text) = String::from_utf8(bytes.clone()) {
-        return Some(text);
-    }
-    let (decoded, _, had_errors) = encoding_rs::GB18030.decode(&bytes);
-    if had_errors {
-        return None;
-    }
-    Some(decoded.into_owned())
-}
-
 fn read_lrc_text(path: &std::path::Path) -> Option<String> {
-    read_text_file_decoded(path)
-}
-
-/// 同步读取本地曲目的已有歌词（DB 手动/自动缓存 → 同目录 .lrc → 音频内嵌标签，不联网）。
-/// 供 monitor 在托盘挂起期预载续播本地曲目时直接刷新任务栏与桌面歌词。
-pub(crate) fn load_local_lyrics_sync(
-    conn: &rusqlite::Connection,
-    track_id: i64,
-    path: &str,
-) -> Option<LyricsPayload> {
-    let tid = track_id.to_string();
-    if let Some(json) = db::get_lyrics_cache(conn, "local_manual", &tid) {
-        if let Ok(p) = serde_json::from_str::<LyricsPayload>(&json) {
-            if !p.lines.is_empty() {
-                return Some(p);
-            }
-        }
-    }
-    if let Some((_, lrc_opt, _, _, _)) = db::get_track_lyric_info(conn, track_id) {
-        if let Some(lrc_path) = lrc_opt {
-            if let Some(text) = read_lrc_text(std::path::Path::new(&lrc_path)) {
-                let p = lyrics::parse(&text);
-                if !p.lines.is_empty() {
-                    return Some(LyricsPayload::new(p.synced, p.lines));
-                }
-            }
-        }
-    }
-    let sidecar = std::path::Path::new(path).with_extension("lrc");
-    if sidecar.exists() {
-        if let Some(text) = read_lrc_text(&sidecar) {
-            let p = lyrics::parse(&text);
-            if !p.lines.is_empty() {
-                return Some(LyricsPayload::new(p.synced, p.lines));
-            }
-        }
-    }
-    if let Ok(tagged) = lofty::read_from_path(path) {
-        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
-            if let Some(text) = tag.get_string(&lofty::tag::ItemKey::Lyrics) {
-                let p = lyrics::parse(text);
-                if !p.lines.is_empty() {
-                    return Some(LyricsPayload::new(p.synced, p.lines));
-                }
-            }
-        }
-    }
-    if let Some(json) = db::get_lyrics_cache(conn, "local_auto", &tid) {
-        if let Ok(p) = serde_json::from_str::<LyricsPayload>(&json) {
-            if !p.lines.is_empty() {
-                return Some(p);
-            }
-        }
-    }
-    None
+    crate::fs_util::read_text_file_decoded(path)
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -304,10 +230,10 @@ fn fetch_candidate_lyric_blocking(
         }
         "qq" => {
             let st = app.state::<AppState>();
-            let has_login = super::qq::load_qq_session(&st).is_some();
+            let has_login = crate::provider_auth::load_qq_session(&st).is_some();
             if has_login {
                 if let Ok(Some((enhanced, trans))) =
-                    super::qq::qq_with_auto_refresh(app, |musicid, musickey| {
+                    crate::provider_auth::qq_with_auto_refresh(app, |musicid, musickey| {
                         crate::qq::lyric_qrc(rid, musicid, musickey)
                     })
                 {
@@ -387,7 +313,7 @@ fn payload_to_lrc(payload: &LyricsPayload) -> String {
 }
 
 fn netease_cookie_opt(_state: &State<'_, AppState>) -> Option<String> {
-    crate::credentials::get("netease_music_u").filter(|s| !s.is_empty())
+    crate::provider_auth::netease_cookie()
 }
 
 // ---------- 歌词命令 ----------
@@ -406,7 +332,7 @@ pub async fn get_lyrics(
         let manual = db::get_lyrics_cache(&conn, "local_manual", &tid);
         let auto = db::get_lyrics_cache(&conn, "local_auto", &tid);
         drop(conn);
-        let music_u = crate::credentials::get("netease_music_u").filter(|s| !s.is_empty());
+        let music_u = crate::provider_auth::netease_cookie();
         (path, lrc, title, artist, dur_sec, manual, auto, music_u)
     };
 

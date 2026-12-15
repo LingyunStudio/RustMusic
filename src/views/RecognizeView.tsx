@@ -25,8 +25,7 @@ import { api, listenEvent } from "../api";
 import CoverImg from "../components/CoverImg";
 import ViewShell from "../components/ViewShell";
 import { useI18n } from "../i18n";
-import { useStore } from "../store";
-import { capOnlineCache, pinnedIdsOf } from "../store/onlineCache";
+import { capOnlineCache, pinnedIdsOf, useStore } from "../store";
 import type {
   KgSong,
   NeteaseTrack,
@@ -37,8 +36,8 @@ import type {
   RecognizeTickEvent,
 } from "../types";
 import { fmtTime } from "../utils";
-import { PlaylistPickerModal } from "./online/PlaylistPickerModal";
-import { loadSearchHistory, qqCover, searchHistoryKeyOf, type OnlineRow } from "./online/shared";
+import { PlaylistPickerModal } from "../components/PlaylistPickerModal";
+import { loadSearchHistory, qqCover, searchHistoryKeyOf, type OnlineRow } from "../utils/online";
 
 const HISTORY_KEY = "rustmusic.recognizeHistory";
 const SOURCES_PREF_KEY = "rustmusic.recognizeSources";

@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::io::Read;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -74,7 +73,7 @@ fn run(app: AppHandle, rx: Receiver<SmtcMsg>, tx: Sender<SmtcMsg>) {
             _ => return,
         };
         // 统一走 media_control：WebView 挂起（托盘隐藏）时先唤醒再转发
-        crate::tray::media_control(&ev_app, action, value);
+        crate::media_control::dispatch(&ev_app, action, value);
     };
 
     let config = PlatformConfig {
@@ -206,28 +205,13 @@ fn cover_inflight() -> &'static Mutex<HashSet<String>> {
     S.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn cover_cache_key(url: &str) -> String {
-    if !url.contains("/rest/getCoverArt") {
-        return url.to_string();
-    }
-    let Some((base, query)) = url.split_once('?') else {
-        return url.to_string();
-    };
-    let mut kept: Vec<&str> = query
-        .split('&')
-        .filter(|kv| !kv.starts_with("s=") && !kv.starts_with("t="))
-        .collect();
-    kept.sort_unstable();
-    format!("{base}?{}", kept.join("&"))
-}
-
-/// 下载远程封面到本地缓存目录，返回落盘路径
+/// 下载远程封面到本地缓存目录，返回落盘路径（复用共享 `crate::cover` 逻辑）
 fn download_cover(p: &str, app: &AppHandle) -> Option<std::path::PathBuf> {
     let st = app.try_state::<crate::AppState>()?;
     let dir = st.app_data.join("covers").join("smtc");
     let _ = std::fs::create_dir_all(&dir);
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    cover_cache_key(p).hash(&mut h);
+    crate::cover::cover_cache_key(p).hash(&mut h);
     let ext = if p.to_lowercase().contains(".png") {
         "png"
     } else {
@@ -236,52 +220,14 @@ fn download_cover(p: &str, app: &AppHandle) -> Option<std::path::PathBuf> {
     let dest = dir.join(format!("{:016x}.{ext}", h.finish()));
     let missing = !dest.exists() || dest.metadata().map(|m| m.len() == 0).unwrap_or(true);
     if missing {
-        let resolved_url = if let Some(cover_id) = p.strip_prefix("nd-cover://") {
-            let (server, username) = {
-                let conn = st.db.lock();
-                (
-                    crate::db::get_setting(&conn, "navidrome_server").unwrap_or_default(),
-                    crate::db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
-                )
-            };
-            if server.is_empty() {
-                return None;
-            }
-            crate::navidrome::resolve_cover_url(&server, &username, cover_id).ok()?
-        } else {
-            p.to_string()
-        };
-        let is_nd = p.starts_with("nd-cover://") || resolved_url.contains("/rest/getCoverArt");
-        let resp = if is_nd {
-            crate::net::call_direct_then_proxy(
-                &resolved_url,
-                Duration::from_secs(10),
-                |agent| {
-                    agent
-                        .get(&resolved_url)
-                        .set("User-Agent", "Mozilla/5.0")
-                        .timeout(Duration::from_secs(10))
-                        .call()
-                },
-            )
-            .ok()?
-        } else {
-            let mut req = crate::net::shared_agent()
-                .get(&resolved_url)
-                .set("User-Agent", "Mozilla/5.0")
-                .timeout(Duration::from_secs(10));
-            if resolved_url.contains("hdslb.com") || resolved_url.contains("bilibili.com") {
-                req = req.set("Referer", "https://www.bilibili.com/");
-            } else if resolved_url.contains("gtimg.cn") || resolved_url.contains("qq.com") {
-                req = req.set("Referer", "https://y.qq.com/");
-            }
-            req.call().ok()?
-        };
-        let mut data = Vec::new();
-        resp.into_reader()
-            .take(2 * 1024 * 1024)
-            .read_to_end(&mut data)
-            .ok()?;
+        let resolved_url = crate::cover::resolve_cover_url_if_nd(&st, p).ok()?;
+        let data = crate::cover::fetch_remote_cover_bytes(
+            p,
+            &resolved_url,
+            2 * 1024 * 1024,
+            "Mozilla/5.0",
+        )
+        .ok()?;
         if data.is_empty() {
             return None;
         }
@@ -305,7 +251,7 @@ fn cover_uri(p: &str, app: &AppHandle, refresh: Sender<SmtcMsg>) -> Option<Strin
     // 远程封面：SMTC 线程内绝不联网（首次在线曲目会阻塞本线程最长 ~15s，
     // 期间进度刷新与媒体键事件全部卡死）。缓存命中直接用；未命中交给
     // 后台线程下载，完成后发 RefreshCover 重刷元数据补上封面
-    let cache_key = cover_cache_key(p);
+    let cache_key = crate::cover::cover_cache_key(p);
     if let Some(hit) = cover_cache().lock().unwrap().get(&cache_key) {
         if hit.exists() {
             return hit.to_str().map(file_uri);

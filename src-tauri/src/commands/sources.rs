@@ -7,7 +7,6 @@ use crate::engine::TrackInfo;
 use crate::models::SourceItem;
 use crate::AppState;
 
-use super::bilibili::spawn_bili_lyric_warmup;
 use super::engine_clone;
 // ---------- 在线音源 ----------
 
@@ -68,13 +67,13 @@ fn play_source_task(app: &AppHandle, id: i64) -> Result<(), String> {
             .filter(|u| crate::bilibili::looks_like_bili(u))
     };
     if let Some(url) = bili_input {
-        let cookies = super::bilibili::bili_cookies_opt(&state);
+        let cookies = crate::provider_auth::bili_cookies_opt();
         if let Some((audio_url, info)) =
             crate::bilibili::resolve_with_cookies(&url, cookies.as_ref())?
         {
             // 字幕与音频并行预取：开播时歌词缓存已就绪
             if let Some(rid) = info.qid.clone() {
-                spawn_bili_lyric_warmup(&state, rid);
+                crate::bilibili::spawn_lyric_warmup(rid);
             }
             // 记录最近播放（rid 与我喜欢/播放列表条目一致：BVxxx-cid）
             {

@@ -7,7 +7,7 @@ import { useStore } from "../../store";
 import { useI18n } from "../../i18n";
 import { fmtTime } from "../../utils";
 import CoverImg from "../../components/CoverImg";
-import type { OnlineRow } from "./shared";
+import type { OnlineRow } from "../../utils/online";
 
 function TrackRowItemInner({
   row: t,

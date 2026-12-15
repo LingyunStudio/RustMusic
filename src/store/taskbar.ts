@@ -3,8 +3,8 @@
 //! 与菜单栏歌词（Linux）/悬浮歌词窗口相互独立，可单独开启。
 //! 窗口常驻本进程：应用退出即销毁，无需菜单栏方案的心跳/过期协议。
 import { api } from "../api";
+import { resolveCurrentLyricText } from "../utils/lyrics";
 import type { Store } from "./contract";
-import { lineText } from "./menubar";
 
 const LS_KEY = "rustmusic.dlyricsTaskbar";
 const LS_KEY_COLOR = "rustmusic.dlyricsTaskbarColor";
@@ -36,7 +36,7 @@ export function syncTaskbarLyrics(
     void api.dlyricsTaskbarSetLines(lines).catch(() => {});
     lastText = null; // 行数据已换，下面的当前行推送立即生效
   }
-  const text = lineText(s);
+  const text = resolveCurrentLyricText(s);
   if (text === lastText) return;
   lastText = text;
   void api.dlyricsTaskbarLine(text, color).catch(() => {});

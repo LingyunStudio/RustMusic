@@ -20,7 +20,7 @@ import type {
   OnlinePlaylistItem,
 } from "../../types";
 import { fmtTime } from "../../utils";
-import { fmtPlayCount, type OnlineRow, type Source } from "./shared";
+import { fmtPlayCount, type OnlineRow, type Source } from "../../utils/online";
 
 export interface LyricResultRow {
   row: OnlineRow;

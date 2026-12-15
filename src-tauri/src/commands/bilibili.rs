@@ -93,68 +93,6 @@ pub async fn bilibili_logout(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
-/// 拉取并缓存 B 站字幕歌词（bilibili_lyric 命令与预热线程共用）。
-/// 字幕内容稳定：进程内缓存，避免每次播放重复拉取。
-/// （原文件此处误挂了一个未注册的 #[tauri::command]，已随拆分清理）
-fn bili_lyric_fetch(
-    rid: &str,
-    sessdata: &str,
-    buvid3: &str,
-) -> Result<crate::models::LyricsPayload, String> {
-    // 缓存有上限：单条字幕含全部歌词文本，只增不减会无限膨胀（FIFO 淘汰）
-    const CACHE_CAP: usize = 128;
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<(
-            std::collections::HashMap<String, crate::models::LyricsPayload>,
-            Vec<String>,
-        )>,
-    > = std::sync::OnceLock::new();
-    let cache =
-        CACHE.get_or_init(|| std::sync::Mutex::new((std::collections::HashMap::new(), Vec::new())));
-    if let Some(hit) = cache.lock().ok().and_then(|g| g.0.get(rid).cloned()) {
-        return Ok(hit);
-    }
-    let (bvid, cid) = crate::bilibili::parse_rid(rid)?;
-    let c = if sessdata.is_empty() {
-        None
-    } else {
-        Some(crate::bilibili::BiliCookies {
-            sessdata: sessdata.to_string(),
-            buvid3: buvid3.to_string(),
-        })
-    };
-    let payload = crate::bilibili::subtitle_lyrics(&bvid, &cid.to_string(), c.as_ref())?
-        .unwrap_or(crate::models::LyricsPayload::new(false, vec![]));
-    let mut payload = payload;
-    if !payload.lines.is_empty() {
-        payload.source = Some("字幕 B站".into());
-    }
-    if !payload.lines.is_empty() {
-        if let Ok(mut g) = cache.lock() {
-            let (m, order) = &mut *g;
-            if !order.contains(&rid.to_string()) {
-                order.push(rid.to_string());
-                while order.len() > CACHE_CAP {
-                    let oldest = order.remove(0);
-                    m.remove(&oldest);
-                }
-            }
-            m.insert(rid.to_string(), payload.clone());
-        }
-    }
-    Ok(payload)
-}
-
-/// 播放前后台预取字幕（与音频下载并行）：开播时歌词缓存已就绪，秒出。
-/// 失败静默——播放不受影响，前端随后请求时再重试。
-pub(crate) fn spawn_bili_lyric_warmup(_state: &State<'_, AppState>, rid: String) {
-    std::thread::spawn(move || {
-        let sessdata = crate::credentials::get("bili_sessdata").unwrap_or_default();
-        let buvid3 = crate::credentials::get("bili_buvid3").unwrap_or_default();
-        let _ = bili_lyric_fetch(&rid, &sessdata, &buvid3);
-    });
-}
-
 /// B 站字幕歌词：rid = "BVxxx-cid"。字幕列表需登录（SESSDATA），
 /// 未登录返回无歌词（字幕接口匿名一律为空列表）。
 #[tauri::command]
@@ -162,33 +100,16 @@ pub async fn bilibili_lyric(rid: String) -> Result<crate::models::LyricsPayload,
     super::blocking(move || {
         let sessdata = crate::credentials::get("bili_sessdata").unwrap_or_default();
         let buvid3 = crate::credentials::get("bili_buvid3").unwrap_or_default();
-        bili_lyric_fetch(&rid, &sessdata, &buvid3)
+        crate::bilibili::cached_lyric_fetch(&rid, &sessdata, &buvid3)
     })
     .await
 }
 
 // ---------- B 站 UP 主空间 ----------
 
-/// 阻塞线程内取 B 站 cookie：有 SESSDATA 用登录态；未登录也带 buvid3 指纹降风控。
-/// 注：`login_buvid3()` 缓存未命中时会发同步 HTTP，必须在 `super::blocking` 内调用。
-fn bili_cookies_opt_blocking() -> Option<crate::bilibili::BiliCookies> {
-    let sessdata = crate::credentials::get("bili_sessdata").unwrap_or_default();
-    let buvid3 = crate::credentials::get("bili_buvid3").unwrap_or_default();
-    if sessdata.is_empty() && buvid3.is_empty() {
-        return Some(crate::bilibili::BiliCookies {
-            sessdata: String::new(),
-            buvid3: crate::bilibili::login_buvid3(),
-        });
-    }
-    Some(crate::bilibili::BiliCookies { sessdata, buvid3 })
-}
-
-/// 兼容外部调用（download.rs 等已在阻塞线程中）
-pub(crate) fn bili_cookies_opt(
-    _state: &State<'_, AppState>,
-) -> Option<crate::bilibili::BiliCookies> {
-    bili_cookies_opt_blocking()
-}
+use crate::provider_auth::{
+    bili_cookies_opt as bili_cookies_opt_blocking, bili_cookies_req as bili_cookies_req_blocking,
+};
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -322,22 +243,6 @@ pub async fn bilibili_space_more(
         "hasMore": has_more,
         "items": space_items(rows, &name),
     }))
-}
-
-/// 需要登录态的 B 站调用（必须在阻塞线程内调用）：取出 SESSDATA cookie，未登录报错
-fn bili_cookies_req_blocking() -> Result<crate::bilibili::BiliCookies, String> {
-    let c = bili_cookies_opt_blocking().unwrap_or(crate::bilibili::BiliCookies {
-        sessdata: String::new(),
-        buvid3: String::new(),
-    });
-    if c.sessdata.is_empty() {
-        return Err(crate::i18n::pick(
-            "请先扫码登录 B 站账号",
-            "Please scan the QR code to sign in to Bilibili first",
-        )
-        .into());
-    }
-    Ok(c)
 }
 
 /// 登录用户创建的收藏夹列表（需 B 站登录；私密收藏夹一并可见）
@@ -484,10 +389,10 @@ fn bilibili_play_task(app: &AppHandle, track: BiliPlayReq) -> Result<(), String>
     let (bvid, cid) = crate::bilibili::parse_rid(&track.rid)?;
     // 登录态取流：大会员专稿/付费音频与更高音质；未登录时 cookies 无 SESSDATA，
     // fetch_audio 内部自动走匿名通道
-    let c = bili_cookies_opt(&state);
+    let c = bili_cookies_opt_blocking();
     let (audio_url, quality) = crate::bilibili::audio_stream(&bvid, cid, c.as_ref())?;
     // 字幕与音频并行预取：开播时歌词缓存已就绪
-    spawn_bili_lyric_warmup(&state, track.rid.clone());
+    crate::bilibili::spawn_lyric_warmup(track.rid.clone());
     let info = TrackInfo {
         id: None,
         kind: "bilibili".into(),

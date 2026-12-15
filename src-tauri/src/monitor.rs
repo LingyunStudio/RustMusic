@@ -1,66 +1,11 @@
 //! 后台监控循环：播放进度事件推送 / SMTC 同步 / 自然播完检测 / 输出设备热切换监听。
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::webview_suspend::{resume_main_webview, schedule_resuspend};
+use crate::webview_suspend::emit_to_frontend;
 use crate::AppState;
 
-/// 发送需要前端主窗口处理的事件。挂起中可丢的事件（如进度帧）直接跳过；
-/// 必须处理的事件（如“播完自动切歌”/全局热键）入确定性唤醒队列并唤醒 WebView，
-/// 由前端在 webview://resumed 完成状态对齐后通过 drain_wake_events 顺序消费，
-/// 彻底消除旧版 180ms/400ms 固定延迟在磁盘换入较慢时的丢事件竞态。
-pub(crate) fn emit_to_frontend(
-    app: &AppHandle,
-    event: &str,
-    payload: serde_json::Value,
-    wake: bool,
-) {
-    let state = app.state::<AppState>();
-    let suspended = state.webview_suspended.load(Ordering::SeqCst);
-    if !suspended {
-        let _ = app.emit_to("main", event, payload);
-        // 窗口仍在托盘隐藏态（刚被前一个事件短暂唤醒）时，有新关键事件需顺延挂起倒计时
-        if wake {
-            let hidden = app
-                .get_webview_window("main")
-                .map(|w| !w.is_visible().unwrap_or(true))
-                .unwrap_or(false);
-            if hidden {
-                schedule_resuspend(app);
-            }
-        }
-        return;
-    }
-    if !wake {
-        return;
-    }
-    crate::webview_suspend::enqueue_wake_event(
-        &mut state.pending_wake_events.lock(),
-        event.to_string(),
-        payload,
-    );
-    resume_main_webview(app, true);
-    // 兜底安全网：若极端情况下前端未在 1.5s 内拉走队列（如页面刚重载），主动冲刷并安排重挂起
-    let app2 = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(1500));
-        if let Some(st) = app2.try_state::<AppState>() {
-            let leftover: Vec<(String, serde_json::Value)> = {
-                let mut q = st.pending_wake_events.lock();
-                if q.is_empty() {
-                    return;
-                }
-                q.drain(..).collect()
-            };
-            for (ev, pl) in leftover {
-                let _ = app2.emit_to("main", &ev, pl);
-            }
-            schedule_resuspend(&app2);
-        }
-    });
-}
 /// 监听系统默认输出设备变化（耳机插入/拔出、切换默认设备）：
 /// 用户未固定设备时自动重建输出流跟到新默认设备，并通知前端刷新设置页。
 /// cpal/Windows 无设备变更回调，用轮询实现（2s 间隔，仅查名字开销可忽略）。
@@ -239,7 +184,7 @@ pub(crate) fn monitor(app: AppHandle) {
                             let conn = st.db.lock();
                             crate::db::record_play(&conn, tid);
                             st.library_rev.fetch_add(1, Ordering::Relaxed);
-                            crate::commands::load_local_lyrics_sync(&conn, tid, &preload_path)
+                            crate::lyrics::load_local_lyrics_sync(&conn, tid, &preload_path)
                         } else if let Some(ref rid) = preload_online_rid {
                             let st = app.state::<AppState>();
                             let conn = st.db.lock();

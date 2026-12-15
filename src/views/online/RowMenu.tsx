@@ -5,7 +5,7 @@ import { Heart, Play } from "lucide-react";
 import { useStore } from "../../store";
 import { useI18n } from "../../i18n";
 import { clampMenuPos } from "../../utils";
-import type { OnlineRow } from "./shared";
+import type { OnlineRow } from "../../utils/online";
 
 export function RowMenu({
   menu,

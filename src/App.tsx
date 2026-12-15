@@ -16,7 +16,7 @@ const NowPlaying = lazy(() => import("./components/NowPlaying"));
 const PlaylistDetail = lazy(() => import("./views/PlaylistDetail"));
 const SourcesView = lazy(() => import("./views/SourcesView"));
 const SettingsView = lazy(() => import("./views/SettingsView"));
-const OnlineLibraryView = lazy(() => import("./views/NeteaseView"));
+const OnlineLibraryView = lazy(() => import("./views/OnlineLibraryView"));
 const RecognizeView = lazy(() => import("./views/RecognizeView"));
 const ArtistAlbumView = lazy(() => import("./views/ArtistAlbumView"));
 const QuickSearchModal = lazy(() => import("./components/QuickSearchModal"));

@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 use parking_lot::RwLock;
 
+/// 通用桌面浏览器 User-Agent（供下载/封面/通用直连请求共用，避免跨平台模块互借常量）
+pub const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
 static SHARED_AGENT: RwLock<Option<ureq::Agent>> = RwLock::new(None);
 /// 曾通过系统代理才连通的公网主机（如海外 Navidrome），后续直接优先走代理避免重复等直连超时；
 /// 若代理失效或关闭则自动移出并回退直连。

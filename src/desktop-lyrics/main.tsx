@@ -10,7 +10,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { LyricLine } from "../types";
-import { estimateLyricWidth, lyricLineProgress } from "../utils";
+import { estimateLyricWidth, findActiveLyricIndex, lyricLineProgress } from "../utils";
 import { initI18n, useI18n } from "../i18n";
 import { initTheme } from "../theme";
 import { PLATFORM } from "../platform";
@@ -75,22 +75,6 @@ const DEBUG_HOVER = (() => {
 async function mediaControl(action: string) {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("dlyrics_media_control", { action });
-}
-
-function findActiveLyricIdx(lines: LyricLine[], lyricPos: number): number {
-  let lo = 0;
-  let hi = lines.length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if ((lines[mid].timeMs ?? 0) <= lyricPos) {
-      ans = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans;
 }
 
 function DesktopLyrics() {
@@ -389,7 +373,7 @@ function DesktopLyrics() {
     const posNow = dur > 0 ? Math.min(rawPos, dur) : rawPos;
     const lyricPos = Math.max(0, posNow + offsetRef.current);
 
-    const nextIdx = syncedRef.current && lines.length ? findActiveLyricIdx(lines, lyricPos) : -1;
+    const nextIdx = syncedRef.current && lines.length ? findActiveLyricIndex(lines, lyricPos) : -1;
     if (nextIdx !== activeIdxRef.current) {
       activeIdxRef.current = nextIdx;
       lastFillRatioRef.current = -1;

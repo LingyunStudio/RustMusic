@@ -204,17 +204,6 @@ pub async fn set_auto_update(state: State<'_, AppState>, enabled: bool) -> Resul
     Ok(())
 }
 /// 解析当前生效的缓存根目录：用户设置了 `cache_dir` 且非空则用之，否则回落默认 `app_data`
-pub(crate) fn resolve_cache_root(state: &AppState) -> std::path::PathBuf {
-    let custom = {
-        let conn = state.db.lock();
-        db::get_setting(&conn, "cache_dir").filter(|s| !s.trim().is_empty())
-    };
-    match custom {
-        Some(dir) => std::path::PathBuf::from(dir),
-        None => state.app_data.clone(),
-    }
-}
-
 /// 路径等值比较（Windows 不区分大小写且统一反斜杠；macOS/Linux 优先 canonicalize）
 fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
     let ca = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
@@ -350,7 +339,7 @@ pub async fn set_cache_dir(
     use tauri::Manager;
 
     let default_root = state.app_data.clone();
-    let old_root = resolve_cache_root(&state);
+    let old_root = state.cache_root();
     let trimmed = dir.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let (new_root, is_custom) = match trimmed {
         Some(ref s) => {
@@ -444,7 +433,7 @@ pub async fn set_cache_dir(
 #[tauri::command]
 pub async fn clear_cache(state: State<'_, AppState>) -> Result<u32, String> {
     let eng = engine_clone(&state);
-    let cover_dir = resolve_cache_root(&state).join("cover-cache");
+    let cover_dir = state.cache_root().join("cover-cache");
     let smtc_dir = state.app_data.join("covers").join("smtc");
     super::blocking(move || {
         let mut n = eng.clear_cache();
@@ -468,7 +457,7 @@ pub async fn clear_cache(state: State<'_, AppState>) -> Result<u32, String> {
 #[tauri::command]
 pub async fn cache_stats(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let eng = engine_clone(&state);
-    let cover_dir = resolve_cache_root(&state).join("cover-cache");
+    let cover_dir = state.cache_root().join("cover-cache");
     super::blocking(move || {
         let (mut bytes, mut files) = eng.cache_usage();
         if let Ok(rd) = std::fs::read_dir(&cover_dir) {

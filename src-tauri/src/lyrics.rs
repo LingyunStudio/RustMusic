@@ -476,6 +476,61 @@ fn parse_time_tag(tag: &str) -> Option<u64> {
     Some((minutes as f64 * 60_000.0 + secs * 1000.0).round() as u64)
 }
 
+/// 同步读取本地曲目的已有歌词（DB 手动/自动缓存 → 同目录 `.lrc` → 音频内嵌标签，不联网）。
+/// 供 `monitor` 与 `commands::lyrics` 共享，避免基础设施层反向调用命令层。
+pub(crate) fn load_local_lyrics_sync(
+    conn: &rusqlite::Connection,
+    track_id: i64,
+    path: &str,
+) -> Option<crate::models::LyricsPayload> {
+    use lofty::prelude::*;
+    let tid = track_id.to_string();
+    if let Some(json) = crate::db::get_lyrics_cache(conn, "local_manual", &tid) {
+        if let Ok(p) = serde_json::from_str::<crate::models::LyricsPayload>(&json) {
+            if !p.lines.is_empty() {
+                return Some(p);
+            }
+        }
+    }
+    if let Some((_, lrc_opt, _, _, _)) = crate::db::get_track_lyric_info(conn, track_id) {
+        if let Some(lrc_path) = lrc_opt {
+            if let Some(text) = crate::fs_util::read_text_file_decoded(std::path::Path::new(&lrc_path)) {
+                let p = parse(&text);
+                if !p.lines.is_empty() {
+                    return Some(crate::models::LyricsPayload::new(p.synced, p.lines));
+                }
+            }
+        }
+    }
+    let sidecar = std::path::Path::new(path).with_extension("lrc");
+    if sidecar.exists() {
+        if let Some(text) = crate::fs_util::read_text_file_decoded(&sidecar) {
+            let p = parse(&text);
+            if !p.lines.is_empty() {
+                return Some(crate::models::LyricsPayload::new(p.synced, p.lines));
+            }
+        }
+    }
+    if let Ok(tagged) = lofty::read_from_path(path) {
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            if let Some(text) = tag.get_string(&lofty::tag::ItemKey::Lyrics) {
+                let p = parse(text);
+                if !p.lines.is_empty() {
+                    return Some(crate::models::LyricsPayload::new(p.synced, p.lines));
+                }
+            }
+        }
+    }
+    if let Some(json) = crate::db::get_lyrics_cache(conn, "local_auto", &tid) {
+        if let Ok(p) = serde_json::from_str::<crate::models::LyricsPayload>(&json) {
+            if !p.lines.is_empty() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

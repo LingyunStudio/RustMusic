@@ -55,52 +55,7 @@ pub struct KgPlayReq {
     pub super_hash: String,
 }
 
-/// 酷狗登录凭证（token + userid），未登录为空串
-fn kg_credential(state: &State<AppState>) -> (String, String) {
-    let conn = state.db.lock();
-    (
-        crate::credentials::get("kg_token").unwrap_or_default(),
-        db::get_setting(&conn, "kg_userid").unwrap_or_default(),
-    )
-}
-
-/// 调用酷狗接口前的统一准备：注入登录账号与持久化的注册 dfid。
-/// dfid 缺失时（首次）触发设备注册并持久化——匿名随机 dfid 会被风控拦截。
-pub(crate) fn kg_prepare(state: &State<AppState>) -> (String, String) {
-    let (token, userid) = kg_credential(state);
-    crate::kugou::set_account(&token, &userid);
-    // mid 与 dfid 服务端绑定校验，必须成对持久化、成对注入
-    let (mid, dfid) = {
-        let conn = state.db.lock();
-        (
-            db::get_setting(&conn, "kg_mid").unwrap_or_default(),
-            db::get_setting(&conn, "kg_dfid").unwrap_or_default(),
-        )
-    };
-    if mid.is_empty() || dfid.is_empty() {
-        // 进程内可能已有可用 pair（gateway 请求路径触发过注册）：同步落库
-        let cached = crate::kugou::current_dfid();
-        if !cached.is_empty() {
-            let m = crate::kugou::current_mid();
-            let conn = state.db.lock();
-            db::set_setting(&conn, "kg_mid", &m);
-            db::set_setting(&conn, "kg_dfid", &cached);
-        } else {
-            match crate::kugou::register_dev() {
-                Ok(d) => {
-                    let m = crate::kugou::current_mid();
-                    let conn = state.db.lock();
-                    db::set_setting(&conn, "kg_mid", &m);
-                    db::set_setting(&conn, "kg_dfid", &d);
-                }
-                Err(e) => eprintln!("[kugou] register_dev 失败: {e}"),
-            }
-        }
-    } else {
-        crate::kugou::set_device(&mid, &dfid);
-    }
-    (token, userid)
-}
+use crate::provider_auth::kg_prepare;
 
 #[tauri::command]
 pub async fn kugou_search(keyword: String, page: Option<i64>) -> Result<serde_json::Value, String> {
@@ -450,10 +405,10 @@ pub async fn kugou_import_playlist(
         } else {
             crate::kugou::playlist_tracks(&remote_pid)?
         };
-        let rows: Vec<super::playlists::OnlineTrackRow> = songs
+        let rows: Vec<db::OnlineTrackRow> = songs
             .songs
             .iter()
-            .map(|t| super::playlists::OnlineTrackRow {
+            .map(|t| db::OnlineTrackRow {
                 rid: t.id.clone(),
                 title: t.name.clone(),
                 artist: t.singer.clone(),
@@ -466,7 +421,7 @@ pub async fn kugou_import_playlist(
             .collect();
         let (list_id, added) = {
             let conn = state.db.lock();
-            super::playlists::import_online_tracks(&conn, "kugou", &remote_pid, &name, &rows)?
+            db::import_online_tracks(&conn, "kugou", &remote_pid, &name, &rows)?
         };
         Ok((list_id, added))
     })

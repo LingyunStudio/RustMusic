@@ -7,106 +7,6 @@ use crate::models::Playlist;
 use crate::AppState;
 // ---------- 播放列表 ----------
 
-/// 在线歌单导入的归一化条目（各平台曲目 → 此结构 → 统一入库）
-pub(crate) struct OnlineTrackRow {
-    pub rid: String,
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    pub cover: String,
-    pub duration_ms: i64,
-    /// QQ 存 media_mid；酷狗存 album_audio_id 字符串（恢复播放时带全取链参数）
-    pub media_mid: String,
-    pub vip: bool,
-}
-
-/// 在线歌单导入的公共入库流程：按远程 id 查找/创建本地歌单 → 单事务内
-/// 批量 upsert 在线条目并追加（已存在的去重跳过），返回 (歌单 id, 本次新增条数)。
-/// 事务 + position 起始值只查一次：逐条 `MAX(position)+1` 无法走索引，
-/// 千首歌单导入曾是 O(n²) 的独立自动提交
-pub(crate) fn import_online_tracks(
-    conn: &rusqlite::Connection,
-    kind: &str,
-    remote_pid: &str,
-    name: &str,
-    tracks: &[OnlineTrackRow],
-) -> Result<(i64, i64), String> {
-    let pid = match db::find_playlist_by_remote(conn, kind, remote_pid, name) {
-        Some(id) => id,
-        None => db::create_playlist(conn, name)?,
-    };
-    db::set_playlist_remote(conn, pid, kind, remote_pid);
-    // 记录原始导入名：改名后重导入仍能认出（配合 remote id 兜底）
-    db::set_playlist_origin(conn, pid, name);
-    if tracks.is_empty() {
-        return Ok((pid, 0));
-    }
-    match conn.unchecked_transaction() {
-        Ok(tx) => {
-            for t in tracks {
-                db::upsert_online_track(
-                    &tx,
-                    kind,
-                    &t.rid,
-                    &t.title,
-                    &t.artist,
-                    &t.album,
-                    &t.cover,
-                    t.duration_ms,
-                    &t.media_mid,
-                    t.vip,
-                );
-            }
-            let mut pos: i64 = tx
-                .query_row(
-                    "SELECT COALESCE(MAX(position), 0) FROM playlist_tracks WHERE playlist_id = ?1",
-                    rusqlite::params![pid],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
-            let mut added = 0i64;
-            for t in tracks {
-                pos += 1;
-                let inserted = tx
-                    .execute(
-                        "INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position, kind, online_id)
-                         VALUES(?1, 0, ?2, ?3, ?4)",
-                        rusqlite::params![pid, pos, kind, t.rid],
-                    )
-                    .map(|n| n > 0)
-                    .unwrap_or(false);
-                if inserted {
-                    added += 1;
-                }
-            }
-            tx.commit().map_err(|e| e.to_string())?;
-            Ok((pid, added))
-        }
-        Err(e) => {
-            eprintln!("[playlists] 导入事务开启失败，回退逐条写入: {e}");
-            let mut added = 0i64;
-            for t in tracks {
-                db::upsert_online_track(
-                    conn,
-                    kind,
-                    &t.rid,
-                    &t.title,
-                    &t.artist,
-                    &t.album,
-                    &t.cover,
-                    t.duration_ms,
-                    &t.media_mid,
-                    t.vip,
-                );
-                if db::add_online_to_playlist(conn, pid, kind, &t.rid)? {
-                    added += 1;
-                }
-            }
-            Ok((pid, added))
-        }
-    }
-}
-
 #[tauri::command]
 pub async fn list_playlists(state: State<'_, AppState>) -> Result<Vec<Playlist>, String> {
     let conn = state.db.lock();
@@ -313,7 +213,7 @@ pub async fn import_playlist_m3u(
     }
     let path_for_read = path.clone();
     let text = super::blocking(move || {
-        super::lyrics::read_text_file_decoded(std::path::Path::new(&path_for_read)).ok_or_else(|| {
+        crate::fs_util::read_text_file_decoded(std::path::Path::new(&path_for_read)).ok_or_else(|| {
             crate::i18n::pick(
                 "读取文件失败（既不是 UTF-8 也不是 GB18030 编码）",
                 "Failed to read file (neither UTF-8 nor GB18030 encoded)",

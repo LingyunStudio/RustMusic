@@ -4,7 +4,7 @@ import { ListPlus, Loader2 } from "lucide-react";
 import { useStore } from "../../store";
 import { useI18n } from "../../i18n";
 import Modal from "../../components/Modal";
-import type { Source } from "./shared";
+import type { Source } from "../../utils/online";
 
 export function ImportPlaylistModal({
   open,

@@ -2,21 +2,26 @@
 
 mod bilibili;
 mod commands;
+mod cover;
 mod credentials;
 mod db;
+mod desktop_lyrics;
 mod engine;
 mod eq;
+mod fs_util;
 mod fx;
 mod global_hotkey;
 mod i18n;
 mod kugou;
 mod library;
 mod lyrics;
+mod media_control;
 mod models;
 mod monitor;
 mod navidrome;
 mod net;
 mod netease;
+mod provider_auth;
 mod qq;
 mod qrc;
 mod recognize;
@@ -39,6 +44,7 @@ mod taskbar_lyric;
 #[path = "taskbar_lyric_stub.rs"]
 mod taskbar_lyric;
 mod webview_suspend;
+mod window_geom;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -75,6 +81,20 @@ pub struct AppState {
     pub recent_rev: AtomicU64,
     /// 主窗挂起期间需要前端处理的确定性事件队列（消除 180ms/400ms 固定延迟竞态）
     pub pending_wake_events: Mutex<Vec<(String, serde_json::Value)>>,
+}
+
+impl AppState {
+    /// 解析当前生效的缓存根目录（优先使用用户在设置中指定的 `cache_dir`，否则回落 `app_data`）。
+    pub fn cache_root(&self) -> std::path::PathBuf {
+        let custom = {
+            let conn = self.db.lock();
+            db::get_setting(&conn, "cache_dir").filter(|s| !s.trim().is_empty())
+        };
+        match custom {
+            Some(dir) => std::path::PathBuf::from(dir),
+            None => self.app_data.clone(),
+        }
+    }
 }
 
 /// 是否运行在虚拟机里（VMware/VirtualBox/QEMU/Hyper-V 等常见厂商）。
@@ -132,7 +152,7 @@ fn main() {
             if window.label() == "main" {
                 match event {
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        commands::schedule_persist_main_geom(window.app_handle());
+                        window_geom::schedule_persist_main_geom(window.app_handle());
                     }
                     // 安全网：窗口获得焦点时若仍挂起（外部 ShowWindow 等绕过托盘
                     // 的显示路径），恢复 WebView 并补发状态，避免白屏/冻结界面
@@ -148,17 +168,20 @@ fn main() {
                     }
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         let app = window.app_handle();
-                        commands::persist_main_geom_async(app);
                         let close_to_tray = app
                             .state::<AppState>()
                             .close_to_tray
                             .load(Ordering::Relaxed);
                         if close_to_tray {
+                            window_geom::persist_main_geom_async(app);
                             api.prevent_close();
                             let _ = window.hide();
                             // 隐藏到托盘：挂起 WebView 回收渲染内存（音频不受影响）
                             suspend_main_webview(window.app_handle());
                         } else {
+                            // 真正退出前同步落盘当前主窗/迷你窗及桌面歌词几何，避免异步任务未写完即被 exit 终止
+                            window_geom::persist_current_geom_sync(app);
+                            desktop_lyrics::persist_dlyrics_geom(app);
                             // exit：显式退出——托盘图标存在时默认关闭可能仅移除窗口，
                             // 进程会以无窗口状态残留在托盘
                             api.prevent_close();
@@ -172,7 +195,7 @@ fn main() {
                     // 拖动/缩放即时（防抖）落盘：托盘退出（app.exit）不走
                     // desktop_lyrics_close，不在这里存的话位置记忆会丢
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                        commands::schedule_persist_dlyrics_geom(window.app_handle());
+                        desktop_lyrics::schedule_persist_dlyrics_geom(window.app_handle());
                     }
                     // 系统途径关闭（Alt+F4 等）：存几何、回收桌面歌词并同步主窗口与托盘。
                     // Windows 上直接销毁窗口立刻释放第二 WebView2 渲染进程并在主窗隐藏时裁剪工作集；
@@ -180,7 +203,7 @@ fn main() {
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         let app = window.app_handle();
-                        commands::persist_dlyrics_geom_async(app);
+                        desktop_lyrics::persist_dlyrics_geom_async(app);
                         app.state::<AppState>()
                             .dlyrics_locked
                             .store(false, Ordering::SeqCst);
@@ -259,7 +282,7 @@ fn main() {
 
             let conn = db::init(&app_data.join("library.db"))?;
             // 恢复上次记忆的主窗口位置与尺寸（含多屏边界校验）
-            commands::restore_main_geom(&handle, &conn);
+            window_geom::restore_main_geom(&handle, &conn);
 
             // 存量明文凭据迁移：settings 表 → 系统凭据管理器（成功即清库内残留）
             credentials::migrate_legacy(&conn);
@@ -376,7 +399,7 @@ fn main() {
 
             // QQ 音乐登录态后台保活：musickey 服务端寿命仅约 72h，常驻托盘期间
             // 定期检查并在过半后用 refresh_key/refresh_token 静默换新
-            commands::spawn_qq_keepalive(handle.clone());
+            provider_auth::spawn_qq_keepalive(handle.clone());
 
             // 监控目录实时变更自动监听：外部拷入/删除音频或 .lrc 歌词自动增量入库
             library::spawn_folder_watcher(handle.clone());

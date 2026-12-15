@@ -3,7 +3,7 @@ import { Check, ImagePlus, RefreshCw, X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import Modal from "./Modal";
 import { useI18n } from "../i18n";
-import { useStore } from "../store";
+import { scheduleMemoryTrim, useStore } from "../store";
 import { api } from "../api";
 import {
   activeCustomImage,
@@ -30,7 +30,6 @@ import {
   type CustomSkinSettings,
   type SkinTextTone,
 } from "../skins";
-import { scheduleMemoryTrim } from "../store/util";
 
 /** 皮肤选择弹窗：背景场景缩略卡片网格，即时切换、选中高亮 */
 export default function SkinPicker({

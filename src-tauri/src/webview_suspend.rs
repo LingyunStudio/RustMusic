@@ -593,6 +593,58 @@ pub(crate) fn schedule_resuspend(app: &AppHandle) {
     });
 }
 
+/// 发送需要前端主窗口处理的事件。挂起中可丢的事件（如进度帧）直接跳过；
+/// 必须处理的事件（如“播完自动切歌”/全局热键）入确定性唤醒队列并唤醒 WebView，
+/// 由前端在 `webview://resumed` 完成状态对齐后通过 `drain_wake_events` 顺序消费。
+pub(crate) fn emit_to_frontend(
+    app: &AppHandle,
+    event: &str,
+    payload: serde_json::Value,
+    wake: bool,
+) {
+    let state = app.state::<AppState>();
+    let suspended = state.webview_suspended.load(Ordering::SeqCst);
+    if !suspended {
+        let _ = app.emit_to("main", event, payload);
+        if wake {
+            let hidden = app
+                .get_webview_window("main")
+                .map(|w| !w.is_visible().unwrap_or(true))
+                .unwrap_or(false);
+            if hidden {
+                schedule_resuspend(app);
+            }
+        }
+        return;
+    }
+    if !wake {
+        return;
+    }
+    enqueue_wake_event(
+        &mut state.pending_wake_events.lock(),
+        event.to_string(),
+        payload,
+    );
+    resume_main_webview(app, true);
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        if let Some(st) = app2.try_state::<AppState>() {
+            let leftover: Vec<(String, serde_json::Value)> = {
+                let mut q = st.pending_wake_events.lock();
+                if q.is_empty() {
+                    return;
+                }
+                q.drain(..).collect()
+            };
+            for (ev, pl) in leftover {
+                let _ = app2.emit_to("main", &ev, pl);
+            }
+            schedule_resuspend(&app2);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

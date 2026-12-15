@@ -7,7 +7,7 @@ import { useStore } from "../../store";
 import { useI18n } from "../../i18n";
 import { api } from "../../api";
 import Modal from "../../components/Modal";
-import type { Source } from "./shared";
+import type { Source } from "../../utils/online";
 
 type QrStatus = "loading" | "waiting" | "scanned" | "expired" | "error";
 type QqMode = "qq" | "wx";

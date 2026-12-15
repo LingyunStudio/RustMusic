@@ -1,24 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense } from "react";
 import { ChevronDown, Heart, Maximize2, Mic2, Minimize2, Music4 } from "lucide-react";
 import { useStore } from "../store";
-import { formatLyricSource, useI18n } from "../i18n";
+import { formatLyricSource } from "../i18n";
 import CoverImg from "./CoverImg";
-import { api, coverSrc } from "../api";
+import { useNowPlayingController } from "../hooks/useNowPlayingController";
+import { lyricAdaptiveColors } from "../utils";
 
 const NowPlayingSkeuo = lazy(() => import("./NowPlaying.skeuo"));
 const LyricMatchModal = lazy(() => import("./LyricMatchModal"));
-import { skinUri } from "../skins";
-import {
-  applyLyricFill,
-  clearLyricFill,
-  extractCoverPaletteCached,
-  extractPalette,
-  fetchRemoteCover,
-  getCachedRemoteCover,
-  isRemoteCover,
-  lyricAdaptiveColors,
-  lyricLineProgress,
-} from "../utils";
 
 export default function NowPlaying() {
   const uiTheme = useStore((s) => s.uiTheme);
@@ -33,300 +22,41 @@ export default function NowPlaying() {
 }
 
 function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
-  const { tr } = useI18n();
-  const current = useStore((s) => s.current);
-  const setNowPlayingOpen = useStore((s) => s.setNowPlayingOpen);
-  const fullscreen = useStore((s) => s.fullscreen);
-  const toggleFullscreen = useStore((s) => s.toggleFullscreen);
-  const toggleLike = useStore((s) => s.toggleLike);
-  const lyrics = useStore((s) => s.lyrics);
-  const lyricsLoading = useStore((s) => s.lyricsLoading);
-  const lyricSource = useStore((s) => s.lyrics?.source);
-  const loadLyricsByKey = useStore((s) => s.loadLyricsByKey);
-  const seek = useStore((s) => s.seek);
-  const neteaseLiked = useStore((s) => s.neteaseLiked);
-  const neteaseToggleLike = useStore((s) => s.neteaseToggleLike);
-  const savedOnline = useStore((s) => s.savedOnline);
-  const likedOnline = useStore((s) => s.likedOnline);
-  const recentOnline = useStore((s) => s.recentOnline);
-  const toggleLikeOnline = useStore((s) => s.toggleLikeOnline);
-  const playing = useStore((s) => s.playing);
-  const lyricsShowTrans = useStore((s) => s.lyricsShowTrans);
-  const setLyricsShowTrans = useStore((s) => s.setLyricsShowTrans);
-  const lyricsFontScale = useStore((s) => s.lyricsFontScale);
-  const setLyricsFontScale = useStore((s) => s.setLyricsFontScale);
-  const [matchOpen, setMatchOpen] = useState(false);
+  const {
+    tr,
+    current,
+    setNowPlayingOpen,
+    fullscreen,
+    toggleFullscreen,
+    lyrics,
+    lyricsLoading,
+    lyricSource,
+    seek,
+    playing,
+    lyricsShowTrans,
+    setLyricsShowTrans,
+    lyricsFontScale,
+    setLyricsFontScale,
+    theme,
+    skinUrl,
+    matchOpen,
+    setMatchOpen,
+    scrollRef,
+    lineRefs,
+    renderFrameRef,
+    hasTrans,
+    syncedLines,
+    coverUrl,
+    palette,
+    canLike,
+    isLiked,
+    handleToggleLike,
+  } = useNowPlayingController();
 
-  const anchorRef = useRef({ pos: 0, at: performance.now() });
-  useEffect(() => {
-    const st0 = useStore.getState();
-    anchorRef.current = { pos: st0.pos, at: performance.now() };
-    let lastPos = st0.pos;
-    let lastPlaying = st0.playing;
-    let lastOffset = st0.lyricOffsetMs;
-    return useStore.subscribe((s) => {
-      if (s.pos !== lastPos || s.playing !== lastPlaying || s.lyricOffsetMs !== lastOffset) {
-        anchorRef.current = { pos: s.pos, at: performance.now() };
-        lastPos = s.pos;
-        lastPlaying = s.playing;
-        lastOffset = s.lyricOffsetMs;
-        if (!s.playing) renderFrameRef.current();
-      }
-    });
-  }, []);
-
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const lastActiveRef = useRef(-1);
-  const renderFrameRef = useRef<() => void>(() => {});
-
-  const lyricsKey =
-    current?.kind === "track" && current.id != null
-      ? `track-${current.id}`
-      : current?.kind === "netease" && current.nid != null
-        ? `net-${current.nid}`
-        : current?.kind === "qq" && current.qid != null
-          ? `qq-${current.qid}`
-          : current?.kind === "kugou" && current.kgid != null
-            ? `kug-${current.kgid}`
-            : current?.kind === "bilibili" && current.qid != null
-              ? `bili-${current.qid}`
-              : current?.kind === "navidrome" && current.qid != null
-                ? `nd-${current.qid}`
-                : null;
-
-  useEffect(() => {
-    if (lyricsKey) {
-      loadLyricsByKey(lyricsKey);
-    } else {
-      useStore.setState({ lyrics: null, lyricsFor: null, lyricsLoading: false });
-    }
-  }, [lyricsKey, loadLyricsByKey]);
-
-  const hasTrans = useMemo(
-    () => (lyrics?.lines ?? []).some((l) => l.trans != null && l.trans !== ""),
-    [lyrics]
-  );
-
-  const syncedLines = useMemo(
-    () =>
-      lyrics?.synced
-        ? lyrics.lines
-            .filter((l) => l.timeMs != null)
-            .sort((a, b) => (a.timeMs ?? 0) - (b.timeMs ?? 0))
-        : [],
-    [lyrics]
-  );
-
-  // 先重置旧行样式，再由下方播放驱动 effect 立即高亮当前行（暂停态也不会被误擦除）
-  useEffect(() => {
-    lastActiveRef.current = -1;
-    for (const r of lineRefs.current) {
-      if (!r) continue;
-      r.classList.remove("active");
-      r.style.color = "";
-      r.style.fontSize = "";
-      r.style.fontWeight = "";
-      r.style.opacity = "";
-      r.style.filter = "";
-      r.style.transform = "";
-      clearLyricFill(r);
-    }
-  }, [syncedLines]);
-
-  useEffect(() => {
-    if (!syncedLines.length) return;
-    const tick = () => {
-      const a = anchorRef.current;
-      const st = useStore.getState();
-      const dur = st.dur;
-      const speed = st.speed;
-      const raw = a.pos + (st.playing ? (performance.now() - a.at) * speed : 0);
-      const posNow = dur > 0 ? Math.min(raw, dur) : raw;
-      const lyricPos = Math.max(0, posNow + (st.lyricOffsetMs ?? 0));
-
-      let activeIdx = -1;
-      let lo = 0;
-      let hi = syncedLines.length - 1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if ((syncedLines[mid].timeMs ?? 0) <= lyricPos) {
-          activeIdx = mid;
-          lo = mid + 1;
-        } else {
-          hi = mid - 1;
-        }
-      }
-
-      const prevActive = lastActiveRef.current;
-      if (activeIdx !== prevActive) {
-        // 先读后写：滚动位置在修改 DOM 样式前读取，避免写后即读触发同步回流
-        const cur = lineRefs.current[activeIdx];
-        const container = scrollRef.current;
-        const targetTop =
-          cur && container
-            ? cur.offsetTop - container.clientHeight / 2 + cur.clientHeight / 2
-            : null;
-
-        const prevEl = lineRefs.current[prevActive];
-        if (prevEl) {
-          prevEl.classList.remove("active");
-          prevEl.style.color = "";
-          prevEl.style.fontWeight = "";
-          prevEl.style.opacity = "";
-          prevEl.style.filter = "";
-          prevEl.style.transform = "";
-          clearLyricFill(prevEl);
-        }
-        const el = lineRefs.current[activeIdx];
-        if (el) {
-          el.classList.add("active");
-          el.style.color = "var(--lyric-unsung, var(--ink))";
-          el.style.fontWeight = "800";
-          el.style.opacity = "1";
-          el.style.filter = "none";
-          // 用 GPU 合成 transform: scale 替代修改 fontSize，避免 0.5s 过渡期 30 帧连续回流与逐字布局缓存失效
-          el.style.transform = "scale(1.16)";
-        }
-        // 只更新当前行与旧当前行附近窗口（±9 行），避免百行歌词每次换行全量写 DOM
-        const total = syncedLines.length;
-        const winStart = Math.max(0, Math.min(activeIdx, prevActive >= 0 ? prevActive : activeIdx) - 9);
-        const winEnd = Math.min(total - 1, Math.max(activeIdx, prevActive >= 0 ? prevActive : activeIdx) + 9);
-        for (let i = winStart; i <= winEnd; i++) {
-          const r = lineRefs.current[i];
-          if (!r || i === activeIdx) continue;
-          const dist = Math.abs(i - activeIdx);
-          if (dist > 8) {
-            r.style.opacity = "0.5";
-            r.style.transform = "scale(0.94)";
-            r.style.color = "";
-          } else {
-            r.style.opacity = String(Math.max(0.5, 0.78 - dist * 0.06));
-            r.style.transform = `scale(${Math.max(0.94, 1 - dist * 0.015)})`;
-            r.style.color =
-              i === activeIdx + 1 ? "var(--lyric-next, var(--ink-2))" : "";
-          }
-        }
-        if (container && targetTop != null) {
-          container.scrollTo({ top: targetTop, behavior: "smooth" });
-        }
-        lastActiveRef.current = activeIdx;
-      }
-
-      const el = lineRefs.current[activeIdx];
-      if (el) {
-        const line = syncedLines[activeIdx];
-        const start = line.timeMs ?? 0;
-        const end =
-          activeIdx + 1 < syncedLines.length
-            ? (syncedLines[activeIdx + 1].timeMs ?? start + 5000)
-            : start + 5000;
-        const fill = lyricLineProgress(line, lyricPos, end);
-        applyLyricFill(el, fill);
-      }
-    };
-    renderFrameRef.current = tick;
-    tick();
-    if (!playing) return;
-    let raf = 0;
-    let lastTick = 0;
-    const loop = (now: number) => {
-      raf = 0;
-      if (document.hidden) return;
-      // 封顶 ~60fps：60Hz 屏不丢帧，120/144/240Hz 高刷屏避免 2~4 倍无效逐帧写样式
-      if (now - lastTick >= 14) {
-        lastTick = now;
-        tick();
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    const onVis = () => {
-      if (!document.hidden && !raf) {
-        lastTick = performance.now();
-        tick();
-        raf = requestAnimationFrame(loop);
-      }
-    };
-    document.addEventListener("visibilitychange", onVis);
-    if (!document.hidden) raf = requestAnimationFrame(loop);
-    return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, [syncedLines, playing]);
-
-  const rawCover = current?.cover ?? "";
-  const isRemote = isRemoteCover(rawCover);
-  const [remoteLocal, setRemoteLocal] = useState<string | null>(() =>
-    isRemote && rawCover ? getCachedRemoteCover(rawCover) : null
-  );
-  useEffect(() => {
-    if (!isRemote || !rawCover) {
-      setRemoteLocal(null);
-      return;
-    }
-    const cached = getCachedRemoteCover(rawCover);
-    if (cached) {
-      setRemoteLocal(cached);
-      return;
-    }
-    setRemoteLocal(null);
-    let alive = true;
-    fetchRemoteCover(rawCover, api.fetchCover).then((path) => {
-      if (alive && path) setRemoteLocal(path);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [rawCover, isRemote]);
-
-  const coverUrl = rawCover
-    ? isRemote
-      ? remoteLocal
-        ? coverSrc(remoteLocal)
-        : ""
-      : coverSrc(rawCover)
-    : "";
-  const theme = useStore((s) => s.theme);
-  const skin = useStore((s) => s.skin);
-  const skinUrl = skinUri(skin);
-
-  // 取色直接走 Rust 后端（支持本地封面路径与远程 HTTP(S) 链接），彻底避开 Windows WebView2
-  // 下 http://asset.localhost 导致 canvas 跨域污染、调色板始终为空的问题
-  const paletteSource = rawCover
-    ? isRemote
-      ? remoteLocal || rawCover
-      : rawCover
-    : "";
-
-  const [palette, setPalette] = useState<string[]>([]);
   const adaptive = palette.length >= 1 ? lyricAdaptiveColors(palette, theme) : null;
   const lyricVars = (adaptive?.vars ?? {}) as React.CSSProperties;
   const meshColors = adaptive?.mesh ?? [];
   const hasDynamicBg = meshColors.length >= 2 && !!adaptive?.baseBg;
-
-  useEffect(() => {
-    if (!paletteSource) {
-      setPalette([]);
-      return;
-    }
-    let alive = true;
-    const getPalette = async () => {
-      try {
-        let colors = await extractCoverPaletteCached(paletteSource, api.extractCoverPalette);
-        if (colors.length < 1 && coverUrl) {
-          colors = await extractPalette(coverUrl, 4);
-        }
-        if (alive && colors.length > 0) setPalette(colors);
-      } catch {
-        // 保留上一帧调色板或回退默认底，避免切歌闪烁
-      }
-    };
-    getPalette();
-    return () => {
-      alive = false;
-    };
-  }, [paletteSource, coverUrl]);
 
   if (!current) return null;
 
@@ -353,12 +83,7 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
                 opacity: "var(--skin-img-opacity, 0.85)",
               }}
             />
-            <div
-              className="absolute inset-0"
-              style={{
-                background: "var(--np-skin-veil)",
-              }}
-            />
+            <div className="absolute inset-0" style={{ background: "var(--np-skin-veil)" }} />
           </>
         )}
         {!hasDynamicBg && !skinUrl && (
@@ -372,8 +97,6 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
         )}
         {hasDynamicBg && (
           <>
-            {/* 用预柔化多层径向渐变 + 纯合成器 transform 替代 3 层全屏 blur(85~115px)，
-                消除核显上 60fps 歌词渲染与全屏高斯模糊叠加的填充率瓶颈 */}
             <div
               className="absolute -inset-[20%] dynamic-gradient-layer transition-opacity duration-700"
               style={{
@@ -437,7 +160,11 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
             <button
               className="btn-ghost w-9 h-9 !rounded-full"
               onClick={() => toggleFullscreen()}
-              title={fullscreen ? tr("退出全屏", "Exit Fullscreen") : tr("全屏播放（无边框）", "Fullscreen (Borderless)")}
+              title={
+                fullscreen
+                  ? tr("退出全屏", "Exit Fullscreen")
+                  : tr("全屏播放（无边框）", "Fullscreen (Borderless)")
+              }
             >
               {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
             </button>
@@ -457,7 +184,11 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
             <button
               className="btn-ghost w-10 h-10 !rounded-full"
               onClick={() => toggleFullscreen()}
-              title={fullscreen ? tr("退出全屏", "Exit Fullscreen") : tr("全屏播放（无边框）", "Fullscreen (Borderless)")}
+              title={
+                fullscreen
+                  ? tr("退出全屏", "Exit Fullscreen")
+                  : tr("全屏播放（无边框）", "Fullscreen (Borderless)")
+              }
             >
               {fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
             </button>
@@ -511,178 +242,19 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
               {current.artist}
             </div>
             <div className="flex items-center justify-center gap-2.5 mt-2.5">
-              {current.kind === "track" && current.id != null && (
+              {canLike && (
                 <button
                   className="btn-ghost w-8 h-8 !rounded-full glass"
-                  onClick={() => toggleLike(current.id!)}
-                >
-                  <Heart
-                    size={16}
-                    className={
-                      current.liked ? "fill-[#e0533f] text-[#e0533f]" : ""
-                    }
-                  />
-                </button>
-              )}
-              {current.kind === "netease" && current.nid != null && (
-                <button
-                  className="btn-ghost w-8 h-8 !rounded-full glass"
-                  onClick={() => {
-                    const nid = current.nid!;
-                    if (!savedOnline[`netease-${nid}`] && neteaseLiked[nid]) {
-                      neteaseToggleLike(nid);
-                    } else {
-                      toggleLikeOnline({
-                        kind: "netease",
-                        id: nid,
-                        name: current.title,
-                        artist: current.artist,
-                        album: current.album,
-                        cover: current.cover,
-                        durationMs: current.durationMs,
-                        mediaMid: "",
-                        vip: false,
-                      });
-                    }
-                  }}
-                >
-                  <Heart
-                    size={16}
-                    className={
-                      savedOnline[`netease-${current.nid}`] || neteaseLiked[current.nid]
-                        ? "fill-[#e0533f] text-[#e0533f]"
-                        : ""
-                    }
-                  />
-                </button>
-              )}
-              {current.kind === "qq" && current.qid != null && (
-                <button
-                  className="btn-ghost w-8 h-8 !rounded-full glass"
-                  onClick={() => {
-                    const entry = [ ...likedOnline, ...recentOnline ].find(
-                      (e) => e.kind === "qq" && e.onlineId === current.qid
-                    );
-                    toggleLikeOnline({
-                      kind: "qq",
-                      id: current.qid!,
-                      name: current.title,
-                      artist: current.artist,
-                      album: current.album,
-                      cover: current.cover,
-                      durationMs: current.durationMs,
-                      mediaMid: entry?.mediaMid ?? "",
-                      vip: entry?.vip ?? false,
-                    });
-                  }}
+                  onClick={handleToggleLike}
                   title={
-                    savedOnline[`qq-${current.qid}`]
+                    isLiked
                       ? tr("取消喜欢", "Unlike")
                       : tr("收藏到“我喜欢”", "Add to Liked Songs")
                   }
                 >
                   <Heart
                     size={16}
-                    className={
-                      savedOnline[`qq-${current.qid}`]
-                        ? "fill-[#e0533f] text-[#e0533f]"
-                        : ""
-                    }
-                  />
-                </button>
-              )}
-              {current.kind === "bilibili" && current.qid != null && (
-                <button
-                  className="btn-ghost w-8 h-8 !rounded-full glass"
-                  onClick={() => {
-                    toggleLikeOnline({
-                      kind: "bilibili",
-                      id: current.qid!,
-                      name: current.title,
-                      artist: current.artist,
-                      album: current.album,
-                      cover: current.cover,
-                      durationMs: current.durationMs,
-                    });
-                  }}
-                  title={
-                    savedOnline[`bilibili-${current.qid}`]
-                      ? tr("取消喜欢", "Unlike")
-                      : tr("收藏到“我喜欢”", "Add to Liked Songs")
-                  }
-                >
-                  <Heart
-                    size={16}
-                    className={
-                      savedOnline[`bilibili-${current.qid}`]
-                        ? "fill-[#e0533f] text-[#e0533f]"
-                        : ""
-                    }
-                  />
-                </button>
-              )}
-              {current.kind === "navidrome" && current.qid != null && (
-                <button
-                  className="btn-ghost w-8 h-8 !rounded-full glass"
-                  onClick={() => {
-                    toggleLikeOnline({
-                      kind: "navidrome",
-                      id: current.qid!,
-                      name: current.title,
-                      artist: current.artist,
-                      album: current.album,
-                      cover: current.cover,
-                      durationMs: current.durationMs,
-                    });
-                  }}
-                  title={
-                    savedOnline[`navidrome-${current.qid}`]
-                      ? tr("取消喜欢", "Unlike")
-                      : tr("收藏到“我喜欢”", "Add to Liked Songs")
-                  }
-                >
-                  <Heart
-                    size={16}
-                    className={
-                      savedOnline[`navidrome-${current.qid}`]
-                        ? "fill-[#e0533f] text-[#e0533f]"
-                        : ""
-                    }
-                  />
-                </button>
-              )}
-              {current.kind === "kugou" && current.kgid != null && (
-                <button
-                  className="btn-ghost w-8 h-8 !rounded-full glass"
-                  onClick={() => {
-                    const entry = [...likedOnline, ...recentOnline].find(
-                      (e) => e.kind === "kugou" && e.onlineId === current.kgid
-                    );
-                    toggleLikeOnline({
-                      kind: "kugou",
-                      id: current.kgid!,
-                      name: current.title,
-                      artist: current.artist,
-                      album: current.album,
-                      cover: current.cover,
-                      durationMs: current.durationMs,
-                      mediaMid: "",
-                      vip: entry?.vip ?? false,
-                    });
-                  }}
-                  title={
-                    savedOnline[`kugou-${current.kgid}`]
-                      ? tr("取消喜欢", "Unlike")
-                      : tr("收藏到“我喜欢”", "Add to Liked Songs")
-                  }
-                >
-                  <Heart
-                    size={16}
-                    className={
-                      savedOnline[`kugou-${current.kgid}`]
-                        ? "fill-[#e0533f] text-[#e0533f]"
-                        : ""
-                    }
+                    className={isLiked ? "fill-[#e0533f] text-[#e0533f]" : ""}
                   />
                 </button>
               )}
@@ -692,7 +264,7 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
                 </span>
               )}
             </div>
-            {/* 歌词来源 + 字体调缩放 / 译文开关 */}
+            {/* 歌词来源 + 字体缩放 / 译文开关 */}
             <div className="flex items-center justify-center gap-2 mt-3 text-[11px] text-[var(--ink-3)]">
               {lyricSource && (
                 <span className="flex items-center gap-1 opacity-75">

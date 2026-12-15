@@ -9,7 +9,9 @@ use crate::lyrics;
 use crate::models::LyricsPayload;
 use crate::AppState;
 
-use super::{engine_clone, notify_quality_fallback, quality_tag};
+use super::{
+    engine_clone, netease_level_label, netease_level_rank, notify_quality_fallback, quality_tag,
+};
 // ---------- 网易云在线曲库 ----------
 
 #[derive(serde::Deserialize)]
@@ -26,8 +28,8 @@ pub struct NeteasePlayReq {
     #[serde(default)]
     pub duration_ms: u64,
 }
-pub(crate) fn netease_cookie(_state: &State<AppState>) -> Option<String> {
-    crate::credentials::get("netease_music_u")
+fn netease_cookie(_state: &State<AppState>) -> Option<String> {
+    crate::provider_auth::netease_cookie()
 }
 
 #[tauri::command]
@@ -99,36 +101,6 @@ pub async fn netease_playlist_tracks(
 pub async fn netease_play(app: AppHandle, track: NeteasePlayReq) -> Result<(), String> {
     let task_app = app.clone();
     super::blocking(move || netease_play_task(&task_app, track)).await
-}
-
-/// 网易云 weapi level 档位序（越大越高）；未知档位返回 0（不参与降档比较）
-fn netease_level_rank(level: &str) -> i32 {
-    match level {
-        "jymaster" => 80, // 超清母带 (SVIP)
-        "sky" => 70,      // 沉浸环绕声 (SVIP)
-        "jyeffect" => 60, // 高清环绕声 (VIP/SVIP)
-        "hires" => 50,
-        "lossless" => 40,
-        "exhigh" | "high" => 30, // 极高 320k
-        "higher" => 20,          // 较高 192k
-        "standard" => 10,
-        _ => 0,
-    }
-}
-
-/// 服务端上报 level → 用户可读档位名（与官方 App 一致）
-pub(super) fn netease_level_label(level: &str) -> Option<&'static str> {
-    match level {
-        "jymaster" => Some("超清母带"),
-        "sky" => Some("沉浸环绕声"),
-        "jyeffect" => Some("高清环绕声"),
-        "hires" => Some("Hi-Res"),
-        "lossless" => Some("无损"),
-        "exhigh" | "high" => Some("极高"),
-        "higher" => Some("较高"),
-        "standard" => Some("标准"),
-        _ => None,
-    }
 }
 
 /// 同步任务体：取链是阻塞网络调用（经 blocking 在专用线程池执行）
@@ -452,9 +424,9 @@ fn netease_import_playlist_task(
     let state = app.state::<AppState>();
     let music_u = crate::credentials::get("netease_music_u").unwrap_or_default();
     let songs = crate::netease::playlist_tracks(remote_pid, &music_u)?;
-    let rows: Vec<super::playlists::OnlineTrackRow> = songs
+    let rows: Vec<db::OnlineTrackRow> = songs
         .iter()
-        .map(|t| super::playlists::OnlineTrackRow {
+        .map(|t| db::OnlineTrackRow {
             rid: t.id.to_string(),
             title: t.name.clone(),
             artist: t.artist_str(),
@@ -468,7 +440,7 @@ fn netease_import_playlist_task(
         .collect();
     let (list_id, added) = {
         let conn = state.db.lock();
-        super::playlists::import_online_tracks(
+        db::import_online_tracks(
             &conn,
             "netease",
             &remote_pid.to_string(),

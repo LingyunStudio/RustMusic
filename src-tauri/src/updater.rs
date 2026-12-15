@@ -636,7 +636,7 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
         .into());
     }
 
-    let setup_norm = crate::library::norm_path(&verified_setup);
+    let setup_norm = crate::fs_util::norm_path(&verified_setup);
     let script = build_update_script(
         &setup_norm,
         &dir.to_string_lossy(),

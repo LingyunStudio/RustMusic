@@ -186,7 +186,7 @@ fn dispatch_action(app: &AppHandle, action: &str) {
             if st.engine.current.read().is_some() {
                 st.engine.toggle();
             } else {
-                crate::monitor::emit_to_frontend(
+                crate::webview_suspend::emit_to_frontend(
                     app,
                     "media://control",
                     serde_json::json!({ "action": "toggle" }),
@@ -204,7 +204,7 @@ fn dispatch_action(app: &AppHandle, action: &str) {
                 db::set_setting(&conn, "volume", &format!("{next:.3}"));
             }
             // 不强制唤醒已挂起的 WebView；仅在主窗活跃时同步界面滑块
-            crate::monitor::emit_to_frontend(
+            crate::webview_suspend::emit_to_frontend(
                 app,
                 "media://control",
                 serde_json::json!({ "action": "volume_sync", "value": next }),
@@ -212,7 +212,7 @@ fn dispatch_action(app: &AppHandle, action: &str) {
             );
         }
         "prevTrack" => {
-            crate::monitor::emit_to_frontend(
+            crate::webview_suspend::emit_to_frontend(
                 app,
                 "media://control",
                 serde_json::json!({ "action": "prev" }),
@@ -220,7 +220,7 @@ fn dispatch_action(app: &AppHandle, action: &str) {
             );
         }
         "nextTrack" => {
-            crate::monitor::emit_to_frontend(
+            crate::webview_suspend::emit_to_frontend(
                 app,
                 "media://control",
                 serde_json::json!({ "action": "next" }),
@@ -228,7 +228,7 @@ fn dispatch_action(app: &AppHandle, action: &str) {
             );
         }
         "toggleDesktopLyrics" => {
-            crate::monitor::emit_to_frontend(
+            crate::webview_suspend::emit_to_frontend(
                 app,
                 "media://control",
                 serde_json::json!({ "action": "dlyrics_toggle" }),
@@ -236,7 +236,7 @@ fn dispatch_action(app: &AppHandle, action: &str) {
             );
         }
         "likeCurrent" => {
-            crate::monitor::emit_to_frontend(
+            crate::webview_suspend::emit_to_frontend(
                 app,
                 "media://control",
                 serde_json::json!({ "action": "like_current" }),
