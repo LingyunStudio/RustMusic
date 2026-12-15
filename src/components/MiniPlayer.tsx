@@ -1,5 +1,6 @@
 //! 极简独立小窗模式（Mini Player）
 //! 窗口缩成桌面独立悬浮小窗（~360x118），带实时同步歌词、整窗拖拽、全置顶、还原、最小化与完整播控。
+//! 拉高窗口后自动升级为全高平滑滚动同步歌词舞台：独立按歌词区尺寸放大排版、逐字染色、点击跳转与悬停微调。
 import {
   Heart,
   Maximize2,
@@ -13,13 +14,30 @@ import {
   SkipForward,
   X,
 } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatQualityLabel, useI18n } from "../i18n";
 import { useStore } from "../store";
 import CoverImg from "./CoverImg";
-import { fmtTime } from "../utils";
+import { applyLyricFill, clearLyricFill, fmtTime, lyricLineProgress } from "../utils";
 
-/** 迷你窗口动态排版尺寸表（随窗口宽高实时计算，兼容极窄/宽扁/等比放大/高屏多行歌词） */
+const MINI_LYRIC_SCALE_KEY = "rustmusic.miniLyricFontScale";
+
+function loadMiniLyricScale(): number {
+  try {
+    const v = Number(localStorage.getItem(MINI_LYRIC_SCALE_KEY));
+    return Number.isFinite(v) && v >= 0.8 && v <= 1.35 ? v : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function saveMiniLyricScale(scale: number): void {
+  try {
+    localStorage.setItem(MINI_LYRIC_SCALE_KEY, String(scale));
+  } catch {}
+}
+
+/** 迷你窗口动态排版尺寸表（随窗口宽高实时计算，顶栏与多行歌词舞台解耦缩放） */
 interface MiniLayoutMetrics {
   width: number;
   height: number;
@@ -64,6 +82,9 @@ interface MiniLayoutMetrics {
     fontSize: number;
     activeFontSize: number;
     subFontSize: number;
+    transFontSize: number;
+    linePadY: number;
+    linePadX: number;
     timeFontSize: number;
     iconSize: number;
     gap: number;
@@ -75,84 +96,120 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
-function computeMiniLayout(width: number, height: number): MiniLayoutMetrics {
+function computeMiniLayout(
+  width: number,
+  height: number,
+  userLyricScale: number
+): MiniLayoutMetrics {
   const safeW = Math.max(240, width || 360);
   const safeH = Math.max(64, height || 118);
   const isUltraCompact = safeH < 94;
 
-  const scale = isUltraCompact
+  const rawScale = isUltraCompact
     ? clamp(Math.min(safeW / 360, safeH / 84), 0.78, 1.25)
-    : clamp(Math.min(safeW / 360, safeH / 118), 0.84, 2.2);
+    : clamp(Math.min(safeW / 360, safeH / 118), 0.84, 1.68);
+
+  // 拉高成歌词卡片窗时，顶栏在 1.12x 以上温和收敛，避免大窗顶栏臃肿挤压歌词舞台，且保持全程连续无跳变
+  const heightExcess = isUltraCompact ? 0 : clamp((safeH - 150) / 140, 0, 1);
+  const scale =
+    rawScale <= 1.12
+      ? rawScale
+      : 1.12 + (rawScale - 1.12) * (1 - 0.56 * heightExcess);
 
   // 横向单独拉宽时在垂直安全裕度内温和提升字号与留白，让宽扁小窗也更有阅读舒展感
   const extraWidthRatio = clamp(safeW / 360 - scale, 0, 0.85);
-  const fontBoost = isUltraCompact ? 0 : extraWidthRatio * 1.8;
+  const fontBoost = isUltraCompact ? 0 : extraWidthRatio * 1.6;
 
-  const padX = Math.round(clamp(12 * scale + extraWidthRatio * 6, 9, 28));
+  const padX = Math.round(clamp(12 * scale + extraWidthRatio * 5, 9, 24));
   const padTop = isUltraCompact
-    ? Math.round(clamp(6 * scale, 4, 12))
-    : Math.round(clamp(9 * scale, 6, 20));
+    ? Math.round(clamp(6 * scale, 4, 11))
+    : Math.round(clamp(9 * scale, 6, 16));
   const padBottom = isUltraCompact
-    ? Math.round(clamp(6 * scale, 4, 12))
-    : Math.round(clamp(4 * scale, 3, 12));
-  const headerGap = Math.round(clamp(12 * scale + extraWidthRatio * 4, 8, 26));
+    ? Math.round(clamp(6 * scale, 4, 11))
+    : Math.round(clamp((5.5 + heightExcess * 2.5) * scale, 4, 13));
+  const headerGap = Math.round(clamp(11 * scale + extraWidthRatio * 3.5, 8, 22));
 
-  const coverSize = Math.round(clamp(48 * scale, 36, 112));
-  const coverRadius = Math.round(clamp(8 * scale, 6, 16));
-  const coverIconSize = Math.round(clamp(17 * scale, 14, 34));
-  const coverPlaceholderIcon = Math.round(clamp(20 * scale, 16, 42));
+  const coverSize = Math.round(clamp(48 * scale, 36, 76));
+  const coverRadius = Math.round(clamp(8 * scale, 6, 13));
+  const coverIconSize = Math.round(clamp(17 * scale, 14, 28));
+  const coverPlaceholderIcon = Math.round(clamp(20 * scale, 16, 32));
 
-  const titleFont = Number(clamp(12.5 * scale + fontBoost, 11, 27).toFixed(1));
-  const artistFont = Number(clamp(11 * scale + fontBoost * 0.75, 10, 22).toFixed(1));
-  const metaGap = Math.round(clamp(6 * scale, 4, 12));
-  const qualityFont = Number(clamp(8.5 * scale + fontBoost * 0.3, 8, 15).toFixed(1));
-  const qualityPadX = Math.round(clamp(4 * scale, 3, 9));
-  const qualityPadY = Math.round(clamp(1.2 * scale, 1, 3));
+  const titleFont = Number(clamp(13 * scale + fontBoost, 11.5, 21).toFixed(1));
+  const artistFont = Number(clamp(11.2 * scale + fontBoost * 0.65, 10, 17).toFixed(1));
+  const metaGap = Math.round(clamp(6 * scale, 4, 10));
+  const qualityFont = Number(clamp(8.5 * scale + fontBoost * 0.25, 8, 12.5).toFixed(1));
+  const qualityPadX = Math.round(clamp(4.5 * scale, 3, 8));
+  const qualityPadY = Math.round(clamp(1.4 * scale, 1, 3));
 
-  const winBtnSize = Math.round(clamp(20 * scale, 17, 38));
-  const winIconSize = Math.round(clamp(11 * scale, 10, 21));
-  const winCloseIconSize = Math.round(clamp(12 * scale, 11, 22));
-  const winGap = Math.round(clamp(2 * scale, 1, 6));
+  const winBtnSize = Math.round(clamp(20 * scale, 17, 30));
+  const winIconSize = Math.round(clamp(11.5 * scale, 10, 17));
+  const winCloseIconSize = Math.round(clamp(12.5 * scale, 11, 18));
+  const winGap = Math.round(clamp(2 * scale, 1, 5));
 
-  const ctrlBtnSize = Math.round(clamp(24 * scale, 20, 44));
-  const ctrlIconSize = Math.round(clamp(13 * scale, 11, 24));
-  const playBtnSize = Math.round(clamp(26 * scale, 22, 48));
-  const playIconSize = Math.round(clamp(12 * scale, 10, 22));
-  const ctrlGap = Math.round(clamp(4 * scale, 2, 10));
+  const ctrlBtnSize = Math.round(clamp(24 * scale, 20, 36));
+  const ctrlIconSize = Math.round(clamp(13 * scale, 11, 20));
+  const playBtnSize = Math.round(clamp(26 * scale, 22, 40));
+  const playIconSize = Math.round(clamp(12 * scale, 10, 18));
+  const ctrlGap = Math.round(clamp(4 * scale, 2, 8));
 
   const rightStackHeight = Math.max(
     coverSize,
     winBtnSize + playBtnSize + Math.round(4 * scale)
   );
 
-  const progressHeight = Math.round(clamp(3 * scale, 3, 6));
+  const progressHeight = Math.round(clamp(3 * scale, 3, 5));
   const progressHoverHeight = progressHeight + 2;
-  const thumbSize = Math.round(clamp(8 * scale, 8, 15));
+  const thumbSize = Math.round(clamp(8 * scale, 8, 13));
 
   const lyricBarHeight = Math.round(
-    clamp(25 * scale + (extraWidthRatio > 0.15 ? 2 : 0), 22, 54)
+    clamp(27 * scale + (extraWidthRatio > 0.15 ? 2 : 0), 24, 46)
   );
-  const lyricMarginX = Math.round(clamp(10 * scale + extraWidthRatio * 6, 8, 28));
-  const lyricMarginBottom = Math.round(clamp(6 * scale, 5, 16));
-  const lyricPadX = Math.round(clamp(10 * scale, 7, 20));
-  const lyricPadY = Math.round(clamp(6 * scale, 5, 14));
-  const lyricRadius = Math.round(clamp(6 * scale, 5, 14));
-  const lyricFont = Number(clamp(11 * scale + fontBoost * 0.75, 10, 22).toFixed(1));
-  const lyricActiveFont = Number(clamp(lyricFont * 1.14, 12, 25).toFixed(1));
-  const lyricSubFont = Number(clamp(lyricFont * 0.88, 10, 18).toFixed(1));
-  const lyricTimeFont = Number(clamp(9.5 * scale + fontBoost * 0.4, 9, 17).toFixed(1));
-  const lyricIconSize = Math.round(clamp(11 * scale, 10, 22));
-  const lyricGap = Math.round(clamp(6 * scale, 4, 12));
-  const marqueeGap = Math.round(clamp(48 * scale, 36, 96));
+  // 歌词卡片与顶栏左右严格对齐，保证视觉边界整洁统一
+  const lyricMarginX = padX;
+  const lyricMarginBottom = Math.round(clamp((6 + heightExcess * 2.5) * scale, 5, 14));
 
   const estimatedHeaderHeight = padTop + rightStackHeight + padBottom;
   const lyricAvailableHeight = Math.max(
     0,
     safeH - estimatedHeaderHeight - progressHeight - lyricMarginBottom
   );
-  // 垂直拉高且剩余空间足够展示多行歌词时，自动升级为多行同步歌词面板
+  // 垂直拉高且剩余空间足够展示多行歌词时，自动升级为多行滚动歌词舞台
   const multiLine =
     !isUltraCompact && lyricAvailableHeight >= Math.max(76, lyricBarHeight * 2.2);
+
+  // 多行歌词舞台按自身可用宽高独立计算字号，彻底摆脱窄顶栏 scale 的束缚
+  const stageW = Math.max(220, safeW - lyricMarginX * 2);
+  const stageH = lyricAvailableHeight;
+  const wFactor = clamp(stageW / 320, 0.82, 2.6);
+  const hFactor = clamp(stageH / 190, 0.72, 2.8);
+  const rawStage = Math.pow(wFactor, 0.58) * Math.pow(hFactor, 0.42);
+  const stageScale = clamp(
+    rawStage <= 1.25 ? rawStage : 1.25 + (rawStage - 1.25) * 0.55,
+    0.8,
+    Math.min(wFactor * 1.25, hFactor * 1.35, 1.85)
+  );
+  const effectiveStageScale = stageScale * clamp(userLyricScale || 1, 0.8, 1.35);
+
+  const lyricPadX = multiLine
+    ? Math.round(clamp(12 * scale, 10, 20))
+    : Math.round(clamp(10 * scale, 7, 18));
+  const lyricPadY = multiLine
+    ? Math.round(clamp(8 * scale, 6, 14))
+    : Math.round(clamp(6 * scale, 5, 12));
+  const lyricRadius = multiLine
+    ? Math.round(clamp(10 * scale, 8, 16))
+    : Math.round(clamp(7 * scale, 5, 12));
+
+  const lyricFont = Number(clamp(12 * scale + fontBoost * 0.7, 11, 20).toFixed(1));
+  const lyricActiveFont = Number(clamp(18.2 * effectiveStageScale, 15, 34).toFixed(1));
+  const lyricSubFont = Number(clamp(13.0 * effectiveStageScale, 11.5, 22).toFixed(1));
+  const lyricTransFont = Number(clamp(11.8 * effectiveStageScale, 10.5, 19).toFixed(1));
+  const lyricLinePadY = Math.round(clamp(7.5 * stageScale, 5, 15));
+  const lyricLinePadX = Math.round(clamp(10 * stageScale, 6, 24));
+  const lyricTimeFont = Number(clamp(10.5 * scale + fontBoost * 0.3, 9.5, 14).toFixed(1));
+  const lyricIconSize = Math.round(clamp(12 * scale, 10, 17));
+  const lyricGap = Math.round(clamp(6 * scale, 4, 10));
+  const marqueeGap = Math.round(clamp(48 * scale, 36, 96));
 
   return {
     width: safeW,
@@ -198,6 +255,9 @@ function computeMiniLayout(width: number, height: number): MiniLayoutMetrics {
       fontSize: lyricFont,
       activeFontSize: lyricActiveFont,
       subFontSize: lyricSubFont,
+      transFontSize: lyricTransFont,
+      linePadY: lyricLinePadY,
+      linePadX: lyricLinePadX,
       timeFontSize: lyricTimeFont,
       iconSize: lyricIconSize,
       gap: lyricGap,
@@ -206,18 +266,582 @@ function computeMiniLayout(width: number, height: number): MiniLayoutMetrics {
   };
 }
 
-/** 实时滚动/跑马灯歌词栏组件（隔离 pos 高频刷新，避免小窗主体每帧重渲染） */
-function MiniLyricBar({
+/** 独立时间读数：隔离每 250ms 的 pos 刷新，避免歌词列表随时间跳动重渲染 */
+function MiniTimeReadout({ fontSize }: { fontSize: number }) {
+  const pos = useStore((s) => s.pos);
+  const dur = useStore((s) => s.dur);
+  const durationMs = useStore((s) => s.current?.durationMs ?? 0);
+  return (
+    <div
+      className="font-mono text-[var(--ink-3)] tabular-nums shrink-0 opacity-80"
+      style={{ fontSize: `${fontSize}px`, lineHeight: 1.25 }}
+    >
+      {fmtTime(pos)} / {fmtTime(dur || durationMs || 0)}
+    </div>
+  );
+}
+
+/** 根据时间戳列表二分定位当前播放行索引 */
+function findActiveLyricIndex(
+  timedLines: { timeMs: number | null }[],
+  lyricPos: number
+): number {
+  if (!timedLines.length) return -1;
+  let lo = 0;
+  let hi = timedLines.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((timedLines[mid].timeMs ?? 0) <= lyricPos) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+/** 多行平滑滚动同步歌词舞台：全高渐变遮罩、居中滚动、60fps 逐字染色、点击跳转与悬停微调 */
+function MiniMultiLineLyrics({
   onRestore,
   layout,
+  miniLyricScale,
+  onAdjustScale,
+  onResetScale,
 }: {
   onRestore: () => void;
   layout: MiniLayoutMetrics["lyric"];
+  miniLyricScale: number;
+  onAdjustScale: (delta: number) => void;
+  onResetScale: () => void;
 }) {
   const { tr } = useI18n();
-  const pos = useStore((s) => s.pos);
-  const lyricOffsetMs = useStore((s) => s.lyricOffsetMs);
-  const dur = useStore((s) => s.dur);
+  const lyrics = useStore((s) => s.lyrics);
+  const lyricsLoading = useStore((s) => s.lyricsLoading);
+  const current = useStore((s) => s.current);
+  const playing = useStore((s) => s.playing);
+  const lyricsShowTrans = useStore((s) => s.lyricsShowTrans);
+  const setLyricsShowTrans = useStore((s) => s.setLyricsShowTrans);
+  const seek = useStore((s) => s.seek);
+
+  const timedLines = useMemo(
+    () =>
+      lyrics?.synced
+        ? lyrics.lines
+            .filter((l) => l.timeMs != null && l.text.trim() !== "")
+            .sort((a, b) => (a.timeMs ?? 0) - (b.timeMs ?? 0))
+        : [],
+    [lyrics]
+  );
+
+  const plainLines = useMemo(
+    () =>
+      !lyrics?.synced && lyrics?.lines?.length
+        ? lyrics.lines.map((l) => l.text.trim()).filter(Boolean)
+        : [],
+    [lyrics]
+  );
+
+  const hasTrans = useMemo(
+    () => timedLines.some((l) => l.trans != null && l.trans.trim() !== ""),
+    [timedLines]
+  );
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const fillRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const anchorRef = useRef({ pos: 0, at: performance.now() });
+  const lastActiveRef = useRef(-1);
+  const userScrollUntilRef = useRef(0);
+  const resumeTimerRef = useRef<number | null>(null);
+  const renderFrameRef = useRef<() => void>(() => {});
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const [viewportH, setViewportH] = useState(() => Math.max(96, layout.availableHeight - 30));
+
+  const scrollToLine = useCallback((idx: number, instant: boolean) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    if (idx < 0) {
+      container.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
+    const cur = lineRefs.current[idx];
+    if (!cur) return;
+    const targetTop = Math.max(
+      0,
+      cur.offsetTop - container.clientHeight / 2 + cur.clientHeight / 2
+    );
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    container.scrollTo({
+      top: targetTop,
+      behavior: instant || reducedMotion ? "auto" : "smooth",
+    });
+  }, []);
+
+  // 监测歌词视口真实高度变化：动态更新上下居中留白，并在缩放时即时锁定当前行居中
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const syncViewport = () => {
+      const h = Math.round(el.clientHeight);
+      if (h > 0) {
+        setViewportH((prev) => (prev === h ? prev : h));
+      }
+      if (performance.now() >= userScrollUntilRef.current) {
+        scrollToLine(lastActiveRef.current, true);
+      }
+    };
+    syncViewport();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncViewport) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [scrollToLine]);
+
+  // 同步外部播放进度锚点（脱离 React render 循环，零 250ms 整表重渲染）
+  useEffect(() => {
+    const st0 = useStore.getState();
+    anchorRef.current = { pos: st0.pos, at: performance.now() };
+    let lastPos = st0.pos;
+    let lastPlaying = st0.playing;
+    let lastOffset = st0.lyricOffsetMs;
+    return useStore.subscribe((s) => {
+      if (s.pos !== lastPos || s.playing !== lastPlaying || s.lyricOffsetMs !== lastOffset) {
+        anchorRef.current = { pos: s.pos, at: performance.now() };
+        lastPos = s.pos;
+        lastPlaying = s.playing;
+        lastOffset = s.lyricOffsetMs;
+        renderFrameRef.current();
+      }
+    });
+  }, []);
+
+  // 切歌或歌词重载时复位索引与逐字染色状态
+  useEffect(() => {
+    for (const el of fillRefs.current) {
+      if (el) clearLyricFill(el);
+    }
+    lineRefs.current = [];
+    fillRefs.current = [];
+    lastActiveRef.current = -1;
+    prevMountedIdxRef.current = -1;
+    userScrollUntilRef.current = 0;
+    if (resumeTimerRef.current != null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+    setActiveIdx(-1);
+    scrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+  }, [timedLines]);
+
+  // 60fps 逐字染色与行切换驱动（播放中 rAF，暂停/隐藏自动休眠）
+  useEffect(() => {
+    if (!timedLines.length) return;
+    const tick = () => {
+      const a = anchorRef.current;
+      const st = useStore.getState();
+      const dur = st.dur;
+      const speed = st.speed;
+      const raw = a.pos + (st.playing ? (performance.now() - a.at) * speed : 0);
+      const posNow = dur > 0 ? Math.min(raw, dur) : raw;
+      const lyricPos = Math.max(0, posNow + (st.lyricOffsetMs ?? 0));
+
+      const nextIdx = findActiveLyricIndex(timedLines, lyricPos);
+      if (nextIdx !== lastActiveRef.current) {
+        const prevFillEl = fillRefs.current[lastActiveRef.current];
+        if (prevFillEl) clearLyricFill(prevFillEl);
+        lastActiveRef.current = nextIdx;
+        setActiveIdx(nextIdx);
+        // 等 React 提交新行的 .active 类与高字号排版后，由 useLayoutEffect 统一计算逐字染色与居中滚动
+        return;
+      }
+
+      if (nextIdx >= 0) {
+        const fillEl = fillRefs.current[nextIdx];
+        if (fillEl) {
+          const line = timedLines[nextIdx];
+          const start = line.timeMs ?? 0;
+          const end =
+            nextIdx + 1 < timedLines.length
+              ? (timedLines[nextIdx + 1].timeMs ?? start + 5000)
+              : start + 5000;
+          const fill = lyricLineProgress(line, lyricPos, end);
+          applyLyricFill(fillEl, fill);
+        }
+      }
+    };
+
+    renderFrameRef.current = tick;
+    tick();
+    if (!playing) return;
+
+    let raf = 0;
+    let lastTick = 0;
+    const loop = (now: number) => {
+      raf = 0;
+      if (document.hidden) return;
+      if (now - lastTick >= 14) {
+        lastTick = now;
+        tick();
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    const onVis = () => {
+      if (!document.hidden && !raf) {
+        lastTick = performance.now();
+        tick();
+        raf = requestAnimationFrame(loop);
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    if (!document.hidden) raf = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [timedLines, playing]);
+
+  // 切行后在 DOM 按新字号完成排版后再读取几何并居中滚动，确保高字号折行也能精确对齐中轴
+  const prevMountedIdxRef = useRef(-1);
+  useLayoutEffect(() => {
+    if (!timedLines.length) return;
+    const isInitialJump = prevMountedIdxRef.current < 0;
+    prevMountedIdxRef.current = activeIdx;
+    const curFillEl = fillRefs.current[activeIdx];
+    if (curFillEl) clearLyricFill(curFillEl);
+    if (performance.now() >= userScrollUntilRef.current) {
+      scrollToLine(activeIdx, isInitialJump);
+    }
+    renderFrameRef.current();
+  }, [activeIdx, timedLines, scrollToLine]);
+
+  // 窗口缩放、字号微调或翻译开关变化时：重新计算逐字折行遮罩并即刻居中当前行
+  useLayoutEffect(() => {
+    if (!timedLines.length) return;
+    const curFillEl = fillRefs.current[lastActiveRef.current];
+    if (curFillEl) clearLyricFill(curFillEl);
+    if (performance.now() >= userScrollUntilRef.current) {
+      scrollToLine(lastActiveRef.current, true);
+    }
+    renderFrameRef.current();
+  }, [
+    layout.activeFontSize,
+    layout.subFontSize,
+    layout.linePadY,
+    lyricsShowTrans,
+    viewportH,
+    timedLines,
+    scrollToLine,
+  ]);
+
+  // 用户滚轮浏览歌词时短暂让出自动居中，3.5s 静止后平滑回到当前唱行
+  const handleManualScrollIntent = useCallback(() => {
+    if (!timedLines.length) return;
+    userScrollUntilRef.current = performance.now() + 3500;
+    if (resumeTimerRef.current != null) window.clearTimeout(resumeTimerRef.current);
+    resumeTimerRef.current = window.setTimeout(() => {
+      resumeTimerRef.current = null;
+      if (performance.now() >= userScrollUntilRef.current - 50) {
+        scrollToLine(lastActiveRef.current, false);
+      }
+    }, 3550);
+  }, [timedLines.length, scrollToLine]);
+
+  useEffect(
+    () => () => {
+      if (resumeTimerRef.current != null) window.clearTimeout(resumeTimerRef.current);
+    },
+    []
+  );
+
+  const centerPad = Math.max(24, Math.round(viewportH * 0.44));
+  const scalePct = Math.round(miniLyricScale * 100);
+
+  return (
+    <div
+      style={{
+        marginLeft: layout.marginX,
+        marginRight: layout.marginX,
+        marginBottom: layout.marginBottom,
+        borderRadius: layout.radius,
+      }}
+      className="mini-lyric-stage group/lyric flex-1 min-h-0 flex flex-col overflow-hidden pointer-events-auto"
+    >
+      {/* 顶栏：低干扰专辑/状态标签 + 悬停微调工具 + 时间读数（双击还原主窗） */}
+      <div
+        onDoubleClick={onRestore}
+        title={tr("双击还原主窗口", "Double-click to restore main window")}
+        className="flex items-center justify-between shrink-0 cursor-pointer"
+        style={{
+          paddingLeft: layout.padX,
+          paddingRight: layout.padX,
+          paddingTop: layout.padY,
+          paddingBottom: Math.max(3, Math.round(layout.padY * 0.5)),
+          gap: layout.gap,
+        }}
+      >
+        <div className="flex items-center min-w-0" style={{ gap: layout.gap }}>
+          <Music2
+            size={layout.iconSize}
+            className="text-[var(--accent)] shrink-0 opacity-85"
+          />
+          <span
+            className="text-[var(--ink-3)] truncate"
+            style={{ fontSize: `${layout.timeFontSize}px`, lineHeight: 1.25 }}
+          >
+            {current?.album || tr("实时歌词", "Synced Lyrics")}
+          </span>
+        </div>
+
+        <div className="flex items-center shrink-0" style={{ gap: Math.max(4, layout.gap) }}>
+          {/* 悬停浮现轻量化歌词控制（平时完全隐身，键盘聚焦或悬停时呈现） */}
+          {(timedLines.length > 0 || plainLines.length > 0) && (
+            <div
+              className="flex items-center gap-0.5 opacity-0 group-hover/lyric:opacity-100 has-[:focus-visible]:opacity-100 transition-opacity duration-150"
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              {hasTrans && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLyricsShowTrans(!lyricsShowTrans);
+                  }}
+                  style={{ fontSize: `${Math.max(9.5, layout.timeFontSize - 0.5)}px` }}
+                  className={`px-1.5 py-0.5 rounded leading-none transition-colors cursor-pointer ${
+                    lyricsShowTrans
+                      ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-semibold"
+                      : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                  }`}
+                  title={lyricsShowTrans ? tr("隐藏翻译", "Hide translation") : tr("显示翻译", "Show translation")}
+                >
+                  {tr("译", "TR")}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAdjustScale(-0.1);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onResetScale();
+                }}
+                disabled={miniLyricScale <= 0.81}
+                style={{ fontSize: `${Math.max(9.5, layout.timeFontSize - 0.5)}px` }}
+                className="px-1 py-0.5 rounded leading-none text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)] disabled:opacity-35 transition-colors font-semibold cursor-pointer"
+                title={tr(`减小歌词字号（当前 ${scalePct}%，双击重置）`, `Smaller lyrics (${scalePct}%, double-click to reset)`)}
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAdjustScale(0.1);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onResetScale();
+                }}
+                disabled={miniLyricScale >= 1.34}
+                style={{ fontSize: `${Math.max(9.5, layout.timeFontSize - 0.5)}px` }}
+                className="px-1 py-0.5 rounded leading-none text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)] disabled:opacity-35 transition-colors font-semibold cursor-pointer"
+                title={tr(`增大歌词字号（当前 ${scalePct}%，双击重置）`, `Larger lyrics (${scalePct}%, double-click to reset)`)}
+              >
+                A+
+              </button>
+            </div>
+          )}
+
+          <MiniTimeReadout fontSize={layout.timeFontSize} />
+        </div>
+      </div>
+
+      {/* 主舞台：全高可滚动歌词视口（带柔和上下羽化遮罩） */}
+      {timedLines.length > 0 ? (
+        <div
+          ref={scrollRef}
+          onWheel={handleManualScrollIntent}
+          onTouchMove={handleManualScrollIntent}
+          className="relative flex-1 min-h-0 overflow-y-auto mini-lyrics-mask cursor-default"
+          style={{
+            paddingLeft: Math.max(6, Math.round(layout.padX * 0.6)),
+            paddingRight: Math.max(6, Math.round(layout.padX * 0.6)),
+          }}
+        >
+          <div
+            className="flex flex-col items-center"
+            style={{
+              paddingTop: centerPad,
+              paddingBottom: centerPad,
+            }}
+          >
+            {timedLines.map((l, i) => {
+              const isActive = i === activeIdx;
+              const dist = activeIdx >= 0 ? Math.abs(i - activeIdx) : i;
+              const opacity = isActive
+                ? 1
+                : activeIdx < 0 && i === 0
+                  ? 0.8
+                  : i === activeIdx + 1
+                    ? 0.78
+                    : dist === 1
+                      ? 0.66
+                      : dist === 2
+                        ? 0.52
+                        : 0.36;
+              const text = l.text.trim();
+              const trans = lyricsShowTrans ? l.trans?.trim() : "";
+
+              return (
+                <div
+                  key={`${i}-${l.timeMs}`}
+                  ref={(el) => {
+                    lineRefs.current[i] = el;
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (l.timeMs == null) return;
+                    userScrollUntilRef.current = 0;
+                    if (resumeTimerRef.current != null) {
+                      window.clearTimeout(resumeTimerRef.current);
+                      resumeTimerRef.current = null;
+                    }
+                    seek(l.timeMs);
+                  }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  style={{
+                    paddingTop: isActive ? layout.linePadY + 2 : layout.linePadY,
+                    paddingBottom: isActive ? layout.linePadY + 2 : layout.linePadY,
+                    paddingLeft: layout.linePadX,
+                    paddingRight: layout.linePadX,
+                    opacity,
+                  }}
+                  className={`mini-lyric-row w-full rounded-lg text-center cursor-pointer select-text transition-[opacity,background-color] duration-300 ${
+                    isActive
+                      ? "is-active"
+                      : "hover:!opacity-95 hover:bg-[var(--shade-hover)]"
+                  }`}
+                  title={tr("点击跳转到此句", "Click to seek to this line")}
+                >
+                  <div
+                    ref={(el) => {
+                      fillRefs.current[i] = el;
+                    }}
+                    className={`mini-lyric-main lyric-fill break-words ${isActive ? "active" : ""}`}
+                    style={{
+                      fontSize: `${isActive ? layout.activeFontSize : layout.subFontSize}px`,
+                      fontWeight: isActive ? 700 : 500,
+                      lineHeight: isActive ? 1.38 : 1.44,
+                      letterSpacing: isActive ? "0.01em" : "0em",
+                    }}
+                  >
+                    {text}
+                    <div className="lyric-fill-ov" aria-hidden="true">
+                      <span>{text}</span>
+                    </div>
+                  </div>
+                  {trans && (
+                    <div
+                      className="mini-lyric-trans text-[var(--ink-2)] break-words"
+                      style={{
+                        fontSize: `${
+                          isActive
+                            ? layout.transFontSize
+                            : Math.max(10.5, Number((layout.transFontSize * 0.9).toFixed(1)))
+                        }px`,
+                        lineHeight: 1.38,
+                        marginTop: isActive ? 4 : 2,
+                        opacity: isActive ? 0.88 : 0.72,
+                      }}
+                    >
+                      {trans}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : plainLines.length > 0 ? (
+        <div
+          className="relative flex-1 min-h-0 overflow-y-auto mini-lyrics-mask cursor-default select-text"
+          style={{
+            paddingLeft: layout.padX,
+            paddingRight: layout.padX,
+          }}
+        >
+          <div
+            className="flex flex-col items-center text-center"
+            style={{
+              paddingTop: Math.max(16, Math.round(layout.padY * 2)),
+              paddingBottom: Math.max(20, Math.round(layout.padY * 2.5)),
+              gap: Math.max(8, layout.linePadY),
+            }}
+          >
+            {plainLines.map((line, i) => (
+              <p
+                key={i}
+                className="w-full text-[var(--ink-2)] break-words m-0"
+                style={{
+                  fontSize: `${layout.subFontSize}px`,
+                  lineHeight: 1.5,
+                }}
+              >
+                {line}
+              </p>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div
+          onDoubleClick={onRestore}
+          title={tr("双击还原主窗口", "Double-click to restore main window")}
+          className="flex-1 min-h-0 flex flex-col items-center justify-center text-center cursor-pointer px-4"
+          style={{ gap: Math.max(6, Math.round(layout.gap * 1.1)) }}
+        >
+          <Music2
+            size={Math.round(clamp(layout.activeFontSize * 1.15, 20, 32))}
+            className="text-[var(--ink-3)] opacity-45"
+          />
+          <div
+            className="font-medium text-[var(--ink-2)] opacity-80 line-clamp-2"
+            style={{
+              fontSize: `${Math.max(13, layout.subFontSize)}px`,
+              lineHeight: 1.45,
+            }}
+          >
+            {lyricsLoading
+              ? tr("正在加载歌词…", "Loading lyrics…")
+              : current
+                ? tr("纯音乐 / 暂无滚动歌词", "Instrumental / No synced lyrics")
+                : tr("双击此处或右上角还原主窗口", "Double-click here or top-right to restore")}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 实时滚动/跑马灯歌词栏组件（单行紧凑模式与多行展开模式分治，隔离 pos 高频刷新） */
+function MiniLyricBar({
+  onRestore,
+  layout,
+  miniLyricScale,
+  onAdjustScale,
+  onResetScale,
+}: {
+  onRestore: () => void;
+  layout: MiniLayoutMetrics["lyric"];
+  miniLyricScale: number;
+  onAdjustScale: (delta: number) => void;
+  onResetScale: () => void;
+}) {
+  const { tr } = useI18n();
   const lyrics = useStore((s) => s.lyrics);
   const current = useStore((s) => s.current);
   const lyricsShowTrans = useStore((s) => s.lyricsShowTrans);
@@ -233,32 +857,30 @@ function MiniLyricBar({
     [lyrics]
   );
 
-  // 二分查找定位当前行索引
-  const activeIdx = useMemo(() => {
-    if (!timedLines.length) return -1;
-    const lyricPos = Math.max(0, pos + (lyricOffsetMs ?? 0));
-    let lo = 0;
-    let hi = timedLines.length - 1;
-    let ans = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if ((timedLines[mid].timeMs ?? 0) <= lyricPos) {
-        ans = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
+  // 仅在单行模式下跟踪当前行索引（仅在真正换行时更新 state，零 250ms 无效重渲染）
+  const [singleActiveIdx, setSingleActiveIdx] = useState(-1);
+  useEffect(() => {
+    if (layout.multiLine) return;
+    const syncIdx = (pos: number, offset: number) => {
+      const idx = findActiveLyricIndex(timedLines, Math.max(0, pos + offset));
+      setSingleActiveIdx((prev) => (prev === idx ? prev : idx));
+    };
+    const st0 = useStore.getState();
+    syncIdx(st0.pos, st0.lyricOffsetMs ?? 0);
+    let lastPos = st0.pos;
+    let lastOffset = st0.lyricOffsetMs ?? 0;
+    return useStore.subscribe((s) => {
+      const off = s.lyricOffsetMs ?? 0;
+      if (s.pos !== lastPos || off !== lastOffset) {
+        lastPos = s.pos;
+        lastOffset = off;
+        syncIdx(s.pos, off);
       }
-    }
-    return ans;
-  }, [timedLines, pos, lyricOffsetMs]);
+    });
+  }, [timedLines, layout.multiLine]);
 
-  const activeLyric = activeIdx >= 0 ? timedLines[activeIdx] : null;
-  const prevLyric = activeIdx > 0 ? timedLines[activeIdx - 1] : null;
-  const nextLyric =
-    activeIdx >= 0 && activeIdx + 1 < timedLines.length ? timedLines[activeIdx + 1] : null;
-  const next2Lyric =
-    activeIdx >= 0 && activeIdx + 2 < timedLines.length ? timedLines[activeIdx + 2] : null;
-
+  const activeLyric =
+    !layout.multiLine && singleActiveIdx >= 0 ? timedLines[singleActiveIdx] : null;
   const lyricText = activeLyric?.text?.trim();
   const lyricTrans = lyricsShowTrans && activeLyric?.trans?.trim();
 
@@ -267,8 +889,8 @@ function MiniLyricBar({
       ? `${lyricText}  (${lyricTrans})`
       : lyricText
     : current
-    ? tr("♪ 纯音乐 / 暂无滚动歌词", "♪ Instrumental / No synced lyrics")
-    : tr("双击此处或右上角还原主窗口", "Double-click here or top-right to restore");
+      ? tr("♪ 纯音乐 / 暂无滚动歌词", "♪ Instrumental / No synced lyrics")
+      : tr("双击此处或右上角还原主窗口", "Double-click here or top-right to restore");
 
   // 单行模式歌词超长跑马灯：利用独立不可见标尺精确测量当前字号下的真实物理宽度
   const containerRef = useRef<HTMLDivElement>(null);
@@ -304,111 +926,14 @@ function MiniLyricBar({
   }, [displayText, layout.fontSize, layout.multiLine]);
 
   if (layout.multiLine) {
-    const showPrev =
-      !!prevLyric && layout.availableHeight >= Math.max(120, layout.activeFontSize * 6.8);
-    const showNext =
-      !!nextLyric && layout.availableHeight >= Math.max(92, layout.activeFontSize * 5.0);
-    const showNext2 =
-      !!next2Lyric && layout.availableHeight >= Math.max(175, layout.activeFontSize * 9.5);
-
     return (
-      <div
-        onDoubleClick={onRestore}
-        title={tr("双击还原主窗口", "Double-click to restore main window")}
-        style={{
-          marginLeft: layout.marginX,
-          marginRight: layout.marginX,
-          marginBottom: layout.marginBottom,
-          paddingLeft: layout.padX,
-          paddingRight: layout.padX,
-          paddingTop: layout.padY,
-          paddingBottom: layout.padY,
-          borderRadius: layout.radius,
-        }}
-        className="flex-1 min-h-0 bg-[var(--shade)] border border-[var(--line)] flex flex-col justify-between overflow-hidden pointer-events-auto cursor-pointer"
-      >
-        {/* 顶栏：图标 + 专辑/歌词标签 + 播放时间 */}
-        <div
-          className="flex items-center justify-between shrink-0"
-          style={{ gap: layout.gap }}
-        >
-          <div className="flex items-center min-w-0" style={{ gap: layout.gap }}>
-            <Music2
-              size={layout.iconSize}
-              className="text-[var(--accent)] shrink-0 opacity-80"
-            />
-            <span
-              className="text-[var(--ink-3)] truncate"
-              style={{ fontSize: `${layout.timeFontSize}px`, lineHeight: 1.25 }}
-            >
-              {current?.album || tr("实时歌词", "Synced Lyrics")}
-            </span>
-          </div>
-          <div
-            className="font-mono text-[var(--ink-3)] tabular-nums shrink-0 opacity-80"
-            style={{ fontSize: `${layout.timeFontSize}px`, lineHeight: 1.25 }}
-          >
-            {fmtTime(pos)} / {fmtTime(dur || current?.durationMs || 0)}
-          </div>
-        </div>
-
-        {/* 中部：多行同步歌词主体 */}
-        <div
-          className="flex-1 min-h-0 flex flex-col items-center justify-center text-center overflow-hidden px-1 select-text"
-          style={{ gap: Math.max(3, Math.round(layout.gap * 0.7)) }}
-        >
-          {lyricText ? (
-            <>
-              {showPrev && (
-                <div
-                  className="w-full truncate text-[var(--ink-3)] opacity-65 transition-all"
-                  style={{ fontSize: `${layout.subFontSize}px`, lineHeight: 1.3 }}
-                >
-                  {prevLyric.text.trim()}
-                </div>
-              )}
-              <div
-                className="w-full font-semibold text-[var(--accent-strong)] line-clamp-2 break-words transition-all"
-                style={{ fontSize: `${layout.activeFontSize}px`, lineHeight: 1.32 }}
-                title={displayText}
-              >
-                {lyricText}
-              </div>
-              {lyricTrans && (
-                <div
-                  className="w-full text-[var(--ink-2)] truncate opacity-90"
-                  style={{ fontSize: `${layout.subFontSize}px`, lineHeight: 1.3 }}
-                >
-                  {lyricTrans}
-                </div>
-              )}
-              {showNext && (
-                <div
-                  className="w-full truncate text-[var(--ink-3)] opacity-75 transition-all"
-                  style={{ fontSize: `${layout.subFontSize}px`, lineHeight: 1.3 }}
-                >
-                  {nextLyric.text.trim()}
-                </div>
-              )}
-              {showNext2 && (
-                <div
-                  className="w-full truncate text-[var(--ink-3)] opacity-50 transition-all"
-                  style={{ fontSize: `${layout.subFontSize}px`, lineHeight: 1.3 }}
-                >
-                  {next2Lyric.text.trim()}
-                </div>
-              )}
-            </>
-          ) : (
-            <div
-              className="w-full font-medium text-[var(--ink-2)] opacity-85 line-clamp-2"
-              style={{ fontSize: `${layout.fontSize}px`, lineHeight: 1.35 }}
-            >
-              {displayText}
-            </div>
-          )}
-        </div>
-      </div>
+      <MiniMultiLineLyrics
+        onRestore={onRestore}
+        layout={layout}
+        miniLyricScale={miniLyricScale}
+        onAdjustScale={onAdjustScale}
+        onResetScale={onResetScale}
+      />
     );
   }
 
@@ -426,9 +951,9 @@ function MiniLyricBar({
         borderRadius: layout.radius,
         gap: layout.gap,
       }}
-      className="bg-[var(--shade)] border border-[var(--line)] flex items-center overflow-hidden pointer-events-auto cursor-pointer shrink-0"
+      className="mini-lyric-bar flex items-center overflow-hidden pointer-events-auto cursor-pointer shrink-0"
     >
-      <Music2 size={layout.iconSize} className="text-[var(--accent)] shrink-0 opacity-80" />
+      <Music2 size={layout.iconSize} className="text-[var(--accent)] shrink-0 opacity-85" />
       {/* 离屏标尺：与实际文字拥有完全一致的动态字号字体，用于准确计算文本在当前窗口尺寸下的真实物理宽度 */}
       <span
         ref={measureRef}
@@ -469,12 +994,7 @@ function MiniLyricBar({
           <span className="truncate block leading-tight">{displayText}</span>
         )}
       </div>
-      <div
-        style={{ fontSize: `${layout.timeFontSize}px` }}
-        className="font-mono text-[var(--ink-3)] tabular-nums shrink-0 opacity-75"
-      >
-        {fmtTime(pos)} / {fmtTime(dur || current?.durationMs || 0)}
-      </div>
+      <MiniTimeReadout fontSize={layout.timeFontSize} />
     </div>
   );
 }
@@ -599,7 +1119,22 @@ export default function MiniPlayer() {
   const prev = useStore((s) => s.prev);
   const setMiniPlayer = useStore((s) => s.setMiniPlayer);
 
-  // 实时监测小窗尺寸，驱动文字、封面、按钮与歌词面板连续自适应缩放
+  const [miniLyricScale, setMiniLyricScale] = useState<number>(loadMiniLyricScale);
+
+  const handleAdjustLyricScale = useCallback((delta: number) => {
+    setMiniLyricScale((prevScale) => {
+      const nextScale = Number(clamp(prevScale + delta, 0.8, 1.35).toFixed(2));
+      saveMiniLyricScale(nextScale);
+      return nextScale;
+    });
+  }, []);
+
+  const handleResetLyricScale = useCallback(() => {
+    setMiniLyricScale(1);
+    saveMiniLyricScale(1);
+  }, []);
+
+  // 实时监测小窗尺寸，驱动文字、封面、按钮与歌词舞台连续自适应缩放
   const rootRef = useRef<HTMLDivElement>(null);
   const [winSize, setWinSize] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== "undefined" ? window.innerWidth || 360 : 360,
@@ -631,8 +1166,8 @@ export default function MiniPlayer() {
   }, []);
 
   const layout = useMemo(
-    () => computeMiniLayout(winSize.width, winSize.height),
-    [winSize.width, winSize.height]
+    () => computeMiniLayout(winSize.width, winSize.height, miniLyricScale),
+    [winSize.width, winSize.height, miniLyricScale]
   );
 
   // 置顶状态
@@ -999,9 +1534,15 @@ export default function MiniPlayer() {
         </div>
       </div>
 
-      {/* 中部：实时滚动歌词栏（极矮窗口自动隐藏避免挤压，高窗口自动扩展为多行歌词面板） */}
+      {/* 中部：实时滚动歌词栏（极矮窗口自动隐藏避免挤压，高窗口自动扩展为多行滚动歌词舞台） */}
       {!layout.isUltraCompact && (
-        <MiniLyricBar onRestore={handleRestore} layout={layout.lyric} />
+        <MiniLyricBar
+          onRestore={handleRestore}
+          layout={layout.lyric}
+          miniLyricScale={miniLyricScale}
+          onAdjustScale={handleAdjustLyricScale}
+          onResetScale={handleResetLyricScale}
+        />
       )}
 
       {/* 底部交互式进度条 */}

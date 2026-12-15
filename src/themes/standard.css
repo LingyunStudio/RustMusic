@@ -866,3 +866,54 @@ html[data-ui="standard"] .mini-quality {
   background: var(--accent-weak);
   border: 1px solid var(--accent-soft);
 }
+html[data-ui="standard"] .mini-lyric-bar {
+  background: var(--shade);
+  border: 1px solid var(--line);
+}
+html[data-ui="standard"] .mini-lyric-stage {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent-weak) 28%, var(--shade)) 0%,
+    var(--shade) 42%,
+    color-mix(in srgb, var(--shade) 72%, transparent) 100%
+  );
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+html[data-ui="standard"][data-theme="light"] .mini-lyric-stage {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.58) 0%,
+    color-mix(in srgb, var(--shade) 72%, rgba(255, 255, 255, 0.42)) 100%
+  );
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 1px 3px rgba(37, 50, 68, 0.04);
+}
+html[data-ui="standard"] .mini-lyrics-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 12%,
+    black 86%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 12%,
+    black 86%,
+    transparent 100%
+  );
+}
+html[data-ui="standard"] .mini-lyric-main {
+  color: var(--ink-2);
+  transition: color 0.25s ease;
+}
+html[data-ui="standard"] .mini-lyric-main.active {
+  color: color-mix(in srgb, var(--ink) 56%, transparent);
+}
+html[data-ui="standard"] .mini-lyric-row:hover .mini-lyric-main:not(.active) {
+  color: var(--ink);
+}
