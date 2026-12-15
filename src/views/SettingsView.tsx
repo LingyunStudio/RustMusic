@@ -10,7 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useStore } from "../store";
-import { api } from "../api";
+import { api, listenEvent } from "../api";
 import { Select } from "../components/Select";
 import { PLATFORM } from "../platform";
 import { getMenubarLyricsColor, setMenubarLyricsColor } from "../store/menubar";
@@ -209,14 +209,12 @@ export default function SettingsView() {
     useStore.getState().refreshCacheBytes();
     let unbind: (() => void) | undefined;
     let disposed = false;
-    import("../api").then(({ listenEvent }) =>
-      listenEvent<{ current: string }>("device://changed", () => {
-        if (!disposed) refreshDevices();
-      }).then((u) => {
-        if (disposed) u();
-        else unbind = u;
-      })
-    );
+    listenEvent<{ current: string }>("device://changed", () => {
+      if (!disposed) refreshDevices();
+    }).then((u) => {
+      if (disposed) u();
+      else unbind = u;
+    });
     return () => {
       disposed = true;
       unbind?.();

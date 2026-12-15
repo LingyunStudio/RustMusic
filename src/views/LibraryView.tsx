@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Clock3,
+  Disc3,
   Download,
   FolderOpen,
   FolderTree,
@@ -15,6 +16,7 @@ import {
   Search,
   Shuffle,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import { useStore } from "../store";
@@ -22,6 +24,7 @@ import { useI18n } from "../i18n";
 import { api } from "../api";
 import TrackList, { type SortKey } from "../components/TrackList";
 import LibraryFolderRail from "../components/LibraryFolderRail";
+import LibraryGridView from "../components/LibraryGridView";
 import Modal from "../components/Modal";
 import ViewShell from "../components/ViewShell";
 import { ConfirmModal } from "../components/Dialogs";
@@ -130,6 +133,25 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
   // 批量多选：key 与 unavailable/手动排序一致（track:<id> / netease:<rid>…）
   const [batchMode, setBatchMode] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
+  // 资料库展示形态：歌曲列表 / 专辑墙 / 艺术家网格（持久化）
+  const [libraryTab, setLibraryTab] = useState<"tracks" | "albums" | "artists">(() => {
+    try {
+      const v = localStorage.getItem("rustmusic.libraryTab");
+      if (v === "albums" || v === "artists") return v;
+    } catch {}
+    return "tracks";
+  });
+  const switchLibraryTab = (tab: "tracks" | "albums" | "artists") => {
+    setLibraryTab(tab);
+    if (tab !== "tracks" && batchMode) {
+      setBatchMode(false);
+      setSel(new Set());
+    }
+    try {
+      localStorage.setItem("rustmusic.libraryTab", tab);
+    } catch {}
+  };
+  const showGrid = mode === "library" && libraryTab !== "tracks";
   const [pickerOpen, setPickerOpen] = useState(false);
   const [newPlName, setNewPlName] = useState("");
   // “创建并添加”进行中：双击会创建两个同名歌单（后端不按名去重）
@@ -731,15 +753,47 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
             )}
           </div>
 
-          {/* 资料库右上角：目录分类折叠开关（收起但仍在筛选某子目录时显示当前目录药丸防遗忘） */}
-          {mode === "library" && folderTree.roots.length > 0 && (
+          {/* 资料库右上角：歌曲/专辑/艺术家视图切换 + 目录分类折叠开关 */}
+          {mode === "library" && (
             <div className="flex items-center gap-2 shrink-0">
-              {!showFolderRail && selectedFolder && (
+              <div
+                className={
+                  isSkeuo
+                    ? "flex items-center p-0.5 rounded-xl bg-[var(--sk-groove-bg)] border border-[var(--sk-groove-border)] shadow-[var(--sk-groove-shadow)]"
+                    : "flex items-center p-0.5 rounded-xl bg-[var(--shade)] border border-[var(--line)]"
+                }
+              >
+                {(
+                  [
+                    { key: "tracks", zh: "歌曲", en: "Tracks", icon: ListMusic },
+                    { key: "albums", zh: "专辑", en: "Albums", icon: Disc3 },
+                    { key: "artists", zh: "艺术家", en: "Artists", icon: Users },
+                  ] as const
+                ).map(({ key, zh, en, icon: TabIcon }) => {
+                  const active = libraryTab === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => switchLibraryTab(key)}
+                      className={`h-7 px-2.5 rounded-lg flex items-center gap-1.5 text-[11.5px] transition-all ${
+                        active
+                          ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-semibold shadow-sm"
+                          : "text-[var(--ink-3)] hover:text-[var(--ink)]"
+                      }`}
+                    >
+                      <TabIcon size={12.5} />
+                      {tr(zh, en)}
+                    </button>
+                  );
+                })}
+              </div>
+              {folderTree.roots.length > 0 && !showFolderRail && selectedFolder && (
                 <button
                   type="button"
                   onClick={() => setLibraryFolderKey(null)}
                   title={tr("点击清除目录筛选，回到全部歌曲", "Click to clear folder filter")}
-                  className={`chip !px-2.5 !py-1.5 !text-[11.5px] flex items-center gap-1.5 max-w-[200px] ${
+                  className={`chip !px-2.5 !py-1.5 !text-[11.5px] flex items-center gap-1.5 max-w-[180px] ${
                     isSkeuo
                       ? "active"
                       : "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
@@ -750,38 +804,40 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
                   <X size={11} className="shrink-0 opacity-80" />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setLibraryFolderRailOpen(!showFolderRail)}
-                title={
-                  showFolderRail
-                    ? tr("收起左侧目录分类栏", "Hide folder tree")
-                    : tr("展开左侧目录分类栏（按本地文件夹分类浏览）", "Show folder tree")
-                }
-                className={
-                  isSkeuo
-                    ? `btn-secondary !px-3 !py-1.5 !text-[12px] ${
-                        showFolderRail ? "!text-[var(--accent-strong)]" : ""
-                      }`
-                    : `btn-secondary !px-3 !py-1.5 !text-[12px] ${
-                        showFolderRail
-                          ? "!text-[var(--accent-strong)] !border-[var(--accent)] !bg-[var(--accent-weak)]"
-                          : ""
-                      }`
-                }
-                style={
-                  isSkeuo && showFolderRail
-                    ? {
-                        background: "var(--sk-pressed-bg)",
-                        borderColor: "var(--sk-pressed-border)",
-                        boxShadow: "var(--sk-pressed-shadow)",
-                      }
-                    : undefined
-                }
-              >
-                <FolderTree size={13} />
-                {tr("目录分类", "Folders")}
-              </button>
+              {folderTree.roots.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLibraryFolderRailOpen(!showFolderRail)}
+                  title={
+                    showFolderRail
+                      ? tr("收起左侧目录分类栏", "Hide folder tree")
+                      : tr("展开左侧目录分类栏（按本地文件夹分类浏览）", "Show folder tree")
+                  }
+                  className={
+                    isSkeuo
+                      ? `btn-secondary !px-3 !py-1.5 !text-[12px] ${
+                          showFolderRail ? "!text-[var(--accent-strong)]" : ""
+                        }`
+                      : `btn-secondary !px-3 !py-1.5 !text-[12px] ${
+                          showFolderRail
+                            ? "!text-[var(--accent-strong)] !border-[var(--accent)] !bg-[var(--accent-weak)]"
+                            : ""
+                        }`
+                  }
+                  style={
+                    isSkeuo && showFolderRail
+                      ? {
+                          background: "var(--sk-pressed-bg)",
+                          borderColor: "var(--sk-pressed-border)",
+                          boxShadow: "var(--sk-pressed-shadow)",
+                        }
+                      : undefined
+                  }
+                >
+                  <FolderTree size={13} />
+                  {tr("目录分类", "Folders")}
+                </button>
+              )}
             </div>
           )}
 
@@ -835,8 +891,8 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
           )}
         </div>
 
-        {/* 统一控制栏：播放全部、随机、批量管理在最前，排序居中，搜索框靠右并保同一行 */}
-        <div className="flex items-center gap-2 mt-3.5 w-full flex-nowrap min-w-0">
+        {/* 统一控制栏：窄窗自动优雅折行，宽屏单行排布 */}
+        <div className="flex items-center gap-2 gap-y-2 mt-3.5 w-full flex-wrap min-w-0">
           {(sortedTracks.length > 0 || mergedEntries.length > 0) && (
             <>
               <button className="btn-primary shrink-0 !px-3 !py-1.5 !text-[12px]" onClick={() => playAll(false)}>
@@ -850,37 +906,41 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
                 <Shuffle size={13} />
                 {tr("随机", "Shuffle")}
               </button>
-              <button
-                className={`btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[12px] ${batchMode ? "!text-[var(--accent)] !border-[var(--accent)]" : ""}`}
-                disabled={manualActive}
-                title={
-                  manualActive
-                    ? tr("手动排序模式下不可多选", "Batch select disabled in Manual sort")
-                    : tr(
-                        "批量选择：加入播放列表 / 队列 / 下载",
-                        "Batch select: add to playlist, queue, or download"
-                      )
-                }
-                onClick={() => {
-                  setBatchMode(!batchMode);
-                  setSel(new Set());
-                }}
-              >
-                <ListChecks size={13} />
-                {batchMode ? tr("退出批量", "Exit Batch") : tr("批量管理", "Batch")}
-              </button>
+              {!showGrid && (
+                <button
+                  className={`btn-secondary shrink-0 !px-2.5 !py-1.5 !text-[12px] ${batchMode ? "!text-[var(--accent)] !border-[var(--accent)]" : ""}`}
+                  disabled={manualActive}
+                  title={
+                    manualActive
+                      ? tr("手动排序模式下不可多选", "Batch select disabled in Manual sort")
+                      : tr(
+                          "批量选择：加入播放列表 / 队列 / 下载",
+                          "Batch select: add to playlist, queue, or download"
+                        )
+                  }
+                  onClick={() => {
+                    setBatchMode(!batchMode);
+                    setSel(new Set());
+                  }}
+                >
+                  <ListChecks size={13} />
+                  {batchMode ? tr("退出批量", "Exit Batch") : tr("批量管理", "Batch")}
+                </button>
+              )}
 
               <div className="w-px h-4 bg-[var(--line)] mx-0.5 shrink-0" />
             </>
           )}
 
           {/* 排序标签 */}
-          <div className="flex items-center gap-1 shrink-0 flex-nowrap">
+          <div className="flex items-center gap-1 flex-wrap">
             <span className="text-[11px] text-[var(--ink-3)] mr-0.5 shrink-0">
               {tr("排序", "Sort")}
             </span>
             {SORTS.filter(
-              (s) => s.key !== "manual" || mode === "library" || mode === "liked"
+              (s) =>
+                (s.key !== "manual" || ((mode === "library" || mode === "liked") && !showGrid)) &&
+                (!showGrid || s.key === "added" || s.key === "title" || s.key === "artist" || s.key === "duration")
             ).map((s) => (
               <button
                 key={s.key}
@@ -896,21 +956,21 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
                 }`}
               >
                 {s.key === "manual" && <MoveVertical size={11} className="mr-0.5 -ml-0.5 inline" />}
-                {tr(s.zh, s.en)}
+                {showGrid && s.key === "duration" ? tr("曲目数", "Tracks") : tr(s.zh, s.en)}
                 {sortKey === s.key && s.key !== "manual" && (
                   <span className="ml-0.5">{dir === 1 ? "↑" : "↓"}</span>
                 )}
               </button>
             ))}
-            {manualActive && (
+            {manualActive && !showGrid && (
               <span className="text-[10px] text-[var(--ink-3)] ml-0.5 shrink-0">
                 {tr("可拖动调序", "Drag to reorder")}
               </span>
             )}
           </div>
 
-          {/* 右侧搜索框：自适应宽度且与前排按钮保持同一行 */}
-          <div className="relative ml-auto min-w-[140px] max-w-[210px] flex-1 shrink">
+          {/* 右侧搜索框：自适应宽度 */}
+          <div className="relative ml-auto min-w-[150px] max-w-[240px] flex-1">
             <Search
               size={13}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-3)]"
@@ -1038,7 +1098,7 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
               </div>
             )}
 
-            {(sortedTracks.length > 0 || mergedRows.length > 0) && (
+            {!showGrid && (sortedTracks.length > 0 || mergedRows.length > 0) && (
               <div
                 className={
                   isLiquid
@@ -1054,7 +1114,7 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
               </div>
             )}
           {/* 批量操作栏：多选模式下显示 */}
-          {batchMode && (
+          {!showGrid && batchMode && (
             <div className="flex items-center gap-2 px-5 py-2.5 border-b border-[var(--line)] shrink-0 flex-wrap">
               <span className="text-[12.5px] text-[var(--ink-2)] mr-1">
                 {tr(`已选 ${sel.size} 首`, `${sel.size} selected`)}
@@ -1199,58 +1259,67 @@ export default function LibraryView({ mode, folderKey }: { mode: Mode; folderKey
               </span>
             </div>
           )}
-          <TrackList
-            tracks={sortedTracks}
-            inCard
-            onlineEntries={onlineEntries}
-            mergedRows={mergedRows.length ? mergedRows : undefined}
-            dragSortable={manualActive && !batchMode}
-            onDragReorder={manualActive ? onDragReorder : undefined}
-            selection={{
-              active: batchMode,
-              keys: sel,
-              onToggle: toggleSelKey,
-            }}
-            onMetaClick={(field, text) => openDetailPage(field, text)}
-            onPlayMerged={
-              mergedEntries.length ? (idx) => playEntries(mergedEntries, idx) : undefined
-            }
-            onDeleteTrack={mode === "library" || mode === "folder" ? (t) => setDeleteTarget(t) : undefined}
-            emptyHint={
-              mode === "library"
-                ? selectedFolder
-                  ? tr("该目录下没有匹配的歌曲", "No matching tracks in this folder")
-                  : tr("资料库还是空的", "Your library is empty")
-                : mode === "folder"
-                  ? tr(
-                      "该目录下暂无歌曲（可能尚未扫描或文件已移走）",
-                      "No tracks found in this folder (check library folders or rescan)"
-                    )
-                  : mode === "liked"
-                    ? tr("还没有喜欢的音乐", "No liked songs yet")
-                    : tr("还没有播放记录", "No playback history yet")
-            }
-            emptyAction={
-              mode === "library"
-                ? selectedFolder
-                  ? { label: tr("查看全部歌曲", "Show All Tracks"), onClick: () => setLibraryFolderKey(null) }
-                  : { label: tr("添加音乐文件夹", "Add Music Folder"), onClick: addFolderByDialog }
-                : mode === "folder" && activePinnedFolder
-                  ? {
-                      label: tr("打开所在目录", "Open Folder"),
-                      onClick: () =>
-                        api
-                          .openFolder(activePinnedFolder.path)
-                          .catch((e) => toast(String(e), "error")),
-                    }
-                  : mode === "liked"
+          {showGrid ? (
+            <LibraryGridView
+              mode={libraryTab === "artists" ? "artists" : "albums"}
+              tracks={filtered}
+              sortKey={sortKey}
+              dir={dir}
+            />
+          ) : (
+            <TrackList
+              tracks={sortedTracks}
+              inCard
+              onlineEntries={onlineEntries}
+              mergedRows={mergedRows.length ? mergedRows : undefined}
+              dragSortable={manualActive && !batchMode}
+              onDragReorder={manualActive ? onDragReorder : undefined}
+              selection={{
+                active: batchMode,
+                keys: sel,
+                onToggle: toggleSelKey,
+              }}
+              onMetaClick={(field, text) => openDetailPage(field, text)}
+              onPlayMerged={
+                mergedEntries.length ? (idx) => playEntries(mergedEntries, idx) : undefined
+              }
+              onDeleteTrack={mode === "library" || mode === "folder" ? (t) => setDeleteTarget(t) : undefined}
+              emptyHint={
+                mode === "library"
+                  ? selectedFolder
+                    ? tr("该目录下没有匹配的歌曲", "No matching tracks in this folder")
+                    : tr("资料库还是空的", "Your library is empty")
+                  : mode === "folder"
+                    ? tr(
+                        "该目录下暂无歌曲（可能尚未扫描或文件已移走）",
+                        "No tracks found in this folder (check library folders or rescan)"
+                      )
+                    : mode === "liked"
+                      ? tr("还没有喜欢的音乐", "No liked songs yet")
+                      : tr("还没有播放记录", "No playback history yet")
+              }
+              emptyAction={
+                mode === "library"
+                  ? selectedFolder
+                    ? { label: tr("查看全部歌曲", "Show All Tracks"), onClick: () => setLibraryFolderKey(null) }
+                    : { label: tr("添加音乐文件夹", "Add Music Folder"), onClick: addFolderByDialog }
+                  : mode === "folder" && activePinnedFolder
                     ? {
-                        label: tr("去资料库逛逛", "Browse Library"),
-                        onClick: () => useStore.getState().setView("library"),
+                        label: tr("打开所在目录", "Open Folder"),
+                        onClick: () =>
+                          api
+                            .openFolder(activePinnedFolder.path)
+                            .catch((e) => toast(String(e), "error")),
                       }
-                    : undefined
-            }
-          />
+                    : mode === "liked"
+                      ? {
+                          label: tr("去资料库逛逛", "Browse Library"),
+                          onClick: () => useStore.getState().setView("library"),
+                        }
+                      : undefined
+              }
+            />
+          )}
           </div>
         </div>
         </ViewShell>

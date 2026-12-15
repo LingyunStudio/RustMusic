@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Heart, Maximize2, Mic2, Minimize2, Music4 } from "lucide-react";
 import { useStore } from "../store";
 import { formatLyricSource, useI18n } from "../i18n";
 import CoverImg from "./CoverImg";
-import NowPlayingSkeuo from "./NowPlaying.skeuo";
-import LyricMatchModal from "./LyricMatchModal";
 import { api, coverSrc } from "../api";
+
+const NowPlayingSkeuo = lazy(() => import("./NowPlaying.skeuo"));
+const LyricMatchModal = lazy(() => import("./LyricMatchModal"));
 import { skinUri } from "../skins";
 import {
   applyLyricFill,
@@ -21,7 +22,13 @@ import {
 
 export default function NowPlaying() {
   const uiTheme = useStore((s) => s.uiTheme);
-  if (uiTheme === "skeuo") return <NowPlayingSkeuo />;
+  if (uiTheme === "skeuo") {
+    return (
+      <Suspense fallback={null}>
+        <NowPlayingSkeuo />
+      </Suspense>
+    );
+  }
   return <NowPlayingStandardOrLiquid isLiquid={uiTheme === "liquid"} />;
 }
 
@@ -809,15 +816,17 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
           </div>
         </div>
       </div>
-      {current.kind === "track" && current.id != null && (
-        <LyricMatchModal
-          open={matchOpen}
-          onClose={() => setMatchOpen(false)}
-          trackId={current.id}
-          title={current.title}
-          artist={current.artist}
-          durationMs={current.durationMs}
-        />
+      {matchOpen && current.kind === "track" && current.id != null && (
+        <Suspense fallback={null}>
+          <LyricMatchModal
+            open={matchOpen}
+            onClose={() => setMatchOpen(false)}
+            trackId={current.id}
+            title={current.title}
+            artist={current.artist}
+            durationMs={current.durationMs}
+          />
+        </Suspense>
       )}
     </div>
   );

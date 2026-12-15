@@ -81,9 +81,9 @@ pub async fn exit_mini_mode(app: AppHandle) -> Result<(), String> {
                 let (x, y, width, height, is_max) = (p[0], p[1], p[2], p[3], p[4] > 0.5);
                 if width >= 600.0 && height >= 400.0 {
                     let sf = w.scale_factor().unwrap_or(1.0);
-                    let min_w = (1280.0 * sf).round();
-                    let min_h = (660.0 * sf).round();
-                    let _ = w.set_min_size(Some(tauri::LogicalSize::new(1280.0, 660.0)));
+                    let min_w = (880.0 * sf).round();
+                    let min_h = (600.0 * sf).round();
+                    let _ = w.set_min_size(Some(tauri::LogicalSize::new(880.0, 600.0)));
                     let _ = w.set_size(tauri::PhysicalSize::new(
                         width.max(min_w) as u32,
                         height.max(min_h) as u32,
@@ -97,7 +97,7 @@ pub async fn exit_mini_mode(app: AppHandle) -> Result<(), String> {
             }
         }
         if !restored {
-            let _ = w.set_min_size(Some(tauri::LogicalSize::new(1280.0, 660.0)));
+            let _ = w.set_min_size(Some(tauri::LogicalSize::new(880.0, 600.0)));
             let _ = w.set_size(tauri::LogicalSize::new(1280.0, 880.0));
             let _ = w.center();
         }
@@ -242,8 +242,8 @@ pub(crate) fn restore_main_geom(app: &AppHandle, conn: &rusqlite::Connection) {
         return;
     }
     let sf = w.scale_factor().unwrap_or(1.0);
-    let min_w = (1280.0 * sf).round() as u32;
-    let min_h = (660.0 * sf).round() as u32;
+    let min_w = (880.0 * sf).round() as u32;
+    let min_h = (600.0 * sf).round() as u32;
     let _ = w.set_size(tauri::PhysicalSize::new(width.max(min_w), height.max(min_h)));
     let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
     if is_max {

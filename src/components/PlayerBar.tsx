@@ -611,6 +611,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
   const toggleLike = useStore((s) => s.toggleLike);
   const setNowPlayingOpen = useStore((s) => s.setNowPlayingOpen);
   const setQueueOpen = useStore((s) => s.setQueueOpen);
+  const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
   const miniPlayer = useStore((s) => s.miniPlayer);
   const setMiniPlayer = useStore((s) => s.setMiniPlayer);
 
@@ -669,10 +670,14 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
 
   return (
     <div
-      className={`anim-bar absolute bottom-0 right-0 z-50 ${
+      className={`anim-bar absolute bottom-0 right-0 z-50 transition-[left] duration-200 ${
         isLiquid
-          ? `pl-5 pr-4 pb-3 pt-1 ${centered ? "left-0" : "left-[250px]"}`
-          : `px-6 pb-4 pt-1 ${centered ? "left-0" : "left-[236px]"}`
+          ? `pl-5 pr-4 pb-3 pt-1 ${
+              centered ? "left-0" : sidebarCollapsed ? "left-[82px]" : "left-[250px]"
+            }`
+          : `px-6 pb-4 pt-1 ${
+              centered ? "left-0" : sidebarCollapsed ? "left-[68px]" : "left-[236px]"
+            }`
       }`}
     >
       <DownloadStrip />
@@ -708,7 +713,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
       >
         {/* 曲目信息 */}
         {isSkeuo ? (
-          <div className="skeuo-display rounded-[11px] p-1.5 pr-2.5 flex items-center gap-2.5 w-[216px] xl:w-[252px] min-w-[168px] shrink">
+          <div className="skeuo-display rounded-[11px] p-1.5 pr-2.5 flex items-center gap-2.5 w-[clamp(160px,22vw,252px)] min-w-[148px] shrink">
             {current ? (
               <>
                 <button
@@ -925,7 +930,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
             )}
           </div>
         ) : (
-          <div className="flex items-center gap-4 w-[260px] min-w-[200px]">
+          <div className="flex items-center gap-3.5 w-[clamp(160px,23vw,260px)] min-w-[150px] shrink">
             {current ? (
               <>
                 <button

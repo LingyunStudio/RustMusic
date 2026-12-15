@@ -753,7 +753,6 @@ export default function SourcesView() {
   /** 打开扫码登录：过期自动换新码循环，直到成功或关闭弹窗 */
   const startBiliLogin = async () => {
     const runId = ++qrRunRef.current;
-    const { api } = await import("../api");
     try {
       for (;;) {
         if (qrRunRef.current !== runId) return;
@@ -1722,7 +1721,6 @@ export default function SourcesView() {
     if (!/^https?:\/\//.test(u)) return;
     const t = title.trim();
     try {
-      const { api } = await import("../api");
       const id = await api.addSource(u, t);
       await useStore.getState().refreshSources();
       setUrl("");

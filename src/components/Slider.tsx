@@ -12,6 +12,7 @@ export interface SliderProps {
   className?: string;
   thick?: number;
   showThumb?: "always" | "hover" | "never";
+  ariaLabel?: string;
 }
 
 export default function Slider({
@@ -24,6 +25,7 @@ export default function Slider({
   className = "",
   thick = 3,
   showThumb = "hover",
+  ariaLabel,
 }: SliderProps) {
   const [dragging, setDragging] = useState(false);
   const draggingRef = useRef(false);
@@ -46,7 +48,35 @@ export default function Slider({
   return (
     <div
       ref={trackRef}
-      className={`relative py-2 cursor-pointer select-none group touch-none ${className}`}
+      role="slider"
+      tabIndex={0}
+      aria-label={ariaLabel}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={Math.round(value * 100) / 100}
+      className={`relative py-2 cursor-pointer select-none group touch-none rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${className}`}
+      onKeyDown={(e) => {
+        let next: number | null = null;
+        if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+          next = Math.max(min, value - span * 0.02);
+        } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+          next = Math.min(max, value + span * 0.02);
+        } else if (e.key === "PageDown") {
+          next = Math.max(min, value - span * 0.1);
+        } else if (e.key === "PageUp") {
+          next = Math.min(max, value + span * 0.1);
+        } else if (e.key === "Home") {
+          next = min;
+        } else if (e.key === "End") {
+          next = max;
+        }
+        if (next != null) {
+          e.preventDefault();
+          e.stopPropagation();
+          onChange?.(next);
+          onCommit?.(next);
+        }
+      }}
       onPointerDown={(e) => {
         // 只响应鼠标左键（button === 0），中键/右键点击不触发拖动
         if (e.button !== 0) return;
@@ -132,7 +162,7 @@ export default function Slider({
             className="absolute inset-0 rounded-full origin-left"
             style={{
               transform: `scaleX(${pct})`,
-              background: "linear-gradient(90deg, #e8823f, var(--accent-strong))",
+              background: "linear-gradient(90deg, var(--accent), var(--accent-strong))",
             }}
           />
         </div>

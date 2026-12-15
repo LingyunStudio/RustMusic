@@ -1,23 +1,24 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api } from "./api";
 import { useStore } from "./store";
 import Titlebar from "./components/Titlebar";
 import Sidebar from "./components/Sidebar";
 import PlayerBar from "./components/PlayerBar";
-import MiniPlayer from "./components/MiniPlayer";
-import QueuePanel from "./components/QueuePanel";
-import NowPlaying from "./components/NowPlaying";
 import Logo from "./components/Logo";
 import ToastContainer from "./components/Toast";
 import UpdateDialog from "./components/UpdateDialog";
 import LibraryView from "./views/LibraryView";
-import PlaylistDetail from "./views/PlaylistDetail";
-import SourcesView from "./views/SourcesView";
-import SettingsView from "./views/SettingsView";
-import OnlineLibraryView from "./views/NeteaseView";
-import RecognizeView from "./views/RecognizeView";
-import ArtistAlbumView from "./views/ArtistAlbumView";
-import { Music2 } from "lucide-react";
+import { Loader2, Music2 } from "lucide-react";
+
+const MiniPlayer = lazy(() => import("./components/MiniPlayer"));
+const QueuePanel = lazy(() => import("./components/QueuePanel"));
+const NowPlaying = lazy(() => import("./components/NowPlaying"));
+const PlaylistDetail = lazy(() => import("./views/PlaylistDetail"));
+const SourcesView = lazy(() => import("./views/SourcesView"));
+const SettingsView = lazy(() => import("./views/SettingsView"));
+const OnlineLibraryView = lazy(() => import("./views/NeteaseView"));
+const RecognizeView = lazy(() => import("./views/RecognizeView"));
+const ArtistAlbumView = lazy(() => import("./views/ArtistAlbumView"));
 import { coverSrc } from "./api";
 import { extractColor, extractCoverPaletteCached, isRemoteCover } from "./utils";
 import { applySkin, skinSupportsFx, skinUri } from "./skins";
@@ -227,6 +228,23 @@ export default function App() {
     useStore.getState().init();
     // 音频律动桥：频谱事件订阅 + 窗口可见性门控（一次）
     initFx();
+    // 窄窗响应式侧边栏：<1040px 自动折叠为图标轨，拉宽后自动恢复用户偏好
+    const mq = window.matchMedia("(max-width: 1039px)");
+    const syncNarrow = (narrow: boolean) => {
+      const st = useStore.getState();
+      if (narrow) {
+        if (!st.sidebarCollapsed) st.setSidebarCollapsed(true, false);
+      } else {
+        let saved = false;
+        try {
+          saved = localStorage.getItem("rustmusic.sidebarCollapsed") === "1";
+        } catch {}
+        if (st.sidebarCollapsed !== saved) st.setSidebarCollapsed(saved, false);
+      }
+    };
+    const onMqChange = (e: MediaQueryListEvent) => syncNarrow(e.matches);
+    mq.addEventListener("change", onMqChange);
+    return () => mq.removeEventListener("change", onMqChange);
   }, []);
 
   // 同步全屏播放页开关到根节点，供 CSS 暂停底层被遮挡的列表动画与播放页内冗余折射滤镜（零列表 React 重渲染）
@@ -440,7 +458,9 @@ export default function App() {
   if (miniPlayer) {
     return (
       <div className="w-screen h-screen overflow-hidden select-none bg-[var(--bg)]">
-        <MiniPlayer />
+        <Suspense fallback={null}>
+          <MiniPlayer />
+        </Suspense>
         <ToastContainer />
       </div>
     );
@@ -465,28 +485,33 @@ export default function App() {
         <div className="relative flex flex-1 min-h-0">
           <Sidebar />
 
-          {/* 内容区最小宽度兜底：三个列表页头部（标题块 + 420px 搜索框 +
-              播放按钮组）固有宽度 ~880px，被压更窄时标题会挤成竖排换行；
-              列表页头部另有 flex-wrap 优雅降级。窗口更窄时这里横向滚动兜底 */}
-          <main className="flex-1 min-w-[880px] min-h-0 flex flex-col relative overflow-x-auto">
+          <main className="flex-1 min-w-0 min-h-0 flex flex-col relative overflow-hidden">
             <div
               key={view === "folder" ? `folder:${activeFolderKey}` : `${view}:${viewParam}`}
               className="flex-1 min-h-0 flex flex-col anim-view"
             >
-              {view === "library" && <LibraryView mode="library" />}
-              {view === "folder" && <LibraryView mode="folder" folderKey={activeFolderKey} />}
-              {view === "liked" && <LibraryView mode="liked" />}
-              {view === "recent" && <LibraryView mode="recent" />}
-              {view === "playlist" && <PlaylistDetail id={viewParam} />}
-              {(view === "artist" || view === "album") && (
-                <ArtistAlbumView kind={view === "artist" ? "artist" : "album"} />
-              )}
-              {view === "sources" && <SourcesView />}
-              {view === "netease" && <OnlineLibraryView key="netease" source="netease" />}
-              {view === "qq" && <OnlineLibraryView key="qq" source="qq" />}
-              {view === "kugou" && <OnlineLibraryView key="kugou" source="kugou" />}
-              {view === "recognize" && <RecognizeView />}
-              {view === "settings" && <SettingsView />}
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center text-[var(--ink-3)]">
+                    <Loader2 size={20} className="animate-spin opacity-60" />
+                  </div>
+                }
+              >
+                {view === "library" && <LibraryView mode="library" />}
+                {view === "folder" && <LibraryView mode="folder" folderKey={activeFolderKey} />}
+                {view === "liked" && <LibraryView mode="liked" />}
+                {view === "recent" && <LibraryView mode="recent" />}
+                {view === "playlist" && <PlaylistDetail id={viewParam} />}
+                {(view === "artist" || view === "album") && (
+                  <ArtistAlbumView kind={view === "artist" ? "artist" : "album"} />
+                )}
+                {view === "sources" && <SourcesView />}
+                {view === "netease" && <OnlineLibraryView key="netease" source="netease" />}
+                {view === "qq" && <OnlineLibraryView key="qq" source="qq" />}
+                {view === "kugou" && <OnlineLibraryView key="kugou" source="kugou" />}
+                {view === "recognize" && <RecognizeView />}
+                {view === "settings" && <SettingsView />}
+              </Suspense>
             </div>
           </main>
         </div>
@@ -497,10 +522,18 @@ export default function App() {
 
       {/* 播放队列：窗口级浮层（播放条上方右侧，z-[61] 盖在播放页 z-40 /
           播放条 z-50 之上，播放页/全屏下也能弹出） */}
-      {queueOpen && <QueuePanel />}
+      {queueOpen && (
+        <Suspense fallback={null}>
+          <QueuePanel />
+        </Suspense>
+      )}
 
       {/* 播放页：窗口级覆盖（背景与标题栏连为一体） */}
-      {nowPlayingOpen && <NowPlaying />}
+      {nowPlayingOpen && (
+        <Suspense fallback={null}>
+          <NowPlaying />
+        </Suspense>
+      )}
 
       {/* 全屏播放：无边框，播放条隐藏、鼠标移至底部唤起 */}
       {fullscreen && <FullscreenPlayerBar />}

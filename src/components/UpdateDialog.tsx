@@ -1,7 +1,5 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
 import { Download, Loader2 } from "lucide-react";
 import Modal from "./Modal";
 import { api, listenEvent } from "../api";
@@ -163,19 +161,34 @@ export default function UpdateDialog() {
     };
   }, []);
 
-  const notesHtml = useMemo(() => {
-    if (!info?.notes) return "";
-    const raw = marked.parse(info.notes, { async: false, gfm: true, breaks: true }) as string;
-    return DOMPurify.sanitize(raw, {
-      ALLOWED_TAGS: [
-        "h1", "h2", "h3", "h4", "h5", "h6", "p", "br", "hr",
-        "ul", "ol", "li", "blockquote", "pre", "code",
-        "strong", "em", "del", "s", "a", "table", "thead", "tbody", "tr", "th", "td",
-      ],
-      ALLOWED_ATTR: ["href", "title"],
-      ALLOWED_URI_REGEXP: /^https?:\/\//i,
-    });
-  }, [info?.notes]);
+  const [notesHtml, setNotesHtml] = useState("");
+  useEffect(() => {
+    if (!open || !info?.notes) {
+      setNotesHtml("");
+      return;
+    }
+    let alive = true;
+    const notes = info.notes;
+    Promise.all([import("marked"), import("dompurify")])
+      .then(([{ marked }, { default: DOMPurify }]) => {
+        if (!alive) return;
+        const raw = marked.parse(notes, { async: false, gfm: true, breaks: true }) as string;
+        const clean = DOMPurify.sanitize(raw, {
+          ALLOWED_TAGS: [
+            "h1", "h2", "h3", "h4", "h5", "h6", "p", "br", "hr",
+            "ul", "ol", "li", "blockquote", "pre", "code",
+            "strong", "em", "del", "s", "a", "table", "thead", "tbody", "tr", "th", "td",
+          ],
+          ALLOWED_ATTR: ["href", "title"],
+          ALLOWED_URI_REGEXP: /^https?:\/\//i,
+        });
+        setNotesHtml(clean);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open, info?.notes]);
 
   if (!open || !info) return null;
 

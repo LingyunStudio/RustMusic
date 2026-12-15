@@ -57,6 +57,7 @@ type Fields = Pick<
   | "nowPlayingOpen"
   | "fullscreen"
   | "queueOpen"
+  | "sidebarCollapsed"
   | "miniPlayer"
   | "scan"
   | "download"
@@ -100,6 +101,7 @@ type Fields = Pick<
   | "setNowPlayingOpen"
   | "toggleFullscreen"
   | "setQueueOpen"
+  | "setSidebarCollapsed"
   | "setMiniPlayer"
   | "setTheme"
   | "setUiTheme"
@@ -305,6 +307,14 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
   nowPlayingOpen: false,
   fullscreen: false,
   queueOpen: false,
+  sidebarCollapsed: (() => {
+    try {
+      if (typeof window !== "undefined" && window.innerWidth < 1040) return true;
+      return localStorage.getItem("rustmusic.sidebarCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  })(),
   miniPlayer: false,
   scan: { active: false, done: 0, total: 0 },
   download: null,
@@ -1430,7 +1440,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
                       if (typeof s.x === "number" && typeof s.y === "number") {
                         await win.setPosition(new PhysicalPosition(s.x, s.y)).catch(() => {});
                       }
-                      await win.setMinSize(new LogicalSize(1280, 660)).catch(() => {});
+                      await win.setMinSize(new LogicalSize(880, 600)).catch(() => {});
                       if (s.isMax) {
                         await win.maximize().catch(() => {});
                       }
@@ -1442,7 +1452,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
               if (!restored) {
                 await win.setSize(new LogicalSize(1280, 880)).catch(() => {});
                 await win.center().catch(() => {});
-                await win.setMinSize(new LogicalSize(1280, 660)).catch(() => {});
+                await win.setMinSize(new LogicalSize(880, 600)).catch(() => {});
               }
             } catch (e) {
               console.error("从迷你模式还原主窗口失败:", e);
@@ -1458,6 +1468,15 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get) => 
 
   setQueueOpen(v) {
     set({ queueOpen: v });
+  },
+
+  setSidebarCollapsed(v, persist = true) {
+    set({ sidebarCollapsed: v });
+    if (persist) {
+      try {
+        localStorage.setItem("rustmusic.sidebarCollapsed", v ? "1" : "0");
+      } catch {}
+    }
   },
   // ---------- 桌面歌词 ----------
 

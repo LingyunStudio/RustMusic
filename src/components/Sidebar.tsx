@@ -13,6 +13,8 @@ import {
   Loader2,
   Music2,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Radio,
@@ -54,6 +56,8 @@ export default function Sidebar() {
   const view = useStore((s) => s.view);
   const viewParam = useStore((s) => s.viewParam);
   const activeFolderKey = useStore((s) => s.activeFolderKey);
+  const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
+  const setSidebarCollapsed = useStore((s) => s.setSidebarCollapsed);
   const setView = useStore((s) => s.setView);
   const openFolderView = useStore((s) => s.openFolderView);
   const playlists = useStore((s) => s.playlists);
@@ -127,16 +131,41 @@ export default function Sidebar() {
   return (
     <aside
       className={
-        isSkeuo
-          ? "skeuo-sidebar w-[236px] shrink-0 flex flex-col px-3.5 pt-3 relative z-20 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)]"
+        sidebarCollapsed
+          ? isSkeuo
+            ? "skeuo-sidebar w-[68px] shrink-0 flex flex-col px-2 pt-3 relative z-20 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)] transition-[width] duration-200"
+            : isLiquid
+            ? "w-[74px] shrink-0 mt-2 ml-2 mb-2 rounded-2xl glass flex flex-col px-2 pt-3 pb-3 relative z-20 transition-[width] duration-200"
+            : "w-[68px] shrink-0 flex flex-col px-2 pt-3 relative z-20 transition-[width] duration-200"
+          : isSkeuo
+          ? "skeuo-sidebar w-[236px] shrink-0 flex flex-col px-3.5 pt-3 relative z-20 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)] transition-[width] duration-200"
           : isLiquid
-          ? "w-[242px] shrink-0 mt-2 ml-2 mb-2 rounded-2xl glass flex flex-col px-3.5 pt-3 pb-3 relative z-20"
-          : "w-[236px] shrink-0 flex flex-col px-4 pt-3 relative z-20"
+          ? "w-[242px] shrink-0 mt-2 ml-2 mb-2 rounded-2xl glass flex flex-col px-3.5 pt-3 pb-3 relative z-20 transition-[width] duration-200"
+          : "w-[236px] shrink-0 flex flex-col px-4 pt-3 relative z-20 transition-[width] duration-200"
       }
     >
-      {/* 品牌区 */}
-      {isSkeuo ? (
-        <div className="skeuo-nameplate relative mt-1.5 mb-4 px-3 py-2.5 rounded-xl flex items-center gap-3">
+      {/* 品牌区（支持窄窗自动/手动折叠为图标轨） */}
+      {sidebarCollapsed ? (
+        <div className="flex flex-col items-center gap-2 pt-1 pb-4">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(false)}
+            className="group relative flex items-center justify-center rounded-xl p-1 hover:bg-[var(--shade-hover)] transition-colors"
+            title={tr("展开侧边栏", "Expand sidebar")}
+          >
+            <Logo size={34} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(false)}
+            className="btn-ghost w-8 h-7 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)]"
+            title={tr("展开侧边栏", "Expand sidebar")}
+          >
+            <PanelLeftOpen size={15} />
+          </button>
+        </div>
+      ) : isSkeuo ? (
+        <div className="skeuo-nameplate relative mt-1.5 mb-4 px-3 py-2.5 rounded-xl flex items-center gap-2.5">
           <Logo size={34} />
           <div className="min-w-0 flex-1">
             <div className="text-[14px] font-bold tracking-wide leading-tight text-[var(--ink)]">
@@ -147,14 +176,22 @@ export default function Sidebar() {
               HI-FI STUDIO
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(true)}
+            className="btn-ghost w-7 h-7 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)] shrink-0"
+            title={tr("折叠侧边栏", "Collapse sidebar")}
+          >
+            <PanelLeftClose size={14} />
+          </button>
         </div>
       ) : isLiquid ? (
-        <div className="flex items-center gap-3.5 px-3 pt-2 pb-5">
-          <div className="relative group">
-            <Logo size={42} />
+        <div className="flex items-center gap-3 px-2.5 pt-2 pb-5">
+          <div className="relative group shrink-0">
+            <Logo size={40} />
             <div className="absolute inset-0 rounded-full bg-[var(--accent)]/20 blur-md opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
               RustMusic
             </div>
@@ -162,11 +199,19 @@ export default function Sidebar() {
               LIQUID HI-FI
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(true)}
+            className="btn-ghost w-7 h-7 rounded-xl text-[var(--ink-3)] hover:text-[var(--ink)] shrink-0"
+            title={tr("折叠侧边栏", "Collapse sidebar")}
+          >
+            <PanelLeftClose size={14} />
+          </button>
         </div>
       ) : (
-        <div className="flex items-center gap-3.5 px-3 pt-2 pb-6">
-          <Logo size={44} />
-          <div className="min-w-0">
+        <div className="flex items-center gap-3 px-2.5 pt-2 pb-6">
+          <Logo size={42} />
+          <div className="min-w-0 flex-1">
             <div className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
               RustMusic
             </div>
@@ -174,6 +219,14 @@ export default function Sidebar() {
               HI-FI PLAYER
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(true)}
+            className="btn-ghost w-7 h-7 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)] shrink-0"
+            title={tr("折叠侧边栏", "Collapse sidebar")}
+          >
+            <PanelLeftClose size={14} />
+          </button>
         </div>
       )}
 
@@ -186,6 +239,7 @@ export default function Sidebar() {
             return (
               <button
                 key={key}
+                title={sidebarCollapsed ? (key === "liked" && likedCount > 0 ? `${label} (${likedCount})` : label) : undefined}
                 onClick={() => {
                   if (active && (key === "netease" || key === "qq" || key === "kugou")) {
                     useStore.getState().resetOnlineView(key);
@@ -194,7 +248,13 @@ export default function Sidebar() {
                   }
                 }}
                 className={
-                  isSkeuo
+                  sidebarCollapsed
+                    ? `nav-item relative h-10 w-full rounded-xl flex items-center justify-center transition-all duration-150 ${
+                        active
+                          ? "text-[var(--ink)] font-semibold"
+                          : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                      }`
+                    : isSkeuo
                     ? `nav-item relative h-10 pl-3.5 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] transition-all duration-150 ${
                         active
                           ? "text-[var(--ink)] font-semibold"
@@ -265,10 +325,12 @@ export default function Sidebar() {
                       : ""
                   }
                 />
-                <span className={isSkeuo ? "truncate" : isLiquid && active ? "text-[var(--ink)]" : ""}>
-                  {label}
-                </span>
-                {key === "liked" && likedCount > 0 && (
+                {!sidebarCollapsed && (
+                  <span className={isSkeuo ? "truncate" : isLiquid && active ? "text-[var(--ink)]" : ""}>
+                    {label}
+                  </span>
+                )}
+                {!sidebarCollapsed && key === "liked" && likedCount > 0 && (
                   isSkeuo ? (
                     <span className="ml-auto text-[11px] px-1.5 py-0.5 rounded-full bg-[var(--sk-groove-bg)] border border-[var(--sk-groove-border)] text-[var(--ink-2)] tabular-nums shadow-[var(--sk-groove-shadow)]">
                       {likedCount}
@@ -295,6 +357,18 @@ export default function Sidebar() {
         </nav>
 
         {/* 播放列表 */}
+        {sidebarCollapsed ? (
+          <div className="my-3 mx-2 border-t border-[var(--line)] flex flex-col items-center pt-2.5 gap-1">
+            <button
+              type="button"
+              onClick={() => setPlModalOpen(true)}
+              className="btn-ghost w-9 h-8 rounded-xl text-[var(--ink-3)] hover:text-[var(--ink)]"
+              title={tr("新建播放列表", "New Playlist")}
+            >
+              <Plus size={15} />
+            </button>
+          </div>
+        ) : (
         <div
           className={
             isSkeuo
@@ -380,6 +454,7 @@ export default function Sidebar() {
             )}
           </div>
         </div>
+        )}
 
         <div className="flex flex-col gap-1">
           {/* 独立包裹歌单行容器，确保 useDragList 仅测量歌单子元素，不被下方分隔线与钉选目录干扰 */}
@@ -400,9 +475,15 @@ export default function Sidebar() {
                 <div
                   role="button"
                   tabIndex={-1}
-                  title={batchMode ? undefined : originTip}
+                  title={
+                    sidebarCollapsed
+                      ? `${p.name} (${p.entryCount ?? p.entries.length})`
+                      : batchMode
+                        ? undefined
+                        : originTip
+                  }
                   onClick={() => {
-                    if (batchMode) {
+                    if (batchMode && !sidebarCollapsed) {
                       setBatchSel((prev) => {
                         const next = new Set(prev);
                         if (next.has(p.id)) next.delete(p.id);
@@ -414,12 +495,18 @@ export default function Sidebar() {
                     }
                   }}
                   onContextMenu={(ev) => {
-                    if (batchMode) return;
+                    if (batchMode && !sidebarCollapsed) return;
                     ev.preventDefault();
                     setMenu({ x: ev.clientX, y: ev.clientY, id: p.id });
                   }}
                   className={
-                    isSkeuo
+                    sidebarCollapsed
+                      ? `nav-item h-9 w-full rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                          active
+                            ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
+                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                        }`
+                      : isSkeuo
                       ? `nav-item h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] transition-all cursor-pointer ${
                           checked
                             ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
@@ -475,21 +562,23 @@ export default function Sidebar() {
                       }
                     />
                   )}
-                  <span className="truncate">{p.name}</span>
-                  <span
-                    className={`ml-auto ${
-                      isSkeuo || isLiquid ? "text-[11px]" : "text-[11.5px]"
-                    } text-[var(--ink-3)] tabular-nums`}
-                  >
-                    {p.entryCount ?? p.entries.length}
-                  </span>
+                  {!sidebarCollapsed && <span className="truncate">{p.name}</span>}
+                  {!sidebarCollapsed && (
+                    <span
+                      className={`ml-auto ${
+                        isSkeuo || isLiquid ? "text-[11px]" : "text-[11.5px]"
+                      } text-[var(--ink-3)] tabular-nums`}
+                    >
+                      {p.entryCount ?? p.entries.length}
+                    </span>
+                  )}
                 </div>
               </div>
             );
           })}
           </div>
           )}
-          {!playlists.length && !pinnedFolders.length && (
+          {!sidebarCollapsed && !playlists.length && !pinnedFolders.length && (
             <button
               onClick={() => setPlModalOpen(true)}
               className={
@@ -537,7 +626,13 @@ export default function Sidebar() {
                       setFolderMenu({ x: ev.clientX, y: ev.clientY, key: f.key });
                     }}
                     className={
-                      isSkeuo
+                      sidebarCollapsed
+                        ? `nav-item relative h-9 w-full rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                            active
+                              ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
+                              : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                          }`
+                        : isSkeuo
                         ? `nav-item relative h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] transition-all cursor-pointer ${
                             batchMode ? "opacity-45 pointer-events-none" : ""
                           } ${
@@ -586,14 +681,16 @@ export default function Sidebar() {
                         className="text-[var(--ink-3)] shrink-0"
                       />
                     )}
-                    <span className="truncate">{f.name}</span>
-                    <span
-                      className={`ml-auto ${
-                        isSkeuo || isLiquid ? "text-[11px]" : "text-[11.5px]"
-                      } text-[var(--ink-3)] tabular-nums`}
-                    >
-                      {count}
-                    </span>
+                    {!sidebarCollapsed && <span className="truncate">{f.name}</span>}
+                    {!sidebarCollapsed && (
+                      <span
+                        className={`ml-auto ${
+                          isSkeuo || isLiquid ? "text-[11px]" : "text-[11.5px]"
+                        } text-[var(--ink-3)] tabular-nums`}
+                      >
+                        {count}
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -614,8 +711,11 @@ export default function Sidebar() {
       >
         {scan.active && (
           <div
+            title={tr("扫描中", "Scanning")}
             className={
-              isSkeuo
+              sidebarCollapsed
+                ? "flex items-center justify-center py-1 text-[var(--accent)]"
+                : isSkeuo
                 ? "flex items-center gap-2 px-3 text-[11.5px] text-[var(--accent)]"
                 : isLiquid
                 ? "flex items-center gap-2 px-3 py-1 rounded-lg bg-[var(--accent-weak)] text-[12px] text-[var(--accent)]"
@@ -623,17 +723,26 @@ export default function Sidebar() {
             }
           >
             <Loader2 size={isSkeuo ? 12 : 13} className="animate-spin shrink-0" />
-            <span className="truncate">
-              {tr("扫描中 ", "Scanning ")}{scan.total ? `${scan.done}/${scan.total}` : "…"}
-            </span>
+            {!sidebarCollapsed && (
+              <span className="truncate">
+                {tr("扫描中 ", "Scanning ")}{scan.total ? `${scan.done}/${scan.total}` : "…"}
+              </span>
+            )}
           </div>
         )}
 
-        <div className="flex gap-2">
+        <div className={sidebarCollapsed ? "flex flex-col items-center gap-1.5" : "flex gap-2"}>
           <button
             onClick={() => setView("settings")}
+            title={sidebarCollapsed ? tr("设置", "Settings") : undefined}
             className={
-              isSkeuo
+              sidebarCollapsed
+                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center transition-all ${
+                    view === "settings"
+                      ? "bg-[var(--shade-strong)] text-[var(--accent-strong)]"
+                      : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                  }`
+                : isSkeuo
                 ? `btn-ghost flex-1 min-w-0 h-10 px-3 rounded-xl flex items-center justify-center gap-2.5 text-[13px] ${
                     view === "settings" ? "!text-[var(--accent-strong)] font-semibold" : ""
                   }`
@@ -660,13 +769,19 @@ export default function Sidebar() {
             }
           >
             <Settings size={isSkeuo || isLiquid ? 16 : 17} strokeWidth={isSkeuo || isLiquid ? 2 : 1.9} />
-            {tr("设置", "Settings")}
+            {!sidebarCollapsed && tr("设置", "Settings")}
           </button>
           <button
             onClick={() => setSkinOpen(true)}
             title={tr("皮肤", "Skins")}
             className={
-              isSkeuo
+              sidebarCollapsed
+                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center transition-all ${
+                    skinOpen
+                      ? "bg-[var(--shade-strong)] text-[var(--accent-strong)]"
+                      : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                  }`
+                : isSkeuo
                 ? `btn-ghost h-10 px-3 rounded-xl flex items-center justify-center gap-1.5 text-[13px] shrink-0 ${
                     skinOpen ? "!text-[var(--accent-strong)] font-semibold" : ""
                   }`
@@ -693,7 +808,7 @@ export default function Sidebar() {
             }
           >
             <Palette size={isSkeuo || isLiquid ? 16 : 17} strokeWidth={isSkeuo || isLiquid ? 2 : 1.9} />
-            {tr("皮肤", "Skins")}
+            {!sidebarCollapsed && tr("皮肤", "Skins")}
           </button>
         </div>
       </div>
