@@ -483,8 +483,8 @@ const FIREFLY = `${SVG_HEAD}
 
 /* ---------- 黑胶：聆听室里的唱片与频谱（呼应应用黑胶 Logo、eq-bars 与琥珀强调色） ---------- */
 /** 频谱柱数据：[x, 设计高度(包络), 基线透明度, 周期档类, 动画延迟s]。
- *  设计高度同时是音频律动层的包络（AudioFxLayer 的 DESIGN_H 与此同源） */
-const VINYL_BAR_DATA: Array<[number, number, number, string, number]> = [
+ *  设计高度同时是音频律动层的包络（AudioFxLayer 与此同源，确保动态柱严格贴合固定柱区域） */
+export const VINYL_BAR_DATA: Array<[number, number, number, string, number]> = [
   [42, 46, 0.2, "", 0.1], [85, 72, 0.22, "v-b2", 0.62], [128, 58, 0.21, "v-b3", 1.18],
   [171, 96, 0.24, "v-b4", 0.32], [214, 76, 0.23, "v-b5", 0.86], [257, 122, 0.26, "v-b6", 1.42],
   [300, 92, 0.24, "", 0.48], [343, 142, 0.28, "v-b2", 1], [386, 112, 0.26, "v-b3", 0.2],

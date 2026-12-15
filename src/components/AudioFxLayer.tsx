@@ -15,18 +15,13 @@
  */
 import { useEffect, useRef } from "react";
 import { getFxFrame, onFxFrame } from "../fx";
+import { VINYL_BAR_DATA } from "../skins";
 import { useStore } from "../store";
 
-/** 与皮肤静态频谱柱同形的设计包络（"山丘"形态），律动高度按频段值缩放 */
-const DESIGN_H = [
-  46, 72, 58, 96, 76, 122, 92, 142, 112, 162, 132, 186, 152, 212, 172, 232,
-  192, 244, 206, 256, 218, 248, 228, 258, 238, 252, 222, 236, 198, 212, 172,
-  188, 148, 164, 124, 140,
-];
-const BAR_N = DESIGN_H.length;
-const BAR_X = DESIGN_H.map((_, i) => 42 + i * 43);
-/** 各柱满格高度（律动包络 × 系数）；静态几何按此铺设，scaleY 压缩 */
-const BAR_MAX = DESIGN_H.map((h) => h * 1.18);
+/** 与黑胶皮肤静态刻度柱共用同一份几何数据（x 与满格高度 1:1 对齐，绝不超出固定柱子区域） */
+const BAR_X = VINYL_BAR_DATA.map(([x]) => x);
+const BAR_MAX = VINYL_BAR_DATA.map(([, h]) => h);
+const BAR_N = BAR_MAX.length;
 /** 基线最小可见高度（px，viewBox 单位） */
 const BAR_MIN = 8;
 /** 数据陈旧阈值（ms）：超过即视为暂停/无声，目标值回落基线 */
@@ -79,15 +74,15 @@ export default function AudioFxLayer() {
       let anyActive = live;
 
       for (let i = 0; i < BAR_N; i++) {
-        const band = live ? frame.bands[i] ?? 0 : 0;
+        const band = live ? Math.max(0, Math.min(1, frame.bands[i] ?? 0)) : 0;
         const base = BAR_MIN / BAR_MAX[i];
         const target = Math.max(base, band);
         disp[i] += (target - disp[i]) * k;
         if (disp[i] - base > 0.004) anyActive = true;
         const el = barsRef.current[i];
         if (!el) continue;
-        // 量化到 1/256：亚像素级变化不值得触发一次样式写入
-        const q = Math.round(disp[i] * 256) / 256;
+        // 量化到 1/256 并严格钳制在 [base, 1]：亚像素级变化不值得触发一次样式写入，且绝不溢出顶缘
+        const q = Math.min(1, Math.max(base, Math.round(disp[i] * 256) / 256));
         const t = `scaleY(${q.toFixed(3)})`;
         if (t !== lastBar[i]) {
           lastBar[i] = t;
@@ -179,6 +174,19 @@ export default function AudioFxLayer() {
           <stop offset="0" stopColor="#ffb066" stopOpacity=".32" />
           <stop offset="1" stopColor="#ffb066" stopOpacity="0" />
         </radialGradient>
+        {/* 硬裁剪到背景静态刻度柱圆角矩形边界，确保极端帧或圆角缩放下零像素溢出 */}
+        <clipPath id="fx-bars-clip">
+          {BAR_X.map((x, i) => (
+            <rect
+              key={i}
+              x={x}
+              y={1000 - BAR_MAX[i]}
+              width={22}
+              height={BAR_MAX[i]}
+              rx={4}
+            />
+          ))}
+        </clipPath>
       </defs>
       <style>{`
         .fx-tb { transform-box: fill-box; transform-origin: 50% 100%; }
@@ -210,8 +218,8 @@ export default function AudioFxLayer() {
           opacity="0"
         />
       ))}
-      {/* 频谱柱：真实频段驱动；静态几何满高，scaleY 压缩 */}
-      <g fill="url(#fx-bars)">
+      {/* 频谱柱：真实频段驱动；静态几何与背景刻度柱 1:1 等高，scaleY 压缩并硬裁剪防溢出 */}
+      <g fill="url(#fx-bars)" clipPath="url(#fx-bars-clip)">
         {BAR_X.map((x, i) => (
           <rect
             key={i}
@@ -225,6 +233,7 @@ export default function AudioFxLayer() {
             height={BAR_MAX[i]}
             rx={4}
             opacity={0.2}
+            style={{ transform: `scaleY(${(BAR_MIN / BAR_MAX[i]).toFixed(3)})` }}
           />
         ))}
       </g>
