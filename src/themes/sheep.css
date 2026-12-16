@@ -388,7 +388,7 @@ html[data-ui="sheep"][data-theme="light"] .sheep-sidebar {
     10px 0 32px -14px rgba(96, 20, 18, 0.42);
 }
 
-/* 侧栏朱漆微光泽 + 极细东方暗纹云锦（织锦质感，不喧宾夺主） */
+/* 侧栏漆器丝绸光泽 + 极细 45° 宫廷暗菱丝锦微纹（数学直线，干净克制） */
 html[data-ui="sheep"] .sheep-sidebar::before {
   content: "";
   position: absolute;
@@ -396,27 +396,27 @@ html[data-ui="sheep"] .sheep-sidebar::before {
   pointer-events: none;
   background-image:
     radial-gradient(
-      ellipse 120% 42% at 50% 0%,
-      rgba(246, 214, 146, 0.12) 0%,
-      transparent 70%
+      ellipse 120% 38% at 50% 0%,
+      rgba(246, 214, 146, 0.11) 0%,
+      transparent 72%
     ),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23f6d992' stroke-width='0.7' stroke-opacity='0.055'%3E%3Cpath d='M0 32 Q16 18 32 32 T64 32 M0 0 Q16 14 32 0 T64 0 M0 64 Q16 50 32 64 T64 64'/%3E%3Ccircle cx='32' cy='32' r='4.5'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 64px 64px;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'%3E%3Cpath d='M18 0 L36 18 L18 36 L0 18 Z' fill='none' stroke='%23f6d992' stroke-width='0.45' stroke-opacity='0.048'/%3E%3C/svg%3E");
+  background-size: 100% 100%, 36px 36px;
 }
 html[data-ui="sheep"][data-theme="light"] .sheep-sidebar::before {
   background-image:
     radial-gradient(
-      ellipse 130% 38% at 50% 0%,
-      rgba(255, 226, 162, 0.18) 0%,
+      ellipse 130% 36% at 50% 0%,
+      rgba(255, 226, 162, 0.17) 0%,
       transparent 70%
     ),
     radial-gradient(
-      ellipse 90% 30% at 20% 100%,
-      rgba(48, 5, 8, 0.36) 0%,
-      transparent 70%
+      ellipse 100% 34% at 30% 100%,
+      rgba(42, 4, 7, 0.34) 0%,
+      transparent 74%
     ),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%23ffe6a8' stroke-width='0.75' stroke-opacity='0.085'%3E%3Cpath d='M0 32 Q16 18 32 32 T64 32 M0 0 Q16 14 32 0 T64 0 M0 64 Q16 50 32 64 T64 64'/%3E%3Ccircle cx='32' cy='32' r='4.5'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 100% 100%, 64px 64px;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'%3E%3Cpath d='M18 0 L36 18 L18 36 L0 18 Z' fill='none' stroke='%23ffe6a8' stroke-width='0.5' stroke-opacity='0.068'/%3E%3C/svg%3E");
+  background-size: 100% 100%, 100% 100%, 36px 36px;
 }
 
 /* 侧栏品牌铭牌匣 */

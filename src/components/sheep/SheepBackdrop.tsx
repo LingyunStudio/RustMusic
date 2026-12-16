@@ -204,42 +204,28 @@ export default function SheepBackdrop({
         }}
       />
 
-      {/* 缓动祥云丝带（纯 GPU translate3d） */}
+      {/* 精密建筑级极细星仪同心弧线（替代粗糙手绘波浪线，干净高级） */}
       <svg
-        className={`sheep-ambient-anim sheep-cloud-a absolute -top-4 right-0 w-[620px] h-[220px] ${
-          isLight ? "text-[#c88d3a] opacity-[0.16]" : "text-[#e6c37a] opacity-[0.13]"
+        className={`pointer-events-none absolute -top-24 -right-24 w-[520px] h-[520px] ${
+          isLight ? "text-[#c88d3a] opacity-[0.14]" : "text-[#e6c37a] opacity-[0.1]"
         }`}
-        viewBox="0 0 620 220"
+        viewBox="0 0 520 520"
         fill="none"
       >
-        <path
-          d="M40 132 C110 132, 148 86, 224 86 C284 86, 314 118, 376 118 C438 118, 472 72, 548 72 C578 72, 602 82, 622 92"
-          stroke="currentColor"
-          strokeWidth="1.25"
-          strokeLinecap="round"
-        />
-        <path
-          d="M120 162 C192 162, 232 126, 306 126 C368 126, 404 152, 474 152 C532 152, 572 124, 622 124"
-          stroke="currentColor"
-          strokeWidth="0.9"
-          strokeLinecap="round"
-          strokeOpacity="0.68"
-        />
+        <circle cx="260" cy="260" r="245" stroke="currentColor" strokeWidth="0.65" />
+        <circle cx="260" cy="260" r="198" stroke="currentColor" strokeWidth="0.55" strokeDasharray="3 8" />
+        <circle cx="260" cy="260" r="146" stroke="currentColor" strokeWidth="0.5" strokeOpacity="0.65" />
       </svg>
 
       <svg
-        className={`sheep-ambient-anim sheep-cloud-b absolute -bottom-6 left-[18%] w-[560px] h-[180px] ${
-          isLight ? "text-[#b83b2f] opacity-[0.1]" : "text-[#56cbb1] opacity-[0.1]"
+        className={`pointer-events-none absolute -bottom-36 left-[12%] w-[420px] h-[420px] ${
+          isLight ? "text-[#b83b2f] opacity-[0.07]" : "text-[#56cbb1] opacity-[0.08]"
         }`}
-        viewBox="0 0 560 180"
+        viewBox="0 0 420 420"
         fill="none"
       >
-        <path
-          d="M-10 118 C64 118, 108 82, 184 82 C252 82, 290 116, 362 116 C428 116, 474 84, 562 84"
-          stroke="currentColor"
-          strokeWidth="1.15"
-          strokeLinecap="round"
-        />
+        <circle cx="210" cy="210" r="195" stroke="currentColor" strokeWidth="0.6" strokeDasharray="2 7" />
+        <circle cx="210" cy="210" r="148" stroke="currentColor" strokeWidth="0.5" strokeOpacity="0.6" />
       </svg>
 
       {/* 动态粒子画布（星屑金萤 / 落梅流金） */}

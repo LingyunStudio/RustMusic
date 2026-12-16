@@ -112,12 +112,12 @@ export function AppearanceLyricsSection({
                 <div className="text-[11px] text-[var(--ink-2)] mt-0.5 leading-snug">
                   {theme === "light"
                     ? tr(
-                        "朱漆暗纹侧栏、宣纸红梅工笔金羊与飘落梅瓣流金动效",
-                        "Cinnabar damask sidebar, Gongbi gold ram & drifting plum petals"
+                        "暗菱朱漆侧栏、现代金箔梅韵瑞羊与飘落梅瓣流金动效",
+                        "Cinnabar silk-lattice sidebar, gold-foil ram & drifting plum petals"
                       )
                     : tr(
-                        "玄玉星穹漆匣、螺钿青玉跃羊与十二地支星仪实时律动",
-                        "Obsidian lacquer panels, celadon inlaid ram & live FFT zodiac astrolabe"
+                        "玄玉星穹漆匣、流光青玉灵羊与十二地支星仪实时律动",
+                        "Obsidian lacquer panels, celadon spirit ram & live FFT astrolabe"
                       )}
                 </div>
               </div>

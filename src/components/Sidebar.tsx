@@ -337,22 +337,14 @@ export default function Sidebar() {
                   </span>
                 )}
                 {!sidebarCollapsed && isSheep && active && key !== "liked" && (
-                  <svg
-                    width="14"
-                    height="10"
-                    viewBox="0 0 14 10"
-                    fill="none"
-                    className="ml-auto text-[var(--accent-strong)] opacity-80 shrink-0"
+                  <span
+                    className="ml-auto w-[5px] h-[5px] rotate-45 shrink-0"
+                    style={{
+                      background: "var(--accent-strong)",
+                      boxShadow: "0 0 8px var(--accent-soft)",
+                    }}
                     aria-hidden="true"
-                  >
-                    <path
-                      d="M1 7.5 C3.5 7.5, 4.5 3, 7.5 3 C9.8 3, 11 4.8, 10.6 6.4 C10.2 7.8, 8.6 8, 7.8 7"
-                      stroke="currentColor"
-                      strokeWidth="1.15"
-                      strokeLinecap="round"
-                    />
-                    <circle cx="12.5" cy="5.5" r="1" fill="currentColor" />
-                  </svg>
+                  />
                 )}
                 {!sidebarCollapsed &&
                   key === "liked" &&
