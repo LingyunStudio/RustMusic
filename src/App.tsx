@@ -222,6 +222,7 @@ function DynamicBackdrop() {
 export default function App() {
   const { tr } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
+  const theme = useStore((s) => s.theme);
   const miniPlayer = useStore((s) => s.miniPlayer);
   const ready = useStore((s) => s.ready);
   const view = useStore((s) => s.view);
@@ -467,9 +468,13 @@ export default function App() {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 bg-[var(--bg)]">
         <div className="animate-pulse">
-          {uiTheme === "sheep" ? <SheepLogo size={64} /> : <Logo size={64} />}
+          {uiTheme === "sheep" ? <SheepLogo size={64} theme={theme} /> : <Logo size={64} />}
         </div>
-        <div className="text-[13px] text-[var(--ink-2)]">{tr("RustMusic 正在启动…", "Starting RustMusic…")}</div>
+        <div className={`text-[13px] text-[var(--ink-2)] ${uiTheme === "sheep" ? "sheep-serif tracking-[0.18em]" : ""}`}>
+          {uiTheme === "sheep"
+            ? tr("丁未祥羊 · 雅乐启韵中…", "Starting RustMusic · Year of the Ram…")
+            : tr("RustMusic 正在启动…", "Starting RustMusic…")}
+        </div>
       </div>
     );
   }

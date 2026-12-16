@@ -5,7 +5,7 @@ import CoverImg from "../CoverImg";
 import { getFxFrame, onFxFrame, setFxWanted } from "../../fx";
 import { useNowPlayingController } from "../../hooks/useNowPlayingController";
 import { lyricAdaptiveColors } from "../../utils";
-import { SheepNowPlayingWatermark } from "./SheepArt";
+import { SHEEP_ASSETS, SheepNowPlayingStageArt, SheepRuyiDivider, SheepSealStamp } from "./SheepArt";
 import SheepBackdrop from "./SheepBackdrop";
 
 const LyricMatchModal = lazy(() => import("../LyricMatchModal"));
@@ -246,12 +246,12 @@ export default function NowPlayingSheep() {
           </>
         )}
 
-        <SheepNowPlayingWatermark theme={theme} />
+        <SheepNowPlayingStageArt theme={theme} />
       </div>
 
       {/* 顶栏 */}
       <div className="relative flex items-center justify-between px-8 pt-11 h-24 z-20 shrink-0">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <div className="sheep-seal !px-3 !py-1 !text-[11px]">
             <span
               className={`w-1.5 h-1.5 rounded-full ${
@@ -263,9 +263,12 @@ export default function NowPlayingSheep() {
               }`}
             />
             <span className="sheep-serif tracking-[0.18em]">
-              {tr("丁未岁 · 雅乐听韵", "YEAR OF THE RAM · HI-FI")}
+              {isLight
+                ? tr("丁未岁 · 云宣雅乐", "DING-WEI · IMPERIAL SILK")
+                : tr("丁未岁 · 玄夜星仪", "DING-WEI · CELESTIAL RAM")}
             </span>
           </div>
+          <SheepSealStamp char="未" size="sm" />
           {platformBadge && (
             <span className="text-[10.5px] px-2.5 py-0.5 rounded-full glass text-[var(--ink-2)]">
               {platformBadge}
@@ -419,12 +422,53 @@ export default function NowPlayingSheep() {
                   playing ? "is-playing" : ""
                 }`}
               >
-                <CoverImg
-                  src={current.cover}
-                  seed={current.title}
-                  className="w-full h-full rounded-full object-cover"
-                  iconSize={48}
-                />
+                {current.cover ? (
+                  <>
+                    <CoverImg
+                      src={current.cover}
+                      seed={current.title}
+                      className="w-full h-full rounded-full object-cover"
+                      iconSize={48}
+                    />
+                    <div
+                      className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full flex items-center justify-center"
+                      style={{
+                        background: isLight
+                          ? "radial-gradient(circle, #faf2e2 0%, #e6c684 100%)"
+                          : "radial-gradient(circle, #182b3b 0%, #0b1620 100%)",
+                        border: "1.5px solid var(--sheep-gold)",
+                        boxShadow: "0 2px 10px rgba(0,0,0,0.45)",
+                      }}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full"
+                        style={{
+                          background: isLight ? "#b52b24" : "#56cbb1",
+                          boxShadow: isLight
+                            ? "0 0 8px rgba(181,43,36,0.55)"
+                            : "0 0 8px rgba(86,203,177,0.7)",
+                        }}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  /* 无封面时呈现典藏祥羊鎏金珐琅唱片玉盘，彻底告别单调占位音符 */
+                  <div
+                    className="w-full h-full rounded-full flex items-center justify-center relative"
+                    style={{
+                      background: isLight
+                        ? "radial-gradient(circle at 38% 32%, #7f1b1d 0%, #560f13 62%, #3a090d 100%)"
+                        : "radial-gradient(circle at 38% 32%, #172f40 0%, #0b1824 62%, #060d14 100%)",
+                    }}
+                  >
+                    <img
+                      src={isLight ? SHEEP_ASSETS.emblemLight : SHEEP_ASSETS.emblemDark}
+                      alt=""
+                      draggable={false}
+                      className="w-[88%] h-[88%] object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.45)]"
+                    />
+                  </div>
+                )}
                 {/* 柔和玉盘光泽边环 */}
                 <div
                   className="pointer-events-none absolute inset-0 rounded-full"
@@ -432,29 +476,6 @@ export default function NowPlayingSheep() {
                     boxShadow: "inset 0 0 0 2px rgba(255, 245, 220, 0.3)",
                   }}
                 />
-                {/* 中心玉轴压镇（有真实封面时呈现玉质圆轴，无封面时让出中央音符图标避免叠字） */}
-                {current.cover && (
-                  <div
-                    className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full flex items-center justify-center"
-                    style={{
-                      background: isLight
-                        ? "radial-gradient(circle, #faf2e2 0%, #e6c684 100%)"
-                        : "radial-gradient(circle, #182b3b 0%, #0b1620 100%)",
-                      border: "1.5px solid var(--sheep-gold)",
-                      boxShadow: "0 2px 10px rgba(0,0,0,0.45)",
-                    }}
-                  >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full"
-                      style={{
-                        background: isLight ? "#b52b24" : "#56cbb1",
-                        boxShadow: isLight
-                          ? "0 0 8px rgba(181,43,36,0.55)"
-                          : "0 0 8px rgba(86,203,177,0.7)",
-                      }}
-                    />
-                  </div>
-                )}
               </div>
             </button>
           </div>
@@ -563,18 +584,31 @@ export default function NowPlayingSheep() {
               </div>
             )}
             {!lyricsLoading && syncedLines.length === 0 && (
-              <div className="flex flex-col items-center gap-4 text-[var(--ink-3)] pt-[30%]">
-                <Mic2 size={28} className="text-[var(--sheep-gold)] opacity-75" />
-                {lyrics && lyrics.lines.length
-                  ? lyrics.lines.map((l, i) => (
+              <div className="flex flex-col items-center gap-3.5 text-[var(--ink-3)] pt-[28%] px-6">
+                {lyrics && lyrics.lines.length ? (
+                  <>
+                    <Mic2 size={24} className="text-[var(--sheep-gold)] opacity-75" />
+                    {lyrics.lines.map((l, i) => (
                       <p
                         key={i}
                         className="text-[15px] text-[var(--ink-2)] text-center leading-relaxed"
                       >
                         {l.text}
                       </p>
-                    ))
-                  : tr("暂无歌词", "No lyrics")}
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    <SheepRuyiDivider className="w-40 opacity-85" />
+                    <div className="sheep-serif text-[18px] tracking-[0.22em] text-[var(--ink-2)]">
+                      {tr("纯乐清韵 · 静听天籁", "SERENE INSTRUMENTAL")}
+                    </div>
+                    <div className="text-[12px] text-[var(--ink-3)] tracking-wider">
+                      {tr("暂未匹配到同步歌词，可于左侧点击「匹配歌词」寻词", "No synced lyrics yet · Click Match on the left")}
+                    </div>
+                    <SheepRuyiDivider className="w-28 opacity-60" />
+                  </>
+                )}
               </div>
             )}
             {syncedLines.map((l, i) => {

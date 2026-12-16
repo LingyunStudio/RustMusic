@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useStore } from "../store";
+import { SheepSealStamp } from "./sheep/SheepArt";
 
 export interface ModalProps {
   open: boolean;
@@ -84,7 +85,10 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
       >
         {title && (
           <div className={headerClass}>
-            <span className={titleClass}>{title}</span>
+            <span className={`flex items-center gap-2 ${titleClass}`}>
+              {isSheep && <SheepSealStamp char="未" size="xs" />}
+              <span className={isSheep ? "sheep-serif tracking-wider" : ""}>{title}</span>
+            </span>
             <button className={closeBtnClass} onClick={onClose}>
               <X size={isSkeuo ? 14 : 15} />
             </button>

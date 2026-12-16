@@ -600,6 +600,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
         headerClass="px-8 pt-6 pb-4 shrink-0"
         liquidHeaderClass="px-5 pt-4 pb-4 shrink-0"
         bottomPadding={isSkeuo ? "pb-[96px]" : isSheep ? "pb-[92px]" : "pb-[86px]"}
+        sheepScenicOffset={mode === "library" ? "right-[364px] xl:right-[376px]" : "right-[118px]"}
       >
         <div className="flex-1 min-h-0 flex">
           {showFolderRail && (

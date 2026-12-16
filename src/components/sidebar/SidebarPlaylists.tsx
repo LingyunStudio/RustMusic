@@ -20,6 +20,7 @@ import type { OnlineDownloadRow } from "../../types";
 import { clampMenuPos } from "../../utils";
 import { countTracksInFolder } from "../../utils/libraryFolders";
 import { ConfirmModal, InputModal, PlaylistDownloadConfirmModal } from "../Dialogs";
+import { SheepRuyiDivider } from "../sheep/SheepArt";
 
 export function SidebarPlaylists({
   sidebarCollapsed,
@@ -97,20 +98,30 @@ export function SidebarPlaylists({
           </button>
         </div>
       ) : (
-        <div
-          className={
-            isSkeuo
-              ? "mt-6 mb-2 px-2 flex items-center justify-between"
-              : isLiquid
-                ? "mt-6 mb-2 px-3 flex items-center justify-between"
-                : "mt-7 mb-2 px-3 flex items-center justify-between"
-          }
-        >
-          <span className="text-[10.5px] font-semibold text-[var(--ink-3)] tracking-[0.18em]">
-            {batchMode
-              ? tr(`已选 ${batchSel.size} 个`, `${batchSel.size} Selected`)
-              : tr("播放列表", "PLAYLISTS")}
-          </span>
+        <>
+          {isSheep && <SheepRuyiDivider className="mt-5 mb-2.5" />}
+          <div
+            className={
+              isSkeuo
+                ? "mt-6 mb-2 px-2 flex items-center justify-between"
+                : isLiquid
+                  ? "mt-6 mb-2 px-3 flex items-center justify-between"
+                  : isSheep
+                    ? "mt-1 mb-2 px-2.5 flex items-center justify-between"
+                    : "mt-7 mb-2 px-3 flex items-center justify-between"
+            }
+          >
+            <span
+              className={`text-[10.5px] font-semibold text-[var(--ink-3)] tracking-[0.18em] ${
+                isSheep ? "sheep-serif" : ""
+              }`}
+            >
+              {batchMode
+                ? tr(`已选 ${batchSel.size} 个`, `${batchSel.size} Selected`)
+                : isSheep
+                  ? tr("雅集歌单", "PLAYLISTS")
+                  : tr("播放列表", "PLAYLISTS")}
+            </span>
           <div className="flex items-center gap-1">
             {batchMode ? (
               <>
@@ -183,6 +194,7 @@ export function SidebarPlaylists({
             )}
           </div>
         </div>
+        </>
       )}
 
       <div className="flex flex-col gap-1">

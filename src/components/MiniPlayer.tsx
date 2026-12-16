@@ -25,9 +25,13 @@ import {
 } from "./miniPlayer/layoutMetrics";
 import { MiniLyricBar } from "./miniPlayer/MiniLyricBar";
 import { MiniProgressBar } from "./miniPlayer/MiniProgressBar";
+import { SheepLogo } from "./sheep/SheepArt";
 
 export default function MiniPlayer() {
   const { tr } = useI18n();
+  const uiTheme = useStore((s) => s.uiTheme);
+  const theme = useStore((s) => s.theme);
+  const isSheep = uiTheme === "sheep";
   const current = useStore((s) => s.current);
   const playing = useStore((s) => s.playing);
   const togglePlay = useStore((s) => s.togglePlay);
@@ -150,6 +154,26 @@ export default function MiniPlayer() {
       title={tr("双击还原主窗口 · 拖拽移动", "Double-click to restore · Drag to move")}
       className="mini-player w-full h-full relative select-none flex flex-col overflow-hidden cursor-move"
     >
+      {isSheep && (
+        <>
+          <svg
+            className="pointer-events-none absolute top-1.5 left-1.5 w-3.5 h-3.5 text-[var(--sheep-gold)] opacity-55 z-10"
+            viewBox="0 0 14 14"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="M1 11 V3.2 C1 2 2 1 3.2 1 H11" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+          </svg>
+          <svg
+            className="pointer-events-none absolute top-1.5 right-1.5 w-3.5 h-3.5 text-[var(--sheep-gold)] opacity-55 -scale-x-100 z-10"
+            viewBox="0 0 14 14"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="M1 11 V3.2 C1 2 2 1 3.2 1 H11" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+          </svg>
+        </>
+      )}
       {/* 上半部：封面 + 歌曲信息 + 播控/窗口按钮 */}
       <div
         className={`flex items-center pointer-events-none ${
@@ -182,12 +206,18 @@ export default function MiniPlayer() {
               : tr("点击播放 (双击还原主窗口)", "Click to play (double-click to restore)")
           }
         >
-          <CoverImg
-            src={current?.cover}
-            seed={current?.title ?? ""}
-            className="w-full h-full object-cover"
-            iconSize={layout.coverPlaceholderIcon}
-          />
+          {isSheep && !current?.cover ? (
+            <div className="w-full h-full flex items-center justify-center bg-[var(--shade)]">
+              <SheepLogo size={Math.max(32, layout.coverSize - 6)} playing={playing} theme={theme} />
+            </div>
+          ) : (
+            <CoverImg
+              src={current?.cover}
+              seed={current?.title ?? ""}
+              className="w-full h-full object-cover"
+              iconSize={layout.coverPlaceholderIcon}
+            />
+          )}
           <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
             {playing ? (
               <Pause size={layout.coverIconSize} className="text-white fill-current" />
@@ -207,7 +237,8 @@ export default function MiniPlayer() {
             style={{ fontSize: `${layout.titleFont}px` }}
             title={current?.title ?? "RustMusic"}
           >
-            {current?.title ?? tr("暂无播放曲目", "No Track Playing")}
+            {current?.title ??
+              (isSheep ? tr("静候佳音 · 丁未祥羊", "Awaiting Melody") : tr("暂无播放曲目", "No Track Playing"))}
           </div>
 
           <div

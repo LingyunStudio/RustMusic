@@ -69,6 +69,36 @@ const META: Record<
   },
 };
 
+const SHEEP_META: Record<
+  LibraryMode,
+  { zhSub: string; enSub: string; sealZh: string; sealEn: string }
+> = {
+  library: {
+    zhSub: "丁未岁藏 · 你的全部音乐",
+    enSub: "YEAR OF THE RAM · ALL YOUR MUSIC",
+    sealZh: "祥羊限定",
+    sealEn: "RAM EDITION",
+  },
+  liked: {
+    zhSub: "心仪清音 · 收藏的心动之歌",
+    enSub: "CURATED MELODIES · FAVORITES",
+    sealZh: "心藏佳音",
+    sealEn: "CURATED",
+  },
+  recent: {
+    zhSub: "余韵绕梁 · 刚刚听过的旋律",
+    enSub: "LINGERING ECHOES · RECENT",
+    sealZh: "岁音回响",
+    sealEn: "RECENT",
+  },
+  folder: {
+    zhSub: "本地目录歌单",
+    enSub: "LOCAL FOLDER PLAYLIST",
+    sealZh: "丁未目录",
+    sealEn: "FOLDER",
+  },
+};
+
 function LoaderSpin() {
   return (
     <svg
@@ -157,6 +187,7 @@ export function LibraryHeader({
 }) {
   const { tr } = useI18n();
   const meta = META[mode];
+  const sheepMeta = SHEEP_META[mode];
   const title =
     mode === "folder"
       ? activePinnedFolder?.name ?? tr("本地目录", "Local Folder")
@@ -164,7 +195,9 @@ export function LibraryHeader({
   const sub =
     mode === "folder"
       ? activePinnedFolder?.path ?? tr(meta.zhSub, meta.enSub)
-      : tr(meta.zhSub, meta.enSub);
+      : isSheep
+        ? tr(sheepMeta.zhSub, sheepMeta.enSub)
+        : tr(meta.zhSub, meta.enSub);
   const Icon = meta.icon;
 
   return (
@@ -185,7 +218,7 @@ export function LibraryHeader({
             </span>
             {isSheep && (
               <span className="ml-1 shrink-0 normal-case tracking-normal">
-                <SheepSealBadge />
+                <SheepSealBadge zh={sheepMeta.sealZh} en={sheepMeta.sealEn} />
               </span>
             )}
             {mode === "library" && scan.active && (
@@ -196,7 +229,11 @@ export function LibraryHeader({
             )}
           </div>
           <div className="flex items-baseline gap-3">
-            <h1 className="text-[28px] font-extrabold leading-none tracking-tight text-[var(--ink)] truncate">
+            <h1
+              className={`text-[28px] font-extrabold leading-none tracking-tight text-[var(--ink)] truncate ${
+                isSheep ? "sheep-display-title" : ""
+              }`}
+            >
               {title}
             </h1>
             <div className="flex items-center gap-2 text-[12px] text-[var(--ink-2)] shrink-0">
@@ -216,10 +253,15 @@ export function LibraryHeader({
           </div>
           {mode === "library" && !hasFolders && !scan.active && (
             <p className="text-[12px] text-[var(--ink-3)] mt-2">
-              {tr(
-                "添加音乐文件夹，或直接把文件 / 文件夹拖进窗口",
-                "Add a music folder, or drag and drop audio files / folders here",
-              )}
+              {isSheep
+                ? tr(
+                    "添加音乐文件夹，或直接把音轨拖入曲匣，开启丁未雅乐之旅",
+                    "Add a music folder or drop tracks into the vault to begin",
+                  )
+                : tr(
+                    "添加音乐文件夹，或直接把文件 / 文件夹拖进窗口",
+                    "Add a music folder, or drag and drop audio files / folders here",
+                  )}
             </p>
           )}
         </div>
@@ -452,7 +494,11 @@ export function LibraryHeader({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={tr("搜索歌曲、专辑… (Ctrl+F)", "Search tracks, albums… (Ctrl+F)")}
+            placeholder={
+              isSheep
+                ? tr("寻曲、专辑或乐人… (Ctrl+F)", "Seek tracks, albums… (Ctrl+F)")
+                : tr("搜索歌曲、专辑… (Ctrl+F)", "Search tracks, albums… (Ctrl+F)")
+            }
             className={
               isLiquid
                 ? "w-full h-8 rounded-xl liquid-input pl-8 pr-7 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"

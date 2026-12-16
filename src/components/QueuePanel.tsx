@@ -134,6 +134,7 @@ export default function QueuePanel() {
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
+  const isSheep = uiTheme === "sheep";
 
   // 标签解析上下文：本地曲目用 Map（此前每行 O(N) 的 Array.find，
   // “播放全部”万级曲库 + 队列打开时每秒数十万次比较）
@@ -246,10 +247,12 @@ export default function QueuePanel() {
     // 悬挂在播放条上方右侧，不挤占内容区布局——侧栏挤位会把窄页面的
     // 标题/搜索框压到竖排换行；bottom 88px = 播放条占位 84px + 4px 空隙
     <aside ref={asideRef} className={asideClass}>
-      <div className={`h-14 px-5 flex items-center justify-between shrink-0 ${isLiquid ? "border-b border-[var(--line)]" : ""}`}>
+      <div className={`h-14 px-5 flex items-center justify-between shrink-0 ${isLiquid || isSheep ? "border-b border-[var(--line)]" : ""}`}>
         <span className="text-[13.5px] font-semibold flex items-center gap-2.5 text-[var(--ink)]">
           <ListMusic size={15} className="text-[var(--accent)]" />
-          {tr("播放队列", "Play Queue")}
+          <span className={isSheep ? "sheep-serif tracking-wider" : ""}>
+            {isSheep ? tr("候播雅列", "Play Queue") : tr("播放队列", "Play Queue")}
+          </span>
           <span className="text-[11.5px] text-[var(--ink-3)] font-normal">
             {tr(`${queue.length} 首`, `${queue.length}`)}
           </span>

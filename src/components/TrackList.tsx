@@ -8,6 +8,7 @@ import { useStore } from "../store";
 import type { PlaylistEntryMeta, TrackMeta } from "../types";
 import LocateCurrentPill from "./LocateCurrentPill";
 import { PlaylistPickerModal } from "./PlaylistPickerModal";
+import { SheepEmptyMedallion } from "./sheep/SheepArt";
 import {
   TrackContextMenus,
   type LocalMenuState,
@@ -106,6 +107,7 @@ export default function TrackList({
   const playNext = useStore((s) => s.playNext);
   const unavailable = useStore((s) => s.unavailable);
   const uiTheme = useStore((s) => s.uiTheme);
+  const theme = useStore((s) => s.theme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
   const isSheep = uiTheme === "sheep";
@@ -194,29 +196,38 @@ export default function TrackList({
 
   if (!tracks.length && !onlineEntries.length && !hasMerged) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-5 anim-fade">
-        <div className="relative">
-          <div
-            className="absolute -inset-8 rounded-full"
-            style={{
-              background: "radial-gradient(circle, var(--accent) 0%, transparent 65%)",
-              opacity: 0.14,
-            }}
-          />
-          <div
-            className="relative w-[76px] h-[76px] rounded-3xl flex items-center justify-center"
-            style={{
-              background:
-                "linear-gradient(135deg, rgba(243,233,216,0.1), rgba(243,233,216,0.03))",
-              border: "1px solid rgba(243,233,216,0.12)",
-            }}
-          >
-            <Play size={30} className="text-[var(--ink-2)] ml-1" />
+      <div className="flex-1 flex flex-col items-center justify-center gap-4 anim-fade px-6 text-center">
+        {isSheep ? (
+          <SheepEmptyMedallion theme={theme} />
+        ) : (
+          <div className="relative">
+            <div
+              className="absolute -inset-8 rounded-full"
+              style={{
+                background: "radial-gradient(circle, var(--accent) 0%, transparent 65%)",
+                opacity: 0.14,
+              }}
+            />
+            <div
+              className="relative w-[76px] h-[76px] rounded-3xl flex items-center justify-center"
+              style={{
+                background:
+                  "linear-gradient(135deg, rgba(243,233,216,0.1), rgba(243,233,216,0.03))",
+                border: "1px solid rgba(243,233,216,0.12)",
+              }}
+            >
+              <Play size={30} className="text-[var(--ink-2)] ml-1" />
+            </div>
           </div>
+        )}
+        <div className={`text-[14px] text-[var(--ink-2)] ${isSheep ? "sheep-serif tracking-wider" : ""}`}>
+          {emptyHint ?? (isSheep ? tr("曲匣初启，静候佳音", "The vault awaits its first melody") : tr("这里空空如也", "Nothing here yet"))}
         </div>
-        <div className="text-[13.5px] text-[var(--ink-2)]">
-          {emptyHint ?? tr("这里空空如也", "Nothing here yet")}
-        </div>
+        {isSheep && (
+          <div className="text-[11.5px] text-[var(--ink-3)] -mt-2">
+            {tr("三阳开泰 · 可拖入音频或从在线音源撷取心仪曲目", "Drop audio files or explore online sources")}
+          </div>
+        )}
         {emptyAction && (
           <button className="btn-primary mt-1" onClick={emptyAction.onClick}>
             {emptyAction.label}

@@ -228,15 +228,22 @@ export function LocalTrackRow({
 
       {/* 格式 / 时长 */}
       <div className="flex items-center justify-end gap-2.5 min-w-0">
-        <span
-          className={
-            isSheep
-              ? "sheep-format-badge text-[10px] px-1.5 py-[2px] rounded-md font-semibold tracking-wider uppercase whitespace-nowrap shrink-0"
-              : "text-[10px] px-1.5 py-[2px] rounded-md bg-[var(--shade)] text-[var(--ink-2)] font-semibold tracking-wider whitespace-nowrap shrink-0"
-          }
-        >
-          {t.format || "AUDIO"}
-        </span>
+        {(() => {
+          const fmt = (t.format || "AUDIO").toUpperCase();
+          const isLossless =
+            fmt === "FLAC" || fmt === "WAV" || fmt === "ALAC" || fmt === "APE" || fmt === "DSD" || fmt === "DSF";
+          return (
+            <span
+              className={
+                isSheep
+                  ? `${isLossless ? "sheep-format-hires" : "sheep-format-badge"} text-[10px] px-1.5 py-[2px] rounded-md font-semibold tracking-wider uppercase whitespace-nowrap shrink-0`
+                  : "text-[10px] px-1.5 py-[2px] rounded-md bg-[var(--shade)] text-[var(--ink-2)] font-semibold tracking-wider whitespace-nowrap shrink-0"
+              }
+            >
+              {fmt}
+            </span>
+          );
+        })()}
         <span className="text-[12.5px] text-[var(--ink-2)] tabular-nums w-10 text-right shrink-0">
           {fmtTime(t.duration * 1000)}
         </span>

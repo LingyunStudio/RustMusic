@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Settings as SettingsIcon } from "lucide-react";
 import { api } from "../api";
 import ShortcutsSection from "../components/ShortcutsSection";
-import { SheepHeaderCrest, SheepSealBadge } from "../components/sheep/SheepArt";
+import { SheepHeaderScenic, SheepSealBadge } from "../components/sheep/SheepArt";
 import { useI18n } from "../i18n";
 import { PLATFORM } from "../platform";
 import { useStore } from "../store";
@@ -57,23 +57,26 @@ export default function SettingsView() {
       }`}
     >
       {isSheep && (
-        <SheepHeaderCrest theme={theme} playing={playing} offsetClass="right-20" />
+        <SheepHeaderScenic theme={theme} playing={playing} offsetClass="right-[118px]" />
       )}
       <div className="relative z-10 w-full max-w-[820px] min-[1300px]:max-w-[1440px] min-[1300px]:mx-auto">
+        {isSheep && (
+          <div className="flex items-center gap-2 text-[11px] font-semibold text-[var(--ink-3)] tracking-[0.18em] mb-1">
+            <span>{tr("丁未岁 · 雅器调校", "DING-WEI · PREFERENCES")}</span>
+            <SheepSealBadge zh="祥羊主题" en="RAM THEME" />
+          </div>
+        )}
         <h1
           className={
             isLiquid
               ? "text-[24px] font-bold flex items-center gap-3 mb-5 text-[var(--ink)] tracking-tight"
-              : "text-[22px] font-bold flex items-center gap-2.5 mb-5"
+              : isSheep
+                ? "sheep-display-title text-[26px] font-bold flex items-center gap-2.5 mb-5"
+                : "text-[22px] font-bold flex items-center gap-2.5 mb-5"
           }
         >
           <SettingsIcon size={isLiquid ? 22 : 20} className="text-[var(--accent)] shrink-0" />
           {tr("设置", "Settings")}
-          {isSheep && (
-            <span className="ml-1">
-              <SheepSealBadge />
-            </span>
-          )}
         </h1>
 
         <div className="grid grid-cols-1 min-[1300px]:grid-cols-2 gap-4 items-stretch">

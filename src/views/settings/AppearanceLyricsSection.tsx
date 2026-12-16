@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { Select } from "../../components/Select";
+import { SheepLogo } from "../../components/sheep/SheepArt";
 import { useI18n } from "../../i18n";
 import {
   getMenubarLyricsColor,
@@ -33,6 +34,7 @@ export function AppearanceLyricsSection({
   const { tr } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
   const isSkeuo = uiTheme === "skeuo";
+  const isSheep = uiTheme === "sheep";
   const theme = useStore((s) => s.theme);
   const setTheme = useStore((s) => s.setTheme);
   const setUiTheme = useStore((s) => s.setUiTheme);
@@ -96,6 +98,38 @@ export function AppearanceLyricsSection({
               ))}
             </div>
           </div>
+          {isSheep && (
+            <div className="sheep-theme-showcase rounded-xl px-3.5 py-2.5 mb-4 flex items-center gap-3">
+              <SheepLogo size={38} playing={false} theme={theme} />
+              <div className="min-w-0 flex-1">
+                <div className="text-[12.5px] font-semibold text-[var(--ink)] flex items-center gap-2">
+                  <span className="sheep-serif">
+                    {theme === "light"
+                      ? tr("当前境韵：云宣朱漆 · 宋瓷描金", "Active Realm: Imperial Cinnabar & Xuan Silk")
+                      : tr("当前境韵：玄夜星羊 · 玄玉描金", "Active Realm: Celestial Obsidian & Celadon Jade")}
+                  </span>
+                </div>
+                <div className="text-[11px] text-[var(--ink-2)] mt-0.5 leading-snug">
+                  {theme === "light"
+                    ? tr(
+                        "朱漆暗纹侧栏、宣纸红梅工笔金羊与飘落梅瓣流金动效",
+                        "Cinnabar damask sidebar, Gongbi gold ram & drifting plum petals"
+                      )
+                    : tr(
+                        "玄玉星穹漆匣、螺钿青玉跃羊与十二地支星仪实时律动",
+                        "Obsidian lacquer panels, celadon inlaid ram & live FFT zodiac astrolabe"
+                      )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+                className="btn-secondary !py-1 !px-2.5 !text-[11px] shrink-0 whitespace-nowrap"
+              >
+                {theme === "light" ? tr("赏玄夜", "Dark Realm") : tr("赏云宣", "Light Realm")}
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-4">
             <span className={labelClass}>
               {tr("界面模式", "Color Mode")}

@@ -21,7 +21,7 @@ import type { ViewName } from "../types";
 import Logo from "./Logo";
 import SkinPicker from "./SkinPicker";
 import { SidebarPlaylists } from "./sidebar/SidebarPlaylists";
-import { SheepLogo, SheepSidebarFretwork } from "./sheep/SheepArt";
+import { SheepLogo, SheepSealStamp, SheepSidebarOrnament } from "./sheep/SheepArt";
 
 const NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
   { key: "library", zh: "资料库", en: "Library", icon: Library },
@@ -77,7 +77,7 @@ export default function Sidebar() {
                 : "w-[236px] shrink-0 flex flex-col px-4 pt-3 relative z-20 transition-[width] duration-200"
       }
     >
-      {isSheep && <SheepSidebarFretwork collapsed={sidebarCollapsed} />}
+      {isSheep && <SheepSidebarOrnament collapsed={sidebarCollapsed} theme={theme} />}
       {/* 品牌区 */}
       {sidebarCollapsed ? (
         <div className="flex flex-col items-center gap-2 pt-1 pb-4 relative z-10">
@@ -87,7 +87,7 @@ export default function Sidebar() {
             className="group relative flex items-center justify-center rounded-xl p-1 hover:bg-[var(--shade-hover)] transition-colors"
             title={tr("展开侧边栏", "Expand sidebar")}
           >
-            {isSheep ? <SheepLogo size={34} playing={playing} theme={theme} /> : <Logo size={34} />}
+            {isSheep ? <SheepLogo size={36} playing={playing} theme={theme} /> : <Logo size={34} />}
           </button>
           <button
             type="button"
@@ -99,24 +99,24 @@ export default function Sidebar() {
           </button>
         </div>
       ) : isSheep ? (
-        <div className="relative z-10 flex items-center gap-3 px-2 pt-1.5 pb-5">
-          <SheepLogo size={42} playing={playing} theme={theme} />
+        <div className="sheep-brand-plaque relative z-10 flex items-center gap-2 px-2.5 py-2.5 mb-3.5 rounded-2xl">
+          <SheepLogo size={38} playing={playing} theme={theme} />
           <div className="min-w-0 flex-1">
-            <div className="text-[15.5px] font-bold tracking-wide leading-tight text-[var(--ink)] truncate">
+            <div className="text-[14.5px] font-bold tracking-wide leading-tight text-[var(--ink)] whitespace-nowrap">
               RustMusic
             </div>
-            <div className="text-[10px] text-[var(--accent-strong)] tracking-[0.16em] mt-1 font-medium flex items-center gap-1.5 opacity-92 whitespace-nowrap">
-              <span className="w-1 h-1 rounded-full bg-[var(--accent)] shrink-0" />
-              <span className="sheep-serif">{tr("丁未 · 祥羊", "LUNAR RAM")}</span>
+            <div className="text-[10px] text-[var(--accent-strong)] tracking-[0.12em] mt-1 font-medium flex items-center gap-1.5 opacity-95 whitespace-nowrap">
+              <SheepSealStamp char="未" size="xs" />
+              <span className="sheep-serif">{tr("丁未 · 雅乐集", "LUNAR RAM")}</span>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setSidebarCollapsed(true)}
-            className="btn-ghost w-7 h-7 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)] shrink-0"
+            className="btn-ghost w-6 h-6 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)] shrink-0"
             title={tr("折叠侧边栏", "Collapse sidebar")}
           >
-            <PanelLeftClose size={14} />
+            <PanelLeftClose size={13.5} />
           </button>
         </div>
       ) : isSkeuo ? (
@@ -204,7 +204,11 @@ export default function Sidebar() {
           <Search size={14} className="shrink-0 text-[var(--accent)]" />
           {!sidebarCollapsed && (
             <>
-              <span className="truncate">{tr("全库 / 在线快搜…", "Quick search…")}</span>
+              <span className="truncate">
+                {isSheep
+                  ? tr("寻曲 · 跨源快搜", "Seek melodies…")
+                  : tr("全库 / 在线快搜…", "Quick search…")}
+              </span>
               <kbd className="ml-auto text-[10px] px-1.5 py-0.5 rounded bg-[var(--shade-strong)] text-[var(--ink-3)] font-mono shrink-0">
                 Ctrl+K
               </kbd>
@@ -331,6 +335,24 @@ export default function Sidebar() {
                   >
                     {label}
                   </span>
+                )}
+                {!sidebarCollapsed && isSheep && active && key !== "liked" && (
+                  <svg
+                    width="14"
+                    height="10"
+                    viewBox="0 0 14 10"
+                    fill="none"
+                    className="ml-auto text-[var(--accent-strong)] opacity-80 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M1 7.5 C3.5 7.5, 4.5 3, 7.5 3 C9.8 3, 11 4.8, 10.6 6.4 C10.2 7.8, 8.6 8, 7.8 7"
+                      stroke="currentColor"
+                      strokeWidth="1.15"
+                      strokeLinecap="round"
+                    />
+                    <circle cx="12.5" cy="5.5" r="1" fill="currentColor" />
+                  </svg>
                 )}
                 {!sidebarCollapsed &&
                   key === "liked" &&

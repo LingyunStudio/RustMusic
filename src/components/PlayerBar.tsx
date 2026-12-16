@@ -27,13 +27,14 @@ import { Playhead } from "./playerBar/Playhead";
 import { SleepPopover } from "./playerBar/SleepPopover";
 import { TrackTitleLyric } from "./playerBar/TrackTitleLyric";
 import { VolumePopover } from "./playerBar/VolumePopover";
-import { SheepPlayerFiligree } from "./sheep/SheepArt";
+import { SheepLogo, SheepPlayerFiligree, SheepTransportWings } from "./sheep/SheepArt";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
 export default function PlayerBar({ centered = false }: { centered?: boolean }) {
   const { tr } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
+  const theme = useStore((s) => s.theme);
   const isSkeuo = uiTheme === "skeuo";
   const isLiquid = uiTheme === "liquid";
   const isSheep = uiTheme === "sheep";
@@ -280,7 +281,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                           isLiquid
                             ? "shrink-0 text-[9.5px] font-semibold px-2 py-0.5 rounded-full text-[var(--accent-strong)] border border-[var(--accent-soft)]"
                             : isSheep
-                              ? "sheep-format-badge shrink-0 text-[9.5px] font-semibold px-1.5 py-px rounded-md"
+                              ? "sheep-format-hires shrink-0 text-[9.5px] font-semibold px-1.5 py-px rounded-md"
                               : "shrink-0 text-[9.5px] font-semibold px-1.5 py-px rounded text-[var(--accent-strong)]"
                         }
                         style={isSheep ? undefined : { background: "var(--accent-weak)" }}
@@ -303,6 +304,18 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                     />
                   </button>
                 )}
+              </>
+            ) : isSheep ? (
+              <>
+                <SheepLogo size={44} playing={false} theme={theme} />
+                <div className="min-w-0">
+                  <div className="sheep-serif text-[13px] font-semibold text-[var(--ink-2)] tracking-wider truncate">
+                    {tr("静候佳音", "Awaiting Melody")}
+                  </div>
+                  <div className="text-[11px] text-[var(--ink-3)] mt-0.5 truncate">
+                    {tr("丁未岁 · 择曲启韵", "Select a track to play")}
+                  </div>
+                </div>
               </>
             ) : (
               <>
@@ -371,19 +384,8 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                 )}
               </button>
             ) : isSheep ? (
-              <div className="relative flex items-center justify-center mx-0.5 shrink-0">
-                <svg
-                  width="9"
-                  height="9"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  className={`pointer-events-none absolute -left-3.5 text-[var(--sheep-gold)] transition-opacity ${
-                    playing ? "sheep-ambient-anim sheep-star-twinkle opacity-80" : "opacity-35"
-                  }`}
-                  aria-hidden="true"
-                >
-                  <path d="M6 0.6 L7.3 4.7 L11.4 6 L7.3 7.3 L6 11.4 L4.7 7.3 L0.6 6 L4.7 4.7 Z" fill="currentColor" />
-                </svg>
+              <div className="relative flex items-center justify-center gap-1.5 mx-0.5 shrink-0">
+                <SheepTransportWings playing={playing} />
                 <button
                   className={`sheep-play-btn shrink-0 ${playing ? "playing" : ""}`}
                   onClick={togglePlay}
@@ -395,19 +397,9 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                     <Play size={17} className="fill-current ml-0.5" />
                   )}
                 </button>
-                <svg
-                  width="9"
-                  height="9"
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  className={`pointer-events-none absolute -right-3.5 text-[var(--sheep-gold)] transition-opacity ${
-                    playing ? "sheep-ambient-anim sheep-star-twinkle opacity-80" : "opacity-35"
-                  }`}
-                  style={{ animationDelay: "-1.9s" }}
-                  aria-hidden="true"
-                >
-                  <path d="M6 0.6 L7.3 4.7 L11.4 6 L7.3 7.3 L6 11.4 L4.7 7.3 L0.6 6 L4.7 4.7 Z" fill="currentColor" />
-                </svg>
+                <div className="-scale-x-100 flex items-center">
+                  <SheepTransportWings playing={playing} />
+                </div>
               </div>
             ) : (
               <button
