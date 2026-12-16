@@ -7,10 +7,11 @@
 }
 
 /* ---------- 界面风格（UI Theme）体系 ----------
-   三套完整主题样式表各自作用域于 html[data-ui]：
+   四套完整主题样式表各自作用域于 html[data-ui]：
    · src/themes/standard.css —— 标准（默认，html[data-ui="standard"]）
    · src/themes/skeuo.css    —— 拟物复古音响（html[data-ui="skeuo"]）
    · src/themes/liquid.css   —— 液态玻璃（html[data-ui="liquid"]）
+   · src/themes/sheep.css    —— 丁未祥羊·羊年限定（html[data-ui="sheep"]）
    html[data-ui] 由 theme.ts 的 applyUiTheme() 写入（localStorage 持久化），
    与明暗主题 html[data-theme] 正交：风格定材质与布局语言，明暗定配色。
    各文件末尾的「跨风格语义类适配」段把其它风格引入的语义类
@@ -19,6 +20,7 @@
 @import "./themes/standard.css";
 @import "./themes/skeuo.css";
 @import "./themes/liquid.css";
+@import "./themes/sheep.css";
 
 /* ---------- 全局无滚动条规范 ----------
    删除所有主题、所有位置的滚动条轨道与滑块，保留滚轮/触控板/拖拽滚动能力 */
@@ -72,7 +74,8 @@
 
 /* 播放页全屏覆盖时暂停底层列表的均衡器与跑马灯动画（零 React 重渲染开销） */
 html[data-np-open="on"] main .eq-bars i,
-html[data-np-open="on"] main .marquee-inner {
+html[data-np-open="on"] main .marquee-inner,
+html[data-np-open="on"] .sheep-ambient-anim {
   animation-play-state: paused !important;
 }
 
@@ -82,7 +85,12 @@ html[data-np-open="on"] main .marquee-inner {
   .np-ambient-blob,
   .glass-sheen,
   .marquee-inner,
-  .skeuo-vinyl-spin {
+  .skeuo-vinyl-spin,
+  .sheep-ambient-anim,
+  .sheep-orbit-spin,
+  .sheep-disc-spin,
+  .sheep-play-btn::before,
+  .sheep-slider-shimmer {
     animation: none !important;
   }
 }

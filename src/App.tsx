@@ -28,6 +28,8 @@ import { getShortcuts, isShortcutRecording, matchShortcut } from "./shortcuts";
 import { tr, useI18n } from "./i18n";
 import AudioFxLayer from "./components/AudioFxLayer";
 import LiquidGlassFilters from "./components/LiquidGlassFilters";
+import SheepBackdrop from "./components/sheep/SheepBackdrop";
+import { SheepLogo } from "./components/sheep/SheepArt";
 
 function DynamicBackdrop() {
   const uiTheme = useStore((s) => s.uiTheme);
@@ -118,6 +120,9 @@ function DynamicBackdrop() {
       ) : uiTheme === "skeuo" ? (
         // 拟物：物理机箱拉丝底（skeuo-chassis-bg 由拟物主题 CSS 定义）
         <div className="absolute inset-0 skeuo-chassis-bg" />
+      ) : uiTheme === "sheep" ? (
+        // 丁未祥羊：玄夜星屑 / 宣纸落梅动态氛围层
+        <SheepBackdrop paused={nowPlayingOpen} />
       ) : (
         // 标准 / 液态玻璃：主题氛围渐变（两分支此层一致）
         <div
@@ -130,7 +135,7 @@ function DynamicBackdrop() {
       )}
 {/* 光池：默认无皮肤时提供柔和氛围与液态玻璃折射源；
     启用皮肤后，壁纸本身即是视觉与折射主体——液态玻璃关闭无关霓虹色块以免串色污染壁纸，
-    标准/拟物仅保留极微弱封面氛围光 */}
+    丁未祥羊自带星屑/落梅与云纹氛围无需叠加通用光池，标准/拟物仅保留极微弱封面氛围光 */}
 {uiTheme === "liquid" ? (
         !skinUrl && (
         <>
@@ -170,6 +175,8 @@ function DynamicBackdrop() {
       />
         </>
         )
+      ) : uiTheme === "sheep" ? (
+        null
       ) : (
         <>
       {/* 封面主色微光（预柔化渐变，零 filter: blur 离屏纹理分配） */}
@@ -460,7 +467,7 @@ export default function App() {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 bg-[var(--bg)]">
         <div className="animate-pulse">
-          <Logo size={64} />
+          {uiTheme === "sheep" ? <SheepLogo size={64} /> : <Logo size={64} />}
         </div>
         <div className="text-[13px] text-[var(--ink-2)]">{tr("RustMusic 正在启动…", "Starting RustMusic…")}</div>
       </div>
@@ -491,7 +498,7 @@ export default function App() {
         {!fullscreen && (
           <>
             <Titlebar />
-            {uiTheme !== "liquid" && <div className="h-3 shrink-0" />}
+            {uiTheme !== "liquid" && uiTheme !== "sheep" && <div className="h-3 shrink-0" />}
           </>
         )}
 

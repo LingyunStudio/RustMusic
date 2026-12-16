@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { useStore } from "../store";
 import type { UiTheme } from "../theme";
+import { SheepHeaderCrest, SheepPanelCorners } from "./sheep/SheepArt";
 
 interface ViewShellProps {
   uiTheme: UiTheme;
@@ -14,9 +16,10 @@ interface ViewShellProps {
 }
 
 /**
- * 页面级视图外壳（解决液态玻璃与标准/拟物主题的外层面板差异）：
+ * 页面级视图外壳（解决液态玻璃、丁未祥羊与标准/拟物主题的外层面板差异）：
  * - 液态玻璃（liquid）：右侧内容整卡顶边与侧边栏对齐，header 位于 liquid-panel 内部，外框 pl-3 pr-2 pt-2 pb-[90px]
- * - 标准与拟物（standard / skeuo）：header 浮在外部，内容卡片单独包裹在 glass rounded-3xl 中，外框 px-6 pb-[86px]/pb-[96px]
+ * - 丁未祥羊（sheep）：页眉右上方点缀柔和天际星羊纹饰，内容卡采用漆瓷鎏金匣 .sheep-panel 与四隅回纹包角
+ * - 标准与拟物（standard / skeuo）：header 浮在外部，内容卡片单独包裹在 glass rounded-3xl / skeuo-rack-panel 中
  */
 export default function ViewShell({
   uiTheme,
@@ -29,8 +32,11 @@ export default function ViewShell({
   cardHeader,
   extra,
 }: ViewShellProps) {
+  const theme = useStore((s) => s.theme);
+  const playing = useStore((s) => s.playing);
   const isSkeuo = uiTheme === "skeuo";
-  const resolvedBottomPadding = bottomPadding ?? (isSkeuo ? "pb-[96px]" : "pb-[86px]");
+  const isSheep = uiTheme === "sheep";
+  const resolvedBottomPadding = bottomPadding ?? (isSkeuo ? "pb-[96px]" : isSheep ? "pb-[92px]" : "pb-[86px]");
 
   if (uiTheme === "liquid") {
     return (
@@ -50,17 +56,25 @@ export default function ViewShell({
   const resolvedCardClass =
     isSkeuo && contentCardClass === "glass rounded-3xl"
       ? "skeuo-rack-panel rounded-2xl"
-      : contentCardClass;
+      : isSheep && contentCardClass === "glass rounded-3xl"
+        ? "sheep-panel rounded-[22px]"
+        : contentCardClass;
+
+  const resolvedHeaderClass = isSheep
+    ? `relative z-10 ${headerClass.replace(/\bpt-(5|6|7)\b/, "pt-9")}`
+    : headerClass;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
+    <div className="relative flex-1 min-h-0 flex flex-col">
+      {isSheep && <SheepHeaderCrest theme={theme} playing={playing} />}
       {extra}
-      <header className={headerClass}>{header}</header>
-      <div className={`flex-1 min-h-0 flex flex-col px-6 ${resolvedBottomPadding}`}>
+      <header className={resolvedHeaderClass}>{header}</header>
+      <div className={`relative z-10 flex-1 min-h-0 flex flex-col px-6 ${resolvedBottomPadding}`}>
         {cardHeader}
         <div
           className={`relative ${resolvedCardClass} flex-1 min-h-0 flex flex-col overflow-hidden`}
         >
+          {isSheep && <SheepPanelCorners />}
           {children}
         </div>
       </div>

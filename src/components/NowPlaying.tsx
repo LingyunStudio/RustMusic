@@ -7,6 +7,7 @@ import { useNowPlayingController } from "../hooks/useNowPlayingController";
 import { lyricAdaptiveColors } from "../utils";
 
 const NowPlayingSkeuo = lazy(() => import("./NowPlaying.skeuo"));
+const NowPlayingSheep = lazy(() => import("./sheep/NowPlaying.sheep"));
 const LyricMatchModal = lazy(() => import("./LyricMatchModal"));
 
 export default function NowPlaying() {
@@ -15,6 +16,13 @@ export default function NowPlaying() {
     return (
       <Suspense fallback={null}>
         <NowPlayingSkeuo />
+      </Suspense>
+    );
+  }
+  if (uiTheme === "sheep") {
+    return (
+      <Suspense fallback={null}>
+        <NowPlayingSheep />
       </Suspense>
     );
   }

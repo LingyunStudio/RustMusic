@@ -108,6 +108,7 @@ export default function TrackList({
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
+  const isSheep = uiTheme === "sheep";
 
   const closeMenus = useCallback(() => {
     setMenu(null);
@@ -241,6 +242,7 @@ export default function TrackList({
           selectionActive={!!selection?.active}
           isSkeuo={isSkeuo}
           isLiquid={isLiquid}
+          isSheep={isSheep}
           dragProps={dragSortable && onDragReorder ? rowProps(r.idxNum) : undefined}
           onToggleSelect={() => selection?.onToggle(selKey)}
           onPlayOrToggle={() => {
@@ -289,6 +291,7 @@ export default function TrackList({
         selectionActive={!!selection?.active}
         isSkeuo={isSkeuo}
         isLiquid={isLiquid}
+        isSheep={isSheep}
         unavailableReason={unavailable[failKey]}
         liked={!!savedOnline[`${e.kind}-${e.onlineId}`]}
         dragProps={dragSortable && onDragReorder ? rowProps(r.idxNum) : undefined}

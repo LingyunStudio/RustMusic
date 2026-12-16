@@ -12,6 +12,7 @@ export default function Titlebar() {
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
+  const isSheep = uiTheme === "sheep";
 
   useEffect(() => {
     let disposed = false;
@@ -111,6 +112,46 @@ export default function Titlebar() {
             title={tr("关闭", "Close")}
           >
             <X size={13} />
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  if (isSheep) {
+    return (
+      <>
+        {/* 顶部拖拽热区 */}
+        <div
+          data-tauri-drag-region
+          className="absolute top-0 left-0 right-0 h-9 z-[54] pointer-events-auto"
+        />
+
+        {/* 丁未祥羊：雅致鎏金感窗口控制钮 */}
+        <div className="absolute top-1.5 right-2.5 flex items-center gap-1 h-7 z-[56]">
+          <button
+            className="titlebar-btn w-8 h-7 rounded-lg flex items-center justify-center text-[var(--ink-2)] hover:bg-[var(--shade-strong)] hover:text-[var(--ink)] transition-colors"
+            onClick={() => win.minimize()}
+            title={tr("最小化", "Minimize")}
+            aria-label={tr("最小化", "Minimize")}
+          >
+            <Minus size={13.5} />
+          </button>
+          <button
+            className="titlebar-btn w-8 h-7 rounded-lg flex items-center justify-center text-[var(--ink-2)] hover:bg-[var(--shade-strong)] hover:text-[var(--ink)] transition-colors"
+            onClick={() => win.toggleMaximize()}
+            title={maximized ? tr("还原", "Restore") : tr("最大化", "Maximize")}
+            aria-label={maximized ? tr("还原", "Restore") : tr("最大化", "Maximize")}
+          >
+            {maximized ? <Copy size={11.5} className="-scale-x-100" /> : <Square size={10.5} />}
+          </button>
+          <button
+            className="titlebar-btn w-8 h-7 rounded-lg flex items-center justify-center text-[var(--ink-2)] hover:bg-[#c5352b] hover:text-white transition-colors"
+            onClick={() => win.close()}
+            title={tr("关闭", "Close")}
+            aria-label={tr("关闭", "Close")}
+          >
+            <X size={14.5} />
           </button>
         </div>
       </>

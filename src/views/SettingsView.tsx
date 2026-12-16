@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Settings as SettingsIcon } from "lucide-react";
 import { api } from "../api";
 import ShortcutsSection from "../components/ShortcutsSection";
+import { SheepHeaderCrest, SheepSealBadge } from "../components/sheep/SheepArt";
 import { useI18n } from "../i18n";
 import { PLATFORM } from "../platform";
 import { useStore } from "../store";
@@ -15,8 +16,11 @@ import { StorageSections } from "./settings/StorageSections";
 export default function SettingsView() {
   const { tr } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
+  const theme = useStore((s) => s.theme);
+  const playing = useStore((s) => s.playing);
   const isSkeuo = uiTheme === "skeuo";
   const isLiquid = uiTheme === "liquid";
+  const isSheep = uiTheme === "sheep";
 
   const [appVersion, setAppVersion] = useState("");
   const [platform, setPlatform] = useState<string>(() => PLATFORM);
@@ -31,20 +35,31 @@ export default function SettingsView() {
       .catch(() => {});
   }, []);
 
-  const sectionClass = `anim-row ${isLiquid ? "liquid-panel !rounded-2xl" : "glass rounded-2xl"} p-5 min-w-0`;
+  const sectionClass = `anim-row ${
+    isLiquid
+      ? "liquid-panel !rounded-2xl"
+      : isSheep
+        ? "sheep-card rounded-2xl"
+        : "glass rounded-2xl"
+  } p-5 min-w-0`;
   const labelClass = "text-[12.5px] text-[var(--ink-2)] min-w-[96px] shrink-0 whitespace-nowrap";
 
   return (
     <div
-      className={`flex-1 min-h-0 overflow-y-auto ${
+      className={`relative flex-1 min-h-0 overflow-y-auto ${
         isLiquid
           ? "pl-4 pr-4 pt-3 pb-[102px]"
           : isSkeuo
             ? "px-6 pt-5 pb-[108px]"
-            : "px-6 pt-5 pb-[96px]"
+            : isSheep
+              ? "px-7 pt-9 pb-[106px]"
+              : "px-6 pt-5 pb-[96px]"
       }`}
     >
-      <div className="w-full max-w-[820px] min-[1300px]:max-w-[1440px] min-[1300px]:mx-auto">
+      {isSheep && (
+        <SheepHeaderCrest theme={theme} playing={playing} offsetClass="right-20" />
+      )}
+      <div className="relative z-10 w-full max-w-[820px] min-[1300px]:max-w-[1440px] min-[1300px]:mx-auto">
         <h1
           className={
             isLiquid
@@ -54,6 +69,11 @@ export default function SettingsView() {
         >
           <SettingsIcon size={isLiquid ? 22 : 20} className="text-[var(--accent)] shrink-0" />
           {tr("设置", "Settings")}
+          {isSheep && (
+            <span className="ml-1">
+              <SheepSealBadge />
+            </span>
+          )}
         </h1>
 
         <div className="grid grid-cols-1 min-[1300px]:grid-cols-2 gap-4 items-stretch">

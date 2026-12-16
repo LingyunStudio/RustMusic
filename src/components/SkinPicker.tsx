@@ -136,9 +136,13 @@ export default function SkinPicker({
         ? theme === "light"
           ? "radial-gradient(ellipse 110% 70% at 50% -10%, #ffffff 0%, transparent 62%), linear-gradient(180deg, #f0eee8 0%, #e4e0d7 58%, #d6d1c6 100%)"
           : "radial-gradient(ellipse 110% 70% at 50% -10%, rgba(217,130,43,0.24) 0%, transparent 62%), linear-gradient(180deg, #252421 0%, #171615 58%, #10100f 100%)"
-        : theme === "light"
-          ? "radial-gradient(ellipse 120% 100% at 50% -20%, #d9e2f2 0%, #ebf0f7 56%, #f4f6fa 100%)"
-          : "radial-gradient(ellipse 120% 100% at 50% -20%, #3a2a18 0%, #1c140c 55%, #0f0c09 100%)";
+        : uiTheme === "sheep"
+          ? theme === "light"
+            ? "radial-gradient(circle at 82% 24%, rgba(226,166,76,0.44) 0%, transparent 56%), radial-gradient(circle at 18% 72%, rgba(164,36,34,0.68) 0%, transparent 52%), linear-gradient(145deg, #fbf4e7 0%, #eedbc0 100%)"
+            : "radial-gradient(circle at 78% 22%, rgba(86,203,177,0.42) 0%, transparent 54%), radial-gradient(circle at 22% 80%, rgba(230,195,122,0.34) 0%, transparent 52%), linear-gradient(145deg, #132839 0%, #080d14 100%)"
+          : theme === "light"
+            ? "radial-gradient(ellipse 120% 100% at 50% -20%, #d9e2f2 0%, #ebf0f7 56%, #f4f6fa 100%)"
+            : "radial-gradient(ellipse 120% 100% at 50% -20%, #3a2a18 0%, #1c140c 55%, #0f0c09 100%)";
 
   const controlDeckClass = isLiquid
     ? "mt-3 p-4 rounded-2xl liquid-panel"

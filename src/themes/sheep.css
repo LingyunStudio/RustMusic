@@ -1,0 +1,1330 @@
+/* ==========================================================================
+   丁未祥羊 · 羊年限定主题（Year of the Sheep — Celestial Jade & Imperial Lacquer）
+   严格作用域于 html[data-ui="sheep"]，绝不影响标准、拟物与液态玻璃主题。
+
+   双境美学语言（东方雅奢新中式 Hi-Fi）：
+   · 暗色模式「玄夜星羊 · 玄玉描金」：
+     玄墨星穹底 + 青玉琉璃光晕 + 鎏金发丝包边 + 十二地支星仪律动
+   · 浅色模式「云宣朱漆 · 宋瓷描金」：
+     宫廷朱漆鎏金侧栏 + 温润洒金宣纸主境 + 宋瓷玉釉内容匣 + 落梅流金动效
+   ========================================================================== */
+
+/* ---------- 暗色主题变量（玄夜星羊，默认） ---------- */
+html[data-ui="sheep"] {
+  --sheep-font-serif:
+    "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC",
+    "FangSong", "SimSun", Georgia, serif;
+
+  --bg: #080d14;
+  --ink: #f5efe2;
+  --ink-2: #b9c5cb;
+  --ink-3: #768794;
+  --line: rgba(230, 195, 122, 0.14);
+
+  /* 核心材质令牌 */
+  --sheep-gold: #e6c37a;
+  --sheep-gold-bright: #fae6b5;
+  --sheep-gold-deep: #b88d42;
+  --sheep-gold-soft: rgba(230, 195, 122, 0.24);
+  --sheep-gold-weak: rgba(230, 195, 122, 0.11);
+  --sheep-jade: #56cbb1;
+  --sheep-jade-bright: #8ee5cf;
+  --sheep-jade-soft: rgba(86, 203, 177, 0.24);
+  --sheep-jade-weak: rgba(86, 203, 177, 0.12);
+  --sheep-vermilion: #d85745;
+
+  --sheep-sidebar-bg: linear-gradient(
+    180deg,
+    rgba(13, 24, 36, 0.94) 0%,
+    rgba(9, 17, 26, 0.97) 58%,
+    rgba(7, 13, 21, 0.98) 100%
+  );
+  --sheep-sidebar-border: rgba(230, 195, 122, 0.18);
+  --sheep-panel-bg: linear-gradient(
+    180deg,
+    rgba(16, 28, 41, 0.78) 0%,
+    rgba(11, 20, 30, 0.88) 100%
+  );
+  --sheep-panel-border: rgba(230, 195, 122, 0.22);
+  --sheep-panel-inner: rgba(142, 229, 207, 0.06);
+  --sheep-panel-shadow:
+    0 20px 52px -18px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(250, 230, 181, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+  --sheep-card-bg: linear-gradient(
+    180deg,
+    rgba(20, 34, 49, 0.76) 0%,
+    rgba(13, 23, 35, 0.86) 100%
+  );
+  --sheep-seal-bg: linear-gradient(135deg, rgba(86, 203, 177, 0.18), rgba(230, 195, 122, 0.18));
+  --sheep-seal-border: rgba(230, 195, 122, 0.36);
+  --sheep-seal-ink: #f7e1ab;
+  --sheep-badge-bg: rgba(230, 195, 122, 0.12);
+  --sheep-badge-border: rgba(230, 195, 122, 0.28);
+  --sheep-badge-ink: #ebd091;
+  --sheep-nav-active-bg: linear-gradient(
+    90deg,
+    rgba(86, 203, 177, 0.2) 0%,
+    rgba(230, 195, 122, 0.11) 68%,
+    rgba(230, 195, 122, 0.03) 100%
+  );
+  --sheep-nav-active-border: rgba(230, 195, 122, 0.28);
+  --sheep-row-active-bg: linear-gradient(
+    90deg,
+    rgba(86, 203, 177, 0.15) 0%,
+    rgba(230, 195, 122, 0.08) 58%,
+    rgba(230, 195, 122, 0.02) 100%
+  );
+  --sheep-row-hover-bg: rgba(230, 195, 122, 0.055);
+  --sheep-primary-bg: linear-gradient(122deg, #4ec4ab 0%, #86d8ba 48%, #e6c37a 100%);
+  --sheep-primary-ink: #09181a;
+  --sheep-primary-shadow:
+    0 8px 24px -6px rgba(86, 203, 177, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  --sheep-play-ring: rgba(230, 195, 122, 0.62);
+  --sheep-play-halo: rgba(86, 203, 177, 0.38);
+  --sheep-slider-track: rgba(230, 195, 122, 0.16);
+  --sheep-slider-fill: linear-gradient(90deg, #4dc4aa 0%, #8cd9be 52%, #f1d38c 100%);
+  --sheep-thumb-bg: radial-gradient(circle at 32% 30%, #fff9ea 0%, #f3d592 58%, #c99c4a 100%);
+  --sheep-thumb-ring: rgba(250, 230, 181, 0.85);
+  --sheep-eq-grad: linear-gradient(180deg, #fae6b5 0%, #56cbb1 100%);
+
+  /* 通用应用令牌 */
+  --glass-bg: linear-gradient(180deg, rgba(16, 28, 41, 0.72) 0%, rgba(10, 19, 29, 0.84) 100%);
+  --glass-bg-strong: linear-gradient(180deg, rgba(20, 33, 47, 0.94) 0%, rgba(12, 21, 32, 0.97) 100%);
+  --glass-line: rgba(230, 195, 122, 0.22);
+  --shade: rgba(230, 195, 122, 0.06);
+  --shade-strong: rgba(230, 195, 122, 0.12);
+  --shade-hover: rgba(230, 195, 122, 0.075);
+  --vignette: rgba(3, 6, 11, 0.62);
+  --backdrop-1: #102431;
+  --backdrop-2: #0a141f;
+  --ink-t: #f5efe2;
+  --ink-2-t: #b9c5cb;
+  --ink-3-t: #768794;
+  --lyric-dim: rgba(245, 239, 226, 0.56);
+  --bar-tint: rgba(11, 20, 30, 0.9);
+  --bar-glass: linear-gradient(
+    180deg,
+    rgba(19, 33, 47, 0.84) 0%,
+    rgba(12, 22, 33, 0.92) 55%,
+    rgba(9, 17, 26, 0.95) 100%
+  );
+  --bar-line: rgba(230, 195, 122, 0.24);
+  --bar-shadow:
+    0 20px 52px -12px rgba(0, 0, 0, 0.7),
+    0 4px 16px -4px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(250, 230, 181, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+  --cover-shadow-sm:
+    0 5px 16px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(230, 195, 122, 0.18);
+  --cover-shadow-lg:
+    0 32px 84px -12px rgba(0, 0, 0, 0.76),
+    0 0 0 1px rgba(230, 195, 122, 0.26);
+  --glow: #38a895;
+  --blob-warm: #c99848;
+  --noise-opacity: 0.16;
+  --play-btn-bg: #f6e6bc;
+  --play-btn-on: #0c1b1d;
+  color-scheme: dark;
+
+  --skin-scrim-dark: linear-gradient(
+    180deg,
+    rgba(8, 13, 20, 0.26) 0%,
+    rgba(8, 13, 20, 0.44) 55%,
+    rgba(8, 13, 20, 0.58) 100%
+  );
+  --skin-scrim-light: linear-gradient(
+    180deg,
+    rgba(250, 244, 233, 0.66) 0%,
+    rgba(246, 237, 222, 0.78) 100%
+  );
+  --skin-scrim: var(--skin-scrim-dark);
+}
+
+/* ---------- 浅色主题变量（云宣朱漆 · 宋瓷描金） ---------- */
+html[data-ui="sheep"][data-theme="light"] {
+  --bg: #f5ede0;
+  --ink: #2c1e16;
+  --ink-2: #6d5342;
+  --ink-3: #9a806b;
+  --line: rgba(173, 129, 64, 0.22);
+
+  --sheep-gold: #c6913a;
+  --sheep-gold-bright: #e9c275;
+  --sheep-gold-deep: #996a21;
+  --sheep-gold-soft: rgba(198, 145, 58, 0.3);
+  --sheep-gold-weak: rgba(198, 145, 58, 0.13);
+  --sheep-jade: #b8342a;
+  --sheep-jade-bright: #d9523d;
+  --sheep-jade-soft: rgba(184, 52, 42, 0.24);
+  --sheep-jade-weak: rgba(184, 52, 42, 0.1);
+  --sheep-vermilion: #b52b24;
+
+  /* 宫廷朱漆侧栏：温润漆器深绯红，带极细鎏金边 */
+  --sheep-sidebar-bg: linear-gradient(
+    180deg,
+    #922422 0%,
+    #7a1b1b 52%,
+    #621316 100%
+  );
+  --sheep-sidebar-border: rgba(235, 198, 128, 0.38);
+  --sheep-panel-bg: linear-gradient(
+    180deg,
+    rgba(255, 252, 246, 0.9) 0%,
+    rgba(252, 246, 236, 0.95) 100%
+  );
+  --sheep-panel-border: rgba(196, 150, 78, 0.34);
+  --sheep-panel-inner: rgba(255, 255, 255, 0.75);
+  --sheep-panel-shadow:
+    0 16px 42px -18px rgba(108, 66, 26, 0.22),
+    0 2px 10px -2px rgba(108, 66, 26, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(255, 252, 245, 0.72);
+  --sheep-card-bg: linear-gradient(
+    180deg,
+    rgba(255, 252, 247, 0.94) 0%,
+    rgba(250, 243, 230, 0.95) 100%
+  );
+  --sheep-seal-bg: linear-gradient(135deg, #b82c25 0%, #981e1c 100%);
+  --sheep-seal-border: rgba(236, 197, 120, 0.6);
+  --sheep-seal-ink: #fff4dd;
+  --sheep-badge-bg: rgba(198, 145, 58, 0.14);
+  --sheep-badge-border: rgba(198, 145, 58, 0.32);
+  --sheep-badge-ink: #8f5c18;
+  --sheep-nav-active-bg: linear-gradient(
+    90deg,
+    rgba(248, 217, 148, 0.26) 0%,
+    rgba(248, 217, 148, 0.12) 72%,
+    rgba(248, 217, 148, 0.04) 100%
+  );
+  --sheep-nav-active-border: rgba(245, 211, 138, 0.4);
+  --sheep-row-active-bg: linear-gradient(
+    90deg,
+    rgba(184, 52, 42, 0.1) 0%,
+    rgba(198, 145, 58, 0.11) 62%,
+    rgba(198, 145, 58, 0.02) 100%
+  );
+  --sheep-row-hover-bg: rgba(198, 145, 58, 0.085);
+  --sheep-primary-bg: linear-gradient(122deg, #b42a24 0%, #cf472c 54%, #d89038 100%);
+  --sheep-primary-ink: #fff9ee;
+  --sheep-primary-shadow:
+    0 8px 22px -6px rgba(180, 42, 36, 0.42),
+    inset 0 1px 0 rgba(255, 236, 198, 0.46);
+  --sheep-play-ring: rgba(198, 145, 58, 0.68);
+  --sheep-play-halo: rgba(184, 52, 42, 0.32);
+  --sheep-slider-track: rgba(164, 118, 56, 0.22);
+  --sheep-slider-fill: linear-gradient(90deg, #b82d25 0%, #d45d2f 54%, #df9e3f 100%);
+  --sheep-thumb-bg: radial-gradient(circle at 32% 30%, #fffdf8 0%, #f7d996 56%, #c78b30 100%);
+  --sheep-thumb-ring: rgba(184, 45, 37, 0.45);
+  --sheep-eq-grad: linear-gradient(180deg, #d89436 0%, #b82d25 100%);
+
+  --glass-bg: linear-gradient(180deg, rgba(255, 252, 246, 0.86) 0%, rgba(250, 243, 231, 0.92) 100%);
+  --glass-bg-strong: linear-gradient(180deg, rgba(255, 253, 248, 0.97) 0%, rgba(250, 243, 232, 0.98) 100%);
+  --glass-line: rgba(196, 150, 78, 0.32);
+  --shade: rgba(142, 96, 44, 0.065);
+  --shade-strong: rgba(142, 96, 44, 0.12);
+  --shade-hover: rgba(142, 96, 44, 0.08);
+  --vignette: rgba(170, 128, 76, 0.16);
+  --backdrop-1: #fbf5ea;
+  --backdrop-2: #f4ead9;
+  --ink-t: #2c1e16;
+  --ink-2-t: #6d5342;
+  --ink-3-t: #9a806b;
+  --lyric-dim: rgba(44, 30, 22, 0.52);
+  --bar-tint: rgba(253, 248, 239, 0.94);
+  --bar-glass: linear-gradient(
+    180deg,
+    rgba(255, 252, 246, 0.93) 0%,
+    rgba(250, 242, 228, 0.96) 100%
+  );
+  --bar-line: rgba(196, 150, 78, 0.38);
+  --bar-shadow:
+    0 16px 38px -12px rgba(106, 62, 24, 0.24),
+    0 4px 12px -2px rgba(106, 62, 24, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(182, 134, 62, 0.18);
+  --cover-shadow-sm:
+    0 4px 14px rgba(106, 62, 24, 0.2),
+    0 0 0 1px rgba(196, 150, 78, 0.24);
+  --cover-shadow-lg:
+    0 28px 72px -14px rgba(106, 62, 24, 0.36),
+    0 0 0 1px rgba(196, 150, 78, 0.34);
+  --glow: #d89b4d;
+  --blob-warm: #d46b54;
+  --noise-opacity: 0.07;
+  --play-btn-bg: #fffaf0;
+  --play-btn-on: #8a201c;
+  color-scheme: light;
+  --skin-scrim: var(--skin-scrim-light);
+}
+
+/* 默认强调色兜底 */
+html[data-ui="sheep"] {
+  --accent: #e6b868;
+  --accent-strong: #fae1a4;
+  --accent-soft: rgba(230, 184, 104, 0.34);
+  --accent-weak: rgba(230, 184, 104, 0.14);
+  --accent-on: #161006;
+}
+
+/* ---------- 全局基础 ---------- */
+html[data-ui="sheep"] * {
+  box-sizing: border-box;
+}
+
+html[data-ui="sheep"],
+html[data-ui="sheep"] body,
+html[data-ui="sheep"] #root {
+  height: 100%;
+  overflow: hidden;
+}
+
+html[data-ui="sheep"] body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+  transition: background 0.25s ease;
+}
+
+html[data-ui="sheep"] input,
+html[data-ui="sheep"] textarea {
+  user-select: text;
+}
+
+html[data-ui="sheep"] body.dragging-rows,
+html[data-ui="sheep"] body.dragging-rows * {
+  user-select: none !important;
+  cursor: grabbing !important;
+}
+
+html[data-ui="sheep"] .drag-row-ghost {
+  z-index: 20;
+  position: relative;
+  pointer-events: none;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.34),
+    0 0 0 1px var(--sheep-gold-soft) !important;
+  filter: brightness(1.06);
+}
+
+html[data-ui="sheep"] ::selection {
+  background: var(--sheep-gold-soft);
+}
+
+/* ---------- 隐藏滚动条 ---------- */
+html[data-ui="sheep"],
+html[data-ui="sheep"] * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+html[data-ui="sheep"] ::-webkit-scrollbar,
+html[data-ui="sheep"] *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+}
+
+/* ---------- 通用玻璃与漆瓷材质 ---------- */
+html[data-ui="sheep"] .glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(14px) saturate(1.22);
+  -webkit-backdrop-filter: blur(14px) saturate(1.22);
+}
+
+html[data-ui="sheep"] .glass-strong {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(20px) saturate(1.26);
+  -webkit-backdrop-filter: blur(20px) saturate(1.26);
+  border: 1px solid var(--glass-line);
+  box-shadow:
+    0 20px 54px -14px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(250, 230, 181, 0.16);
+}
+html[data-ui="sheep"][data-theme="light"] .glass-strong {
+  box-shadow:
+    0 20px 48px -14px rgba(102, 58, 22, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* ---------- 羊年专属建筑级组件材质 ---------- */
+
+/* 1. 侧边栏：暗色玄玉星漆 / 浅色宫廷朱漆 */
+html[data-ui="sheep"] .sheep-sidebar {
+  background: var(--sheep-sidebar-bg);
+  border-right: 1px solid var(--sheep-sidebar-border);
+  box-shadow:
+    inset -1px 0 0 rgba(250, 230, 181, 0.08),
+    6px 0 28px -12px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+}
+
+/* 浅色朱漆侧栏：局部覆写高对比宣白与鎏金变量，确保无论用户选何强调色都清晰锐利 */
+html[data-ui="sheep"][data-theme="light"] .sheep-sidebar {
+  --ink: #fdf5e7;
+  --ink-2: rgba(253, 245, 231, 0.84);
+  --ink-3: rgba(246, 224, 188, 0.64);
+  --line: rgba(245, 211, 138, 0.22);
+  --shade: rgba(255, 238, 204, 0.1);
+  --shade-hover: rgba(255, 238, 204, 0.16);
+  --shade-strong: rgba(255, 233, 186, 0.24);
+  --accent: #f2cb79;
+  --accent-strong: #ffe7b0;
+  --accent-weak: rgba(242, 203, 121, 0.22);
+  --accent-soft: rgba(242, 203, 121, 0.45);
+  --accent-on: #551214;
+  color: #fdf5e7;
+  box-shadow:
+    inset -1px 0 0 rgba(250, 220, 152, 0.24),
+    inset 0 1px 0 rgba(255, 232, 186, 0.18),
+    10px 0 32px -14px rgba(96, 20, 18, 0.42);
+}
+
+/* 侧栏朱漆微光泽：顶部柔和丝绸光泽 */
+html[data-ui="sheep"] .sheep-sidebar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 120% 42% at 50% 0%,
+    rgba(246, 214, 146, 0.11) 0%,
+    transparent 70%
+  );
+}
+html[data-ui="sheep"][data-theme="light"] .sheep-sidebar::before {
+  background:
+    radial-gradient(
+      ellipse 130% 38% at 50% 0%,
+      rgba(255, 226, 162, 0.16) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 90% 30% at 20% 100%,
+      rgba(52, 6, 8, 0.34) 0%,
+      transparent 70%
+    );
+}
+
+/* 2. 主内容卡片（漆瓷曲目匣） */
+html[data-ui="sheep"] .sheep-panel {
+  background: var(--sheep-panel-bg);
+  border: 1px solid var(--sheep-panel-border);
+  box-shadow: var(--sheep-panel-shadow);
+  backdrop-filter: blur(16px) saturate(1.18);
+  -webkit-backdrop-filter: blur(16px) saturate(1.18);
+}
+
+/* 顶缘发丝流金光带 */
+html[data-ui="sheep"] .sheep-panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 28px;
+  right: 28px;
+  height: 1px;
+  pointer-events: none;
+  z-index: 3;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--sheep-gold-soft) 22%,
+    var(--sheep-gold-bright) 50%,
+    var(--sheep-gold-soft) 78%,
+    transparent 100%
+  );
+  opacity: 0.72;
+}
+
+/* 3. 网格卡片 / 折叠栏 */
+html[data-ui="sheep"] .sheep-card {
+  background: var(--sheep-card-bg);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--sheep-panel-inner);
+  transition:
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 0.2s ease,
+    box-shadow 0.22s ease;
+}
+html[data-ui="sheep"] .sheep-card:hover {
+  border-color: var(--sheep-gold-soft);
+  box-shadow:
+    0 12px 28px -12px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 var(--sheep-panel-inner);
+  transform: translateY(-2px);
+}
+
+html[data-ui="sheep"] .sheep-rail {
+  background: linear-gradient(
+    180deg,
+    rgba(230, 195, 122, 0.045) 0%,
+    rgba(230, 195, 122, 0.015) 100%
+  );
+  border-right: 1px solid var(--line);
+}
+
+/* 4. 丁未羊年朱印 / 玉佩徽章 */
+html[data-ui="sheep"] .sheep-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.35;
+  color: var(--sheep-seal-ink);
+  background: var(--sheep-seal-bg);
+  border: 1px solid var(--sheep-seal-border);
+  box-shadow:
+    0 2px 10px -4px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 245, 220, 0.25);
+  white-space: nowrap;
+}
+
+html[data-ui="sheep"] .sheep-serif {
+  font-family: var(--sheep-font-serif);
+}
+
+/* 5. 曲目列表行（鎏金丝滑选中与悬停） */
+html[data-ui="sheep"] .sheep-row {
+  position: relative;
+  border: 1px solid transparent;
+  transition:
+    background 0.16s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+html[data-ui="sheep"] .sheep-row:hover {
+  background: var(--sheep-row-hover-bg);
+  border-color: rgba(230, 195, 122, 0.14);
+}
+html[data-ui="sheep"] .sheep-row.active,
+html[data-ui="sheep"] .sheep-row.checked {
+  background: var(--sheep-row-active-bg);
+  border-color: var(--sheep-gold-soft);
+  box-shadow: inset 0 1px 0 rgba(250, 230, 181, 0.12);
+}
+html[data-ui="sheep"] .sheep-row.active::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--sheep-eq-grad);
+  box-shadow: 0 0 10px var(--sheep-gold-soft);
+}
+
+/* 音频格式珐琅标签（FLAC / M4A / MP3） */
+html[data-ui="sheep"] .sheep-format-badge {
+  background: var(--sheep-badge-bg);
+  border: 1px solid var(--sheep-badge-border);
+  color: var(--sheep-badge-ink);
+}
+
+/* 6. 底部悬浮播放底座 */
+html[data-ui="sheep"] .sheep-player-bar {
+  position: relative;
+  background: var(--bar-glass);
+  border: 1px solid var(--bar-line);
+  box-shadow: var(--bar-shadow);
+  backdrop-filter: blur(20px) saturate(1.26);
+  -webkit-backdrop-filter: blur(20px) saturate(1.26);
+  overflow: visible;
+}
+html[data-ui="sheep"] .sheep-player-bar::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 16%;
+  right: 16%;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--sheep-gold-soft) 24%,
+    var(--sheep-gold-bright) 50%,
+    var(--sheep-gold-soft) 76%,
+    transparent 100%
+  );
+  opacity: 0.85;
+}
+
+/* 7. 中央祥羊星仪播放主钮（带播放时旋转星轨金环） */
+html[data-ui="sheep"] .sheep-play-btn {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sheep-primary-bg);
+  color: var(--sheep-primary-ink);
+  box-shadow:
+    var(--sheep-primary-shadow),
+    0 0 0 1px rgba(250, 230, 181, 0.45);
+  transition:
+    transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1),
+    filter 0.18s ease,
+    box-shadow 0.22s ease;
+  cursor: pointer;
+}
+html[data-ui="sheep"] .sheep-play-btn::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  border: 1px dashed var(--sheep-play-ring);
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+html[data-ui="sheep"] .sheep-play-btn::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--sheep-play-halo) 0%, transparent 68%);
+  opacity: 0.45;
+  pointer-events: none;
+  z-index: -1;
+  transition: opacity 0.25s ease;
+}
+html[data-ui="sheep"] .sheep-play-btn.playing::before {
+  opacity: 0.92;
+  animation: sheepOrbitSpin 16s linear infinite;
+}
+html[data-ui="sheep"] .sheep-play-btn.playing::after {
+  opacity: 0.82;
+  animation: sheepHaloPulse 3.6s ease-in-out infinite;
+}
+html[data-ui="sheep"] .sheep-play-btn:hover {
+  transform: scale(1.06);
+  filter: brightness(1.06);
+}
+html[data-ui="sheep"] .sheep-play-btn:active {
+  transform: scale(0.94);
+}
+
+/* 8. 进度条流金微光 */
+html[data-ui="sheep"] .sheep-slider-shimmer {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 252, 236, 0.46) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: sheepShimmer 2.8s linear infinite;
+}
+
+/* 9. 输入框鎏金聚焦态 */
+html[data-ui="sheep"] .sheep-input {
+  background: var(--shade);
+  border: 1px solid var(--line);
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    background 0.18s ease;
+}
+html[data-ui="sheep"] .sheep-input:focus {
+  border-color: var(--sheep-gold);
+  box-shadow: 0 0 0 3px var(--sheep-gold-weak);
+}
+
+/* ---------- 羊年专属动效关键帧（仅合成器 transform / opacity） ---------- */
+@keyframes sheepOrbitSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes sheepOrbitSpinRev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes sheepHaloPulse {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.52;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.9;
+  }
+}
+
+@keyframes sheepCloudDriftA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(26px, -4px, 0);
+  }
+}
+
+@keyframes sheepCloudDriftB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-24px, 5px, 0);
+  }
+}
+
+@keyframes sheepStarTwinkle {
+  0%, 100% {
+    opacity: 0.32;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+}
+
+@keyframes sheepShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+html[data-ui="sheep"] .sheep-orbit-spin {
+  animation: sheepOrbitSpin 72s linear infinite;
+  will-change: transform;
+}
+html[data-ui="sheep"] .sheep-orbit-spin-rev {
+  animation: sheepOrbitSpinRev 96s linear infinite;
+  will-change: transform;
+}
+html[data-ui="sheep"] .sheep-orbit-spin.paused,
+html[data-ui="sheep"] .sheep-orbit-spin-rev.paused {
+  animation-play-state: paused;
+}
+
+html[data-ui="sheep"] .sheep-disc-spin {
+  animation: sheepOrbitSpin 28s linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+html[data-ui="sheep"] .sheep-disc-spin.is-playing {
+  animation-play-state: running;
+}
+
+html[data-ui="sheep"] .sheep-cloud-a {
+  animation: sheepCloudDriftA 22s ease-in-out infinite;
+}
+html[data-ui="sheep"] .sheep-cloud-b {
+  animation: sheepCloudDriftB 28s ease-in-out infinite;
+}
+html[data-ui="sheep"] .sheep-star-twinkle {
+  animation: sheepStarTwinkle 3.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* ---------- 全局交互反馈与基础动画 ---------- */
+html[data-ui="sheep"] button:active > svg {
+  transform: scale(0.88);
+  transition: transform 0.1s ease;
+}
+html[data-ui="sheep"] button:not(:active) > svg {
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html[data-ui="sheep"] .btn-ghost:active > svg {
+  animation: heartPop 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html[data-ui="sheep"] .anim-view {
+  animation: viewIn 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+html[data-ui="sheep"] .anim-row {
+  animation: rowIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: calc(var(--row-idx, 0) * 24ms);
+}
+html[data-ui="sheep"] .anim-bar {
+  animation: barIn 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+html[data-ui="sheep"] .anim-fade {
+  animation: fadeIn 0.25s ease both;
+}
+html[data-ui="sheep"] .anim-rise {
+  animation: riseIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+html[data-ui="sheep"] .anim-np {
+  animation: npIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+html[data-ui="sheep"] .anim-toast {
+  animation: toastIn 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+html[data-ui="sheep"] .anim-menu {
+  animation: menuIn 0.13s ease both;
+}
+html[data-ui="sheep"] .anim-indicator {
+  animation: indicatorIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+html[data-ui="sheep"] .anim-lyric {
+  animation: lyricActive 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* 封面悬停浮升 */
+html[data-ui="sheep"] .hover-lift {
+  transition:
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 0.22s ease;
+}
+html[data-ui="sheep"] .group:hover .hover-lift {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow:
+    var(--cover-shadow-sm),
+    0 8px 22px -6px rgba(0, 0, 0, 0.32),
+    0 0 0 1px var(--sheep-gold-soft);
+}
+
+html[data-ui="sheep"] .glass-sheen {
+  background-size: 220% 220%;
+  animation: glassSheen 9s ease-in-out infinite;
+}
+
+/* 侧栏项微动效与流金掠光 */
+html[data-ui="sheep"] .nav-item {
+  position: relative;
+  overflow: hidden;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    border-color 0.18s ease,
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-ui="sheep"] .nav-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    102deg,
+    transparent 0%,
+    rgba(250, 230, 181, 0.08) 38%,
+    rgba(250, 230, 181, 0.2) 50%,
+    rgba(250, 230, 181, 0.08) 62%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  transition: transform 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+}
+html[data-ui="sheep"] .nav-item:hover::before {
+  transform: translateX(100%);
+}
+html[data-ui="sheep"] .nav-item:hover {
+  transform: translateX(2px);
+}
+html[data-ui="sheep"] .nav-item:active {
+  transform: translateX(2px) scale(0.985);
+}
+html[data-ui="sheep"] .nav-item > svg {
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-ui="sheep"] .nav-item:hover > svg {
+  transform: scale(1.1);
+}
+
+/* ---------- 均衡器律动柱 ---------- */
+html[data-ui="sheep"] .eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 14px;
+}
+html[data-ui="sheep"] .eq-bars i {
+  display: block;
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--sheep-eq-grad);
+  transform-origin: bottom;
+  animation: eqBar 0.9s ease-in-out infinite;
+}
+html[data-ui="sheep"] .eq-bars i:nth-child(1) { height: 100%; animation-delay: -0.3s; }
+html[data-ui="sheep"] .eq-bars i:nth-child(2) { height: 100%; animation-delay: -0.6s; }
+html[data-ui="sheep"] .eq-bars i:nth-child(3) { height: 100%; animation-delay: -0.15s; }
+html[data-ui="sheep"] .eq-bars.paused i {
+  animation-play-state: paused;
+  transform: scaleY(0.3);
+}
+
+/* ---------- 歌词样式 ---------- */
+html[data-ui="sheep"] .lyric-line {
+  transform-origin: center;
+  transition:
+    color 0.45s ease,
+    opacity 0.45s ease,
+    transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  color: var(--lyric-dim, var(--ink-3));
+  font-size: 20px;
+  font-weight: 600;
+  text-shadow: var(--lyric-shadow, none);
+}
+html[data-ui="sheep"] .np-shadowed {
+  text-shadow: var(--lyric-shadow, none);
+}
+html[data-ui="sheep"] .lyric-line.active {
+  will-change: transform, opacity;
+}
+html[data-ui="sheep"] .lyric-fill {
+  position: relative;
+}
+html[data-ui="sheep"] .lyric-fill:not(.active) .lyric-fill-ov {
+  display: none;
+}
+html[data-ui="sheep"] .lyric-fill .lyric-fill-ov {
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  text-align: inherit;
+  pointer-events: none;
+  transition: none;
+}
+html[data-ui="sheep"] .lyric-fill .lyric-fill-ov > span {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--lyric-sung, var(--sheep-gold-bright));
+  clip-path: inset(0 calc(100% - var(--fill, 0%)) 0 0);
+}
+html[data-ui="sheep"][data-theme="light"] .lyric-fill .lyric-fill-ov > span {
+  color: var(--lyric-sung, #b52b24);
+}
+
+html[data-ui="sheep"] .dynamic-gradient-layer {
+  will-change: transform;
+  transform-origin: center;
+}
+
+html[data-ui="sheep"] .lyrics-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 14%,
+    black 80%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 14%,
+    black 80%,
+    transparent 100%
+  );
+}
+
+/* ---------- 控件按钮 ---------- */
+html[data-ui="sheep"] input[type="text"],
+html[data-ui="sheep"] input[type="url"] {
+  outline: none;
+}
+
+html[data-ui="sheep"] .btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.12s ease;
+}
+html[data-ui="sheep"] .btn-ghost:hover {
+  background: var(--shade-strong);
+  color: var(--ink);
+}
+html[data-ui="sheep"] .btn-ghost:active {
+  transform: scale(0.94);
+}
+
+html[data-ui="sheep"] .btn-primary {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 12px;
+  padding: 9px 18px;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--sheep-primary-ink);
+  background: var(--sheep-primary-bg);
+  border: 1px solid rgba(250, 230, 181, 0.35);
+  box-shadow: var(--sheep-primary-shadow);
+  transition:
+    filter 0.16s ease,
+    transform 0.12s ease,
+    box-shadow 0.18s ease;
+}
+html[data-ui="sheep"] .btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 26%,
+    rgba(255, 250, 232, 0.52) 50%,
+    transparent 74%
+  );
+  transform: translateX(-120%);
+  pointer-events: none;
+}
+html[data-ui="sheep"] .btn-primary:hover::after {
+  animation: shineSweep 0.72s ease;
+}
+html[data-ui="sheep"] .btn-primary:hover {
+  filter: brightness(1.06);
+}
+html[data-ui="sheep"] .btn-primary:active {
+  transform: scale(0.97);
+}
+
+html[data-ui="sheep"] .btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 12px;
+  padding: 9px 15px;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--shade);
+  border: 1px solid var(--line);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease,
+    transform 0.12s ease;
+}
+html[data-ui="sheep"] .btn-secondary:hover {
+  background: var(--shade-strong);
+  border-color: var(--sheep-gold-soft);
+  color: var(--ink);
+}
+
+html[data-ui="sheep"] .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid transparent;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+/* 原生 Range 滑块 */
+html[data-ui="sheep"] input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  height: 18px;
+}
+html[data-ui="sheep"] input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--sheep-gold) 0%,
+    var(--sheep-gold) var(--fill, 0%),
+    var(--sheep-slider-track) var(--fill, 100%)
+  );
+}
+html[data-ui="sheep"] input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--sheep-thumb-bg);
+  border: 1px solid var(--sheep-thumb-ring);
+  margin-top: -5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.34);
+  cursor: pointer;
+  transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html[data-ui="sheep"] input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.16);
+}
+html[data-ui="sheep"] input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(0.92);
+}
+
+/* 全局按钮动效兜底 */
+html[data-ui="sheep"]
+  button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.titlebar-btn):not(.sheep-play-btn):hover {
+  filter: brightness(1.08);
+  transition:
+    filter 0.15s ease,
+    transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html[data-ui="sheep"]
+  button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.titlebar-btn):not(.sheep-play-btn):not(:hover) {
+  transition:
+    filter 0.25s ease,
+    transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html[data-ui="sheep"]
+  button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.select-trigger):not(.select-option):not(.sheep-play-btn):active {
+  transform: scale(0.94);
+  filter: brightness(0.93);
+}
+html[data-ui="sheep"] .btn-secondary:active,
+html[data-ui="sheep"] .chip:active {
+  transform: scale(0.96);
+  filter: brightness(0.95);
+}
+html[data-ui="sheep"] .titlebar-btn:active {
+  transform: scale(0.88);
+}
+
+/* ---------- 皮肤启用时（html[data-skin="on"]）：透出壁纸同时保留鎏金框骨 ---------- */
+html[data-ui="sheep"][data-skin="on"] {
+  --ink: #faf5ea;
+  --ink-2: rgba(250, 245, 234, 0.86);
+  --ink-3: rgba(250, 245, 234, 0.64);
+  --sheep-sidebar-bg: linear-gradient(
+    180deg,
+    rgba(12, 20, 30, 0.56) 0%,
+    rgba(9, 15, 24, 0.68) 100%
+  );
+  --sheep-panel-bg: linear-gradient(
+    180deg,
+    rgba(13, 21, 31, 0.44) 0%,
+    rgba(9, 15, 24, 0.58) 100%
+  );
+  --glass-bg: rgba(14, 21, 30, 0.36);
+  --glass-bg-strong: rgba(18, 26, 36, 0.92);
+  --bar-glass: rgba(14, 22, 32, 0.64);
+  --lyric-dim: var(--ink-3);
+  --np-skin-veil: linear-gradient(
+    180deg,
+    rgba(9, 14, 22, 0.5) 0%,
+    rgba(7, 11, 18, 0.68) 100%
+  );
+}
+
+html[data-ui="sheep"][data-theme="light"][data-skin="on"] {
+  --ink: #241912;
+  --ink-2: rgba(36, 25, 18, 0.82);
+  --ink-3: rgba(36, 25, 18, 0.6);
+  --sheep-sidebar-bg: linear-gradient(
+    180deg,
+    rgba(138, 32, 30, 0.72) 0%,
+    rgba(96, 18, 20, 0.78) 100%
+  );
+  --sheep-panel-bg: linear-gradient(
+    180deg,
+    rgba(255, 251, 244, 0.54) 0%,
+    rgba(250, 242, 230, 0.66) 100%
+  );
+  --glass-bg: rgba(255, 251, 244, 0.48);
+  --glass-bg-strong: rgba(254, 250, 243, 0.96);
+  --bar-glass: rgba(255, 251, 244, 0.72);
+  --np-skin-veil: linear-gradient(
+    180deg,
+    rgba(252, 247, 238, 0.66) 0%,
+    rgba(246, 237, 222, 0.82) 100%
+  );
+}
+
+html[data-ui="sheep"] .skin-picker-fixed {
+  --ink: var(--ink-t);
+  --ink-2: var(--ink-2-t);
+  --ink-3: var(--ink-3-t);
+}
+
+html[data-ui="sheep"][data-skin="on"][data-custom-text="light"] {
+  --ink: #ffffff;
+  --ink-2: rgba(255, 255, 255, 0.88);
+  --ink-3: rgba(255, 255, 255, 0.68);
+}
+html[data-ui="sheep"][data-skin="on"][data-custom-text="dark"] {
+  --ink: #231812;
+  --ink-2: rgba(35, 24, 18, 0.86);
+  --ink-3: rgba(35, 24, 18, 0.66);
+}
+
+/* ---------- 自动更新：release notes 渲染样式 ---------- */
+html[data-ui="sheep"] .release-notes {
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
+  word-break: break-word;
+}
+html[data-ui="sheep"] .release-notes h1,
+html[data-ui="sheep"] .release-notes h2,
+html[data-ui="sheep"] .release-notes h3,
+html[data-ui="sheep"] .release-notes h4 {
+  color: var(--ink);
+  font-weight: 600;
+  margin: 12px 0 4px;
+}
+html[data-ui="sheep"] .release-notes h1 { font-size: 15px; }
+html[data-ui="sheep"] .release-notes h2 { font-size: 14px; }
+html[data-ui="sheep"] .release-notes h3 { font-size: 13px; }
+html[data-ui="sheep"] .release-notes h4 { font-size: 12.5px; }
+html[data-ui="sheep"] .release-notes p { margin: 6px 0; }
+html[data-ui="sheep"] .release-notes ul,
+html[data-ui="sheep"] .release-notes ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+html[data-ui="sheep"] .release-notes ul { list-style: disc; }
+html[data-ui="sheep"] .release-notes ol { list-style: decimal; }
+html[data-ui="sheep"] .release-notes li { margin: 3px 0; }
+html[data-ui="sheep"] .release-notes li::marker { color: var(--sheep-gold); }
+html[data-ui="sheep"] .release-notes a {
+  color: var(--accent-strong);
+  text-decoration: none;
+}
+html[data-ui="sheep"] .release-notes a:hover { text-decoration: underline; }
+html[data-ui="sheep"] .release-notes strong { color: var(--ink); font-weight: 600; }
+html[data-ui="sheep"] .release-notes code {
+  background: var(--shade-strong);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 11.5px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+html[data-ui="sheep"] .release-notes pre {
+  background: var(--shade-strong);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+html[data-ui="sheep"] .release-notes pre code { background: transparent; padding: 0; }
+html[data-ui="sheep"] .release-notes blockquote {
+  border-left: 3px solid var(--sheep-gold-soft);
+  padding-left: 10px;
+  margin: 6px 0;
+  color: var(--ink-3);
+}
+html[data-ui="sheep"] .release-notes hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 12px 0;
+}
+html[data-ui="sheep"] .release-notes img {
+  max-width: 100%;
+  border-radius: 8px;
+  margin: 6px 0;
+}
+html[data-ui="sheep"] .release-notes table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12px;
+}
+html[data-ui="sheep"] .release-notes th,
+html[data-ui="sheep"] .release-notes td {
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+}
+html[data-ui="sheep"] .release-notes > :first-child { margin-top: 0; }
+html[data-ui="sheep"] .release-notes > :last-child { margin-bottom: 0; }
+html[data-ui="sheep"] .release-notes .rn-empty { color: var(--ink-3); margin: 0; }
+
+/* ---------- 迷你模式浮窗（丁未漆瓷玉匣） ---------- */
+html[data-ui="sheep"] .mini-player {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(18px) saturate(1.24);
+  -webkit-backdrop-filter: blur(18px) saturate(1.24);
+  border: 1px solid var(--sheep-panel-border);
+  box-shadow:
+    var(--bar-shadow),
+    inset 0 1px 0 rgba(250, 230, 181, 0.22);
+}
+html[data-ui="sheep"] .mini-player::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--sheep-gold-bright) 50%,
+    transparent 100%
+  );
+  opacity: 0.72;
+  z-index: 5;
+}
+html[data-ui="sheep"] .mini-play {
+  color: var(--sheep-primary-ink);
+  background: var(--sheep-primary-bg);
+  box-shadow: var(--sheep-primary-shadow);
+  transition: transform 0.15s ease;
+}
+html[data-ui="sheep"] .mini-play:hover { transform: scale(1.07); }
+html[data-ui="sheep"] .mini-play:active { transform: scale(0.94); }
+html[data-ui="sheep"] .mini-quality {
+  background: var(--sheep-badge-bg);
+  border: 1px solid var(--sheep-badge-border);
+  color: var(--sheep-badge-ink);
+}
+html[data-ui="sheep"] .mini-lyric-bar {
+  background: var(--shade);
+  border: 1px solid var(--line);
+}
+html[data-ui="sheep"] .mini-lyric-stage {
+  background: linear-gradient(
+    180deg,
+    var(--sheep-gold-weak) 0%,
+    var(--shade) 45%,
+    color-mix(in srgb, var(--shade) 70%, transparent) 100%
+  );
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--sheep-panel-inner);
+}
+html[data-ui="sheep"] .mini-lyrics-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 12%,
+    black 86%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 12%,
+    black 86%,
+    transparent 100%
+  );
+}
+html[data-ui="sheep"] .mini-lyric-main {
+  color: var(--ink-2);
+  transition: color 0.25s ease;
+}
+html[data-ui="sheep"] .mini-lyric-main.active {
+  color: color-mix(in srgb, var(--ink) 56%, transparent);
+}
+html[data-ui="sheep"] .mini-lyric-row:hover .mini-lyric-main:not(.active) {
+  color: var(--ink);
+}

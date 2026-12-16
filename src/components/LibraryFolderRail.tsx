@@ -94,6 +94,7 @@ export default function LibraryFolderRail({
   const uiTheme = useStore((s) => s.uiTheme);
   const isSkeuo = uiTheme === "skeuo";
   const isLiquid = uiTheme === "liquid";
+  const isSheep = uiTheme === "sheep";
 
   const pinnedFolders = useStore((s) => s.pinnedFolders);
   const pinFolderToPlaylists = useStore((s) => s.pinFolderToPlaylists);
@@ -235,7 +236,9 @@ export default function LibraryFolderRail({
     ? "relative shrink-0 flex flex-col min-h-0 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)] bg-[var(--shade)]"
     : isLiquid
       ? "relative shrink-0 flex flex-col min-h-0 border-r border-[var(--line)] bg-[var(--liquid-glass-bg-subtle)]"
-      : "relative shrink-0 flex flex-col min-h-0 border-r border-[var(--line)] bg-[var(--shade)]/40";
+      : isSheep
+        ? "sheep-rail relative shrink-0 flex flex-col min-h-0"
+        : "relative shrink-0 flex flex-col min-h-0 border-r border-[var(--line)] bg-[var(--shade)]/40";
 
   const renderBadge = (count: number, active: boolean) => {
     if (isSkeuo) {

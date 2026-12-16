@@ -21,6 +21,7 @@ import type { ViewName } from "../types";
 import Logo from "./Logo";
 import SkinPicker from "./SkinPicker";
 import { SidebarPlaylists } from "./sidebar/SidebarPlaylists";
+import { SheepLogo, SheepSidebarFretwork } from "./sheep/SheepArt";
 
 const NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
   { key: "library", zh: "资料库", en: "Library", icon: Library },
@@ -36,8 +37,11 @@ const NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
 export default function Sidebar() {
   const { tr } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
+  const theme = useStore((s) => s.theme);
+  const playing = useStore((s) => s.playing);
   const isSkeuo = uiTheme === "skeuo";
   const isLiquid = uiTheme === "liquid";
+  const isSheep = uiTheme === "sheep";
 
   const view = useStore((s) => s.view);
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
@@ -61,24 +65,29 @@ export default function Sidebar() {
             ? "skeuo-sidebar w-[68px] shrink-0 flex flex-col px-2 pt-3 relative z-20 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)] transition-[width] duration-200"
             : isLiquid
               ? "w-[74px] shrink-0 mt-2 ml-2 mb-2 rounded-2xl glass flex flex-col px-2 pt-3 pb-3 relative z-20 transition-[width] duration-200"
-              : "w-[68px] shrink-0 flex flex-col px-2 pt-3 relative z-20 transition-[width] duration-200"
+              : isSheep
+                ? "sheep-sidebar w-[68px] shrink-0 flex flex-col px-2 pt-4 pb-2 relative z-20 transition-[width] duration-200"
+                : "w-[68px] shrink-0 flex flex-col px-2 pt-3 relative z-20 transition-[width] duration-200"
           : isSkeuo
             ? "skeuo-sidebar w-[236px] shrink-0 flex flex-col px-3.5 pt-3 relative z-20 border-r border-[var(--sk-divider)] shadow-[inset_-1px_0_0_var(--sk-divider-hi)] transition-[width] duration-200"
             : isLiquid
               ? "w-[242px] shrink-0 mt-2 ml-2 mb-2 rounded-2xl glass flex flex-col px-3.5 pt-3 pb-3 relative z-20 transition-[width] duration-200"
-              : "w-[236px] shrink-0 flex flex-col px-4 pt-3 relative z-20 transition-[width] duration-200"
+              : isSheep
+                ? "sheep-sidebar w-[236px] shrink-0 flex flex-col px-3.5 pt-4 pb-2 relative z-20 transition-[width] duration-200"
+                : "w-[236px] shrink-0 flex flex-col px-4 pt-3 relative z-20 transition-[width] duration-200"
       }
     >
+      {isSheep && <SheepSidebarFretwork collapsed={sidebarCollapsed} />}
       {/* 品牌区 */}
       {sidebarCollapsed ? (
-        <div className="flex flex-col items-center gap-2 pt-1 pb-4">
+        <div className="flex flex-col items-center gap-2 pt-1 pb-4 relative z-10">
           <button
             type="button"
             onClick={() => setSidebarCollapsed(false)}
             className="group relative flex items-center justify-center rounded-xl p-1 hover:bg-[var(--shade-hover)] transition-colors"
             title={tr("展开侧边栏", "Expand sidebar")}
           >
-            <Logo size={34} />
+            {isSheep ? <SheepLogo size={34} playing={playing} theme={theme} /> : <Logo size={34} />}
           </button>
           <button
             type="button"
@@ -87,6 +96,27 @@ export default function Sidebar() {
             title={tr("展开侧边栏", "Expand sidebar")}
           >
             <PanelLeftOpen size={15} />
+          </button>
+        </div>
+      ) : isSheep ? (
+        <div className="relative z-10 flex items-center gap-3 px-2 pt-1.5 pb-5">
+          <SheepLogo size={42} playing={playing} theme={theme} />
+          <div className="min-w-0 flex-1">
+            <div className="text-[15.5px] font-bold tracking-wide leading-tight text-[var(--ink)] truncate">
+              RustMusic
+            </div>
+            <div className="text-[10px] text-[var(--accent-strong)] tracking-[0.16em] mt-1 font-medium flex items-center gap-1.5 opacity-92 whitespace-nowrap">
+              <span className="w-1 h-1 rounded-full bg-[var(--accent)] shrink-0" />
+              <span className="sheep-serif">{tr("丁未 · 祥羊", "LUNAR RAM")}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(true)}
+            className="btn-ghost w-7 h-7 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)] shrink-0"
+            title={tr("折叠侧边栏", "Collapse sidebar")}
+          >
+            <PanelLeftClose size={14} />
           </button>
         </div>
       ) : isSkeuo ? (
@@ -237,13 +267,21 @@ export default function Sidebar() {
                           boxShadow: "var(--sk-pressed-shadow)",
                         }
                       : { border: "1px solid transparent" }
-                    : isLiquid
-                      ? active
-                        ? { background: "var(--accent-weak)" }
-                        : undefined
-                      : active
-                        ? { background: "var(--accent-weak)", border: "1px solid transparent" }
-                        : { border: "1px solid transparent" }
+                      : isLiquid
+                        ? active
+                          ? { background: "var(--accent-weak)" }
+                          : undefined
+                        : isSheep
+                          ? active
+                            ? {
+                                background: "var(--sheep-nav-active-bg)",
+                                border: "1px solid var(--sheep-nav-active-border)",
+                                boxShadow: "inset 0 1px 0 rgba(255, 245, 218, 0.14)",
+                              }
+                            : { border: "1px solid transparent" }
+                          : active
+                            ? { background: "var(--accent-weak)", border: "1px solid transparent" }
+                            : { border: "1px solid transparent" }
                 }
               >
                 {isSkeuo && active && (
@@ -260,9 +298,18 @@ export default function Sidebar() {
                     className={
                       isLiquid
                         ? "absolute left-1.5 top-1/2 -translate-y-1/2 w-1.5 h-4 rounded-full"
-                        : "absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full"
+                        : isSheep
+                          ? "absolute left-1.5 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-full"
+                          : "absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full"
                     }
-                    style={{ background: "var(--accent)" }}
+                    style={
+                      isSheep
+                        ? {
+                            background: "var(--sheep-eq-grad)",
+                            boxShadow: "0 0 10px var(--sheep-gold-soft)",
+                          }
+                        : { background: "var(--accent)" }
+                    }
                   />
                 )}
                 <Icon
@@ -316,6 +363,7 @@ export default function Sidebar() {
           sidebarCollapsed={sidebarCollapsed}
           isSkeuo={isSkeuo}
           isLiquid={isLiquid}
+          isSheep={isSheep}
         />
       </div>
 
@@ -326,7 +374,9 @@ export default function Sidebar() {
             ? "shrink-0 flex flex-col justify-end pb-[10px] gap-2 pt-2 border-t border-[var(--sk-divider)] shadow-[0_-1px_0_var(--sk-divider-hi)]"
             : isLiquid
               ? "shrink-0 flex flex-col justify-end pt-2 gap-2 border-t border-[var(--line)]"
-              : "shrink-0 flex flex-col justify-end pb-[10px] gap-2"
+              : isSheep
+                ? "shrink-0 relative z-10 flex flex-col justify-end pt-2.5 pb-[10px] gap-2 border-t border-[var(--line)]"
+                : "shrink-0 flex flex-col justify-end pb-[10px] gap-2"
         }
       >
         {scan.active && (

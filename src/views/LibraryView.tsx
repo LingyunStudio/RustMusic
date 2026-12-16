@@ -32,6 +32,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
+  const isSheep = uiTheme === "sheep";
   const tracks = useStore((s) => s.tracks);
   const search = useStore((s) => s.search);
   const setSearch = useStore((s) => s.setSearch);
@@ -555,6 +556,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
       mode={mode}
       isLiquid={isLiquid}
       isSkeuo={isSkeuo}
+      isSheep={isSheep}
       activePinnedFolder={activePinnedFolder}
       scan={scan}
       totalCount={totalCount}
@@ -597,7 +599,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
         header={headerContent}
         headerClass="px-8 pt-6 pb-4 shrink-0"
         liquidHeaderClass="px-5 pt-4 pb-4 shrink-0"
-        bottomPadding={isSkeuo ? "pb-[96px]" : "pb-[86px]"}
+        bottomPadding={isSkeuo ? "pb-[96px]" : isSheep ? "pb-[92px]" : "pb-[86px]"}
       >
         <div className="flex-1 min-h-0 flex">
           {showFolderRail && (
@@ -633,7 +635,9 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
                 className={
                   isLiquid
                     ? "grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-10 px-5 border-b border-[var(--line)] bg-[var(--liquid-glass-bg-subtle)] text-[11px] text-[var(--ink-3)] tracking-wider font-semibold select-none shrink-0"
-                    : "grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-9 px-6 border-b border-[var(--line)] text-[11px] font-semibold text-[var(--ink-3)] tracking-wider select-none shrink-0"
+                    : isSheep
+                      ? "grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-10 px-6 border-b border-[var(--line)] bg-[var(--shade)] text-[11px] font-semibold text-[var(--ink-3)] tracking-wider select-none shrink-0"
+                      : "grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-9 px-6 border-b border-[var(--line)] text-[11px] font-semibold text-[var(--ink-3)] tracking-wider select-none shrink-0"
                 }
               >
                 <span className="text-center">#</span>

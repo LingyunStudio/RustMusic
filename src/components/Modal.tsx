@@ -15,6 +15,7 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
+  const isSheep = uiTheme === "sheep";
 
   useEffect(() => {
     if (!open) return;
@@ -40,7 +41,9 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
     ? "liquid-card skin-picker-fixed shadow-2xl anim-np overflow-hidden"
     : isSkeuo
       ? "glass-strong skin-picker-fixed rounded-2xl anim-np overflow-hidden relative border border-[var(--sk-edge)]"
-      : "glass-strong skin-picker-fixed rounded-2xl shadow-2xl anim-np overflow-hidden";
+      : isSheep
+        ? "glass-strong skin-picker-fixed rounded-[20px] shadow-2xl anim-np overflow-hidden relative"
+        : "glass-strong skin-picker-fixed rounded-2xl shadow-2xl anim-np overflow-hidden";
 
   const cardStyle = isSkeuo
     ? { width, boxShadow: "var(--cover-shadow-lg)" }
@@ -50,7 +53,9 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
     ? "flex items-center justify-between px-6 pt-5 pb-3 border-b border-[var(--line)]"
     : isSkeuo
       ? "flex items-center justify-between px-5 pt-3.5 pb-3 border-b border-[var(--sk-divider)] shadow-[0_1px_0_var(--sk-divider-hi)]"
-      : "flex items-center justify-between px-5 pt-4 pb-3";
+      : isSheep
+        ? "flex items-center justify-between px-5 pt-4 pb-3 border-b border-[var(--line)]"
+        : "flex items-center justify-between px-5 pt-4 pb-3";
 
   const titleClass = isLiquid
     ? "font-bold text-[15px] text-[var(--ink)] tracking-wide"
@@ -66,7 +71,7 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
 
   const contentClass = isLiquid
     ? "px-6 py-5"
-    : isSkeuo
+    : isSkeuo || isSheep
       ? "p-5"
       : "px-5 pb-5";
 

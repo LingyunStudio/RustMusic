@@ -16,6 +16,7 @@ interface SharedRowProps {
   selectionActive: boolean;
   isSkeuo: boolean;
   isLiquid: boolean;
+  isSheep?: boolean;
   dragProps?: HTMLAttributes<HTMLDivElement>;
   onToggleSelect?: () => void;
   onPlayOrToggle: () => void;
@@ -38,6 +39,7 @@ export function LocalTrackRow({
   selectionActive,
   isSkeuo,
   isLiquid,
+  isSheep = false,
   dragProps,
   onToggleSelect,
   onPlayOrToggle,
@@ -66,9 +68,13 @@ export function LocalTrackRow({
               ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)]"
               : "hover:bg-[var(--shade-hover)] border border-transparent"
         }`
-      : `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] transition-colors duration-150 cursor-default ${
-          checked || active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
-        }`;
+      : isSheep
+        ? `${animCls} sheep-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] cursor-default ${
+            checked ? "checked" : active ? "active" : ""
+          }`
+        : `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] transition-colors duration-150 cursor-default ${
+            checked || active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
+          }`;
 
   return (
     <div
@@ -222,7 +228,13 @@ export function LocalTrackRow({
 
       {/* 格式 / 时长 */}
       <div className="flex items-center justify-end gap-2.5 min-w-0">
-        <span className="text-[10px] px-1.5 py-[2px] rounded-md bg-[var(--shade)] text-[var(--ink-2)] font-semibold tracking-wider whitespace-nowrap shrink-0">
+        <span
+          className={
+            isSheep
+              ? "sheep-format-badge text-[10px] px-1.5 py-[2px] rounded-md font-semibold tracking-wider uppercase whitespace-nowrap shrink-0"
+              : "text-[10px] px-1.5 py-[2px] rounded-md bg-[var(--shade)] text-[var(--ink-2)] font-semibold tracking-wider whitespace-nowrap shrink-0"
+          }
+        >
           {t.format || "AUDIO"}
         </span>
         <span className="text-[12.5px] text-[var(--ink-2)] tabular-nums w-10 text-right shrink-0">
@@ -297,6 +309,7 @@ export function OnlineTrackRow({
   selectionActive,
   isSkeuo,
   isLiquid,
+  isSheep = false,
   unavailableReason,
   liked,
   dragProps,
@@ -330,9 +343,13 @@ export function OnlineTrackRow({
               ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)]"
               : "hover:bg-[var(--shade-hover)] border border-transparent"
         } ${dead ? "opacity-45" : ""}`
-      : `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] transition-colors duration-150 cursor-default ${
-          checked || active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
-        } ${dead ? "opacity-45" : ""}`;
+      : isSheep
+        ? `${animCls} sheep-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] cursor-default ${
+            checked ? "checked" : active ? "active" : ""
+          } ${dead ? "opacity-45" : ""}`
+        : `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] transition-colors duration-150 cursor-default ${
+            checked || active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
+          } ${dead ? "opacity-45" : ""}`;
 
   const metaSource =
     e.kind === "netease" || e.kind === "qq" || e.kind === "kugou" ? e.kind : undefined;

@@ -37,6 +37,7 @@ export default function LibraryGridView({
   const openDetailPage = useStore((s) => s.openDetailPage);
   const isSkeuo = uiTheme === "skeuo";
   const isLiquid = uiTheme === "liquid";
+  const isSheep = uiTheme === "sheep";
 
   const collator = useMemo(
     () =>
@@ -185,7 +186,9 @@ export default function LibraryGridView({
     ? "skeuo-row group rounded-2xl p-2.5 flex flex-col cursor-pointer transition-all"
     : isLiquid
       ? "group rounded-2xl p-2.5 flex flex-col cursor-pointer border border-transparent hover:border-[var(--line)] hover:bg-[var(--shade-hover)] transition-all"
-      : "group rounded-2xl p-2.5 flex flex-col cursor-pointer hover:bg-[var(--shade-hover)] transition-all";
+      : isSheep
+        ? "sheep-card group rounded-2xl p-2.5 flex flex-col cursor-pointer"
+        : "group rounded-2xl p-2.5 flex flex-col cursor-pointer hover:bg-[var(--shade-hover)] transition-all";
 
   return (
     <div

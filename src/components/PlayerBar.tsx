@@ -27,6 +27,7 @@ import { Playhead } from "./playerBar/Playhead";
 import { SleepPopover } from "./playerBar/SleepPopover";
 import { TrackTitleLyric } from "./playerBar/TrackTitleLyric";
 import { VolumePopover } from "./playerBar/VolumePopover";
+import { SheepPlayerFiligree } from "./sheep/SheepArt";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
@@ -35,6 +36,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
   const uiTheme = useStore((s) => s.uiTheme);
   const isSkeuo = uiTheme === "skeuo";
   const isLiquid = uiTheme === "liquid";
+  const isSheep = uiTheme === "sheep";
 
   const current = useStore((s) => s.current);
   const playing = useStore((s) => s.playing);
@@ -142,28 +144,33 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                 nowPlayingOpen ? "opacity-85 hover:opacity-100" : ""
               }`
             : isLiquid
-            ? `h-[68px] rounded-[26px] flex items-center pl-5 pr-5 gap-5 transition-all duration-300 liquid-dock relative z-10 ${
-                nowPlayingOpen ? "opacity-92 hover:opacity-100" : ""
-              }`
-            : `std-player-bar h-[64px] rounded-[18px] flex items-center pl-5 pr-6 gap-5 transition-opacity duration-300 ${
-                nowPlayingOpen ? "opacity-80 hover:opacity-100" : ""
-              }`
+              ? `h-[68px] rounded-[26px] flex items-center pl-5 pr-5 gap-5 transition-all duration-300 liquid-dock relative z-10 ${
+                  nowPlayingOpen ? "opacity-92 hover:opacity-100" : ""
+                }`
+              : isSheep
+                ? `sheep-player-bar h-[68px] rounded-[20px] flex items-center pl-5 pr-5 gap-5 transition-all duration-300 relative z-10 ${
+                    nowPlayingOpen ? "opacity-90 hover:opacity-100" : ""
+                  }`
+                : `std-player-bar h-[64px] rounded-[18px] flex items-center pl-5 pr-6 gap-5 transition-opacity duration-300 ${
+                    nowPlayingOpen ? "opacity-80 hover:opacity-100" : ""
+                  }`
         }
         style={
-          isLiquid
+          isLiquid || isSheep
             ? undefined
             : isSkeuo
-            ? {
-                background: "var(--bar-glass)",
-                border: "1px solid var(--bar-line)",
-                boxShadow: "var(--bar-shadow)",
-              }
-            : {
-                background: "var(--bar-glass)",
-                boxShadow: "var(--bar-shadow)",
-              }
+              ? {
+                  background: "var(--bar-glass)",
+                  border: "1px solid var(--bar-line)",
+                  boxShadow: "var(--bar-shadow)",
+                }
+              : {
+                  background: "var(--bar-glass)",
+                  boxShadow: "var(--bar-shadow)",
+                }
         }
       >
+        {isSheep && <SheepPlayerFiligree />}
         {/* 曲目信息 */}
         {isSkeuo ? (
           <div className="skeuo-display rounded-[11px] p-1.5 pr-2.5 flex items-center gap-2.5 w-[clamp(160px,22vw,252px)] min-w-[148px] shrink">
@@ -272,9 +279,11 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                         className={
                           isLiquid
                             ? "shrink-0 text-[9.5px] font-semibold px-2 py-0.5 rounded-full text-[var(--accent-strong)] border border-[var(--accent-soft)]"
-                            : "shrink-0 text-[9.5px] font-semibold px-1.5 py-px rounded text-[var(--accent-strong)]"
+                            : isSheep
+                              ? "sheep-format-badge shrink-0 text-[9.5px] font-semibold px-1.5 py-px rounded-md"
+                              : "shrink-0 text-[9.5px] font-semibold px-1.5 py-px rounded text-[var(--accent-strong)]"
                         }
-                        style={{ background: "var(--accent-weak)" }}
+                        style={isSheep ? undefined : { background: "var(--accent-weak)" }}
                         title={tr("当前播放音质", "Current audio quality")}
                       >
                         {formatQualityLabel(current.quality)}
@@ -361,6 +370,45 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
                   <Play size={18} className="fill-current ml-0.5" />
                 )}
               </button>
+            ) : isSheep ? (
+              <div className="relative flex items-center justify-center mx-0.5 shrink-0">
+                <svg
+                  width="9"
+                  height="9"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  className={`pointer-events-none absolute -left-3.5 text-[var(--sheep-gold)] transition-opacity ${
+                    playing ? "sheep-ambient-anim sheep-star-twinkle opacity-80" : "opacity-35"
+                  }`}
+                  aria-hidden="true"
+                >
+                  <path d="M6 0.6 L7.3 4.7 L11.4 6 L7.3 7.3 L6 11.4 L4.7 7.3 L0.6 6 L4.7 4.7 Z" fill="currentColor" />
+                </svg>
+                <button
+                  className={`sheep-play-btn shrink-0 ${playing ? "playing" : ""}`}
+                  onClick={togglePlay}
+                  title={tr("播放 / 暂停（空格）", "Play / Pause (Space)")}
+                >
+                  {playing ? (
+                    <Pause size={17} className="fill-current" />
+                  ) : (
+                    <Play size={17} className="fill-current ml-0.5" />
+                  )}
+                </button>
+                <svg
+                  width="9"
+                  height="9"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  className={`pointer-events-none absolute -right-3.5 text-[var(--sheep-gold)] transition-opacity ${
+                    playing ? "sheep-ambient-anim sheep-star-twinkle opacity-80" : "opacity-35"
+                  }`}
+                  style={{ animationDelay: "-1.9s" }}
+                  aria-hidden="true"
+                >
+                  <path d="M6 0.6 L7.3 4.7 L11.4 6 L7.3 7.3 L6 11.4 L4.7 7.3 L0.6 6 L4.7 4.7 Z" fill="currentColor" />
+                </svg>
+              </div>
             ) : (
               <button
                 className="w-[38px] h-[38px] rounded-full flex items-center justify-center text-[var(--accent-on)] hover:scale-105 active:scale-95 transition-transform"

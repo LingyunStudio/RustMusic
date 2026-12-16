@@ -56,6 +56,7 @@ function TrackRowItemInner({
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
+  const isSheep = uiTheme === "sheep";
 
   const rowClass = isSkeuo
     ? `${i < 24 ? "anim-row" : ""} skeuo-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
@@ -71,15 +72,19 @@ function TrackRowItemInner({
               ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm font-medium"
               : "hover:bg-[var(--shade-hover)] border border-transparent"
         }`
-      : `${i < 24 ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
-          batchMode
-            ? checked
-              ? "bg-[var(--accent-weak)]"
-              : "hover:bg-[var(--shade-hover)]"
-            : active
-              ? "bg-[var(--accent-weak)]"
-              : "hover:bg-[var(--shade-hover)]"
-        }`;
+      : isSheep
+        ? `${i < 24 ? "anim-row" : ""} sheep-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] cursor-default ${
+            batchMode ? (checked ? "checked" : "") : active ? "active" : ""
+          }`
+        : `${i < 24 ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
+            batchMode
+              ? checked
+                ? "bg-[var(--accent-weak)]"
+                : "hover:bg-[var(--shade-hover)]"
+              : active
+                ? "bg-[var(--accent-weak)]"
+                : "hover:bg-[var(--shade-hover)]"
+          }`;
 
   return (
     <div

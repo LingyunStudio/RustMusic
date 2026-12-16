@@ -31,8 +31,10 @@ export default function Slider({
   const draggingRef = useRef(false);
   const trackRef = useRef<HTMLDivElement>(null);
   const uiTheme = useStore((s) => s.uiTheme);
+  const playing = useStore((s) => s.playing);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
+  const isSheep = uiTheme === "sheep";
 
   const span = max - min || 1;
   const pct = Math.max(0, Math.min(1, (value - min) / span));
@@ -153,6 +155,26 @@ export default function Slider({
             }}
           />
         </div>
+      ) : isSheep ? (
+        <div
+          className="relative w-full rounded-full overflow-hidden transition-[height] duration-100"
+          style={{
+            height: thick + 1 + (dragging ? 2 : 0),
+            background: "var(--sheep-slider-track)",
+            boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.25)",
+          }}
+        >
+          <div
+            className="absolute inset-0 rounded-full origin-left overflow-hidden"
+            style={{
+              transform: `scaleX(${pct})`,
+              background: "var(--sheep-slider-fill)",
+              boxShadow: "0 0 10px var(--sheep-gold-soft)",
+            }}
+          >
+            {playing && <div className="sheep-slider-shimmer absolute inset-0 opacity-55" />}
+          </div>
+        </div>
       ) : (
         <div
           className="relative w-full rounded-full bg-[var(--shade-strong)] overflow-hidden transition-[height] duration-100"
@@ -196,6 +218,20 @@ export default function Slider({
               background: "radial-gradient(circle at 35% 35%, #ffffff 0%, #f1f5f9 65%, #cbd5e1 100%)",
               opacity: dragging ? 1 : showThumb === "always" ? 1 : 0,
               transform: `translate(-50%, -50%) scale(${dragging ? 1.15 : 1})`,
+            }}
+          />
+        ) : isSheep ? (
+          <div
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full transition-[opacity,transform] duration-100 pointer-events-none group-hover:opacity-100"
+            style={{
+              left: `${pct * 100}%`,
+              width: dragging ? 15 : 12,
+              height: dragging ? 15 : 12,
+              background: "var(--sheep-thumb-bg)",
+              border: "1.5px solid var(--sheep-thumb-ring)",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.42), 0 0 10px var(--sheep-gold-soft)",
+              opacity: dragging ? 1 : showThumb === "always" ? 1 : 0.88,
+              transform: `translate(-50%, -50%) scale(${dragging ? 1.18 : 1})`,
             }}
           />
         ) : (

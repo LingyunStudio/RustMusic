@@ -122,16 +122,17 @@ function hslToHex(h: number, s: number, l: number): string {
 const THEME_KEY = "rustmusic.theme";
 const ACCENT_KEY = "rustmusic.accent";
 
-// ---------- 界面风格（标准 / 拟物 / 液态玻璃） ----------
+// ---------- 界面风格（标准 / 拟物 / 液态玻璃 / 羊年限定） ----------
 // 与明暗主题（data-theme）正交：风格决定材质与布局语言，明暗决定配色。
 // html[data-ui] 由 CSS 侧作用域全部主题样式（见 src/themes/*.css）。
 
-export type UiTheme = "standard" | "skeuo" | "liquid";
+export type UiTheme = "standard" | "skeuo" | "liquid" | "sheep";
 
 export const UI_THEMES: { key: UiTheme; label: string; labelEn: string }[] = [
   { key: "standard", label: "标准", labelEn: "Standard" },
   { key: "skeuo", label: "拟物", labelEn: "Skeuomorphic" },
   { key: "liquid", label: "液态玻璃", labelEn: "Liquid Glass" },
+  { key: "sheep", label: "羊年限定", labelEn: "Year of the Sheep" },
 ];
 
 export function uiThemeLabel(u: { label: string; labelEn: string }): string {
@@ -146,7 +147,9 @@ export function applyUiTheme(ui: UiTheme) {
 
 export function loadUiTheme(): UiTheme {
   const t = localStorage.getItem(UI_KEY);
-  return t === "skeuo" || t === "liquid" || t === "standard" ? t : "standard";
+  return t === "skeuo" || t === "liquid" || t === "standard" || t === "sheep"
+    ? t
+    : "standard";
 }
 
 export function saveUiTheme(ui: UiTheme) {

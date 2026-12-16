@@ -25,10 +25,12 @@ export function SidebarPlaylists({
   sidebarCollapsed,
   isSkeuo,
   isLiquid,
+  isSheep = false,
 }: {
   sidebarCollapsed: boolean;
   isSkeuo: boolean;
   isLiquid: boolean;
+  isSheep?: boolean;
 }) {
   const { tr } = useI18n();
   const view = useStore((s) => s.view);
@@ -263,7 +265,12 @@ export function SidebarPlaylists({
                             border: "1px solid var(--sk-pressed-border)",
                             boxShadow: "var(--sk-pressed-shadow)",
                           }
-                        : undefined
+                        : isSheep && active
+                          ? {
+                              background: "var(--sheep-nav-active-bg)",
+                              border: "1px solid var(--sheep-nav-active-border)",
+                            }
+                          : undefined
                     }
                   >
                     {batchMode ? (
@@ -389,7 +396,12 @@ export function SidebarPlaylists({
                           border: "1px solid var(--sk-pressed-border)",
                           boxShadow: "var(--sk-pressed-shadow)",
                         }
-                      : undefined
+                      : isSheep && active
+                        ? {
+                            background: "var(--sheep-nav-active-bg)",
+                            border: "1px solid var(--sheep-nav-active-border)",
+                          }
+                        : undefined
                   }
                 >
                   {active ? (

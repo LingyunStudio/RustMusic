@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { api } from "../../api";
 import type { SortKey } from "../../components/TrackList";
+import { SheepSealBadge } from "../../components/sheep/SheepArt";
 import { useI18n } from "../../i18n";
 import type { PinnedFolder } from "../../types";
 import type { LibraryFolderNode } from "../../utils/libraryFolders";
@@ -89,6 +90,7 @@ export function LibraryHeader({
   mode,
   isLiquid,
   isSkeuo,
+  isSheep = false,
   activePinnedFolder,
   scan,
   totalCount,
@@ -122,6 +124,7 @@ export function LibraryHeader({
   mode: LibraryMode;
   isLiquid: boolean;
   isSkeuo: boolean;
+  isSheep?: boolean;
   activePinnedFolder: PinnedFolder | null;
   scan: { active: boolean; done: number; total: number };
   totalCount: number;
@@ -180,6 +183,11 @@ export function LibraryHeader({
             >
               {sub}
             </span>
+            {isSheep && (
+              <span className="ml-1 shrink-0 normal-case tracking-normal">
+                <SheepSealBadge />
+              </span>
+            )}
             {mode === "library" && scan.active && (
               <span className="text-[var(--accent)] tracking-normal flex items-center gap-1.5 ml-1 shrink-0">
                 · <LoaderSpin /> {tr("扫描中", "Scanning")}{" "}
@@ -448,7 +456,9 @@ export function LibraryHeader({
             className={
               isLiquid
                 ? "w-full h-8 rounded-xl liquid-input pl-8 pr-7 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
-                : "w-full h-8 rounded-lg bg-[var(--shade)] border border-[var(--line)] pl-8 pr-7 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
+                : isSheep
+                  ? "w-full h-8 rounded-xl sheep-input pl-8 pr-7 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-3)] outline-none"
+                  : "w-full h-8 rounded-lg bg-[var(--shade)] border border-[var(--line)] pl-8 pr-7 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-3)] outline-none focus:border-[var(--accent)]"
             }
           />
           {search && (
