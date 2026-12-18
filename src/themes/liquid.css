@@ -28,6 +28,7 @@ html[data-ui="liquid"] {
     rgba(148, 163, 198, 0.1) 0%,
     rgba(148, 163, 198, 0.05) 100%
   );
+  --liquid-track-tint: linear-gradient(180deg, rgba(148, 163, 198, 0.065), rgba(148, 163, 198, 0.032));
   --liquid-glass-bg-subtle: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.055) 0%,
@@ -43,9 +44,9 @@ html[data-ui="liquid"] {
      极低不透明度 + 边缘凸透镜折射 + 棱镜色散 + 菲涅尔高光环，让下方滚动的设置卡片/封面真实透出并发生折射 */
   --liquid-glass-bg-dock: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.09) 0%,
-    rgba(20, 26, 40, 0.14) 50%,
-    rgba(10, 14, 24, 0.22) 100%
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(20, 26, 40, 0.09) 50%,
+    rgba(10, 14, 24, 0.15) 100%
   );
   --liquid-glass-shadow-dock:
     0 22px 54px -10px rgba(0, 0, 0, 0.58),
@@ -150,6 +151,7 @@ html[data-ui="liquid"][data-theme="light"] {
     rgba(255, 255, 255, 0.5) 0%,
     rgba(255, 255, 255, 0.24) 100%
   );
+  --liquid-track-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.33), rgba(255, 255, 255, 0.16));
   --liquid-glass-bg-subtle: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.44) 0%,
@@ -162,9 +164,9 @@ html[data-ui="liquid"][data-theme="light"] {
   );
   --liquid-glass-bg-dock: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(255, 255, 255, 0.12) 52%,
-    rgba(240, 246, 255, 0.18) 100%
+    rgba(255, 255, 255, 0.19) 0%,
+    rgba(255, 255, 255, 0.08) 52%,
+    rgba(240, 246, 255, 0.12) 100%
   );
   --liquid-glass-shadow-dock:
     0 20px 48px -12px rgba(20, 34, 58, 0.22),
@@ -350,14 +352,17 @@ html[data-ui="liquid"] .glass-strong {
     box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* 内容面板（资料库/歌单大容器）：最安静的一级。
-   半透明填充让背景色斑隐约透出，弱边框 + 无投影：
-   内容可读性优先，视觉分量让给侧栏与播放条 */
+/* 内容主面板使用薄层填色，不影响设置卡片和皮肤选择器。 */
+html[data-ui="liquid"] .liquid-panel.track-panel {
+  --panel-tint: var(--liquid-track-tint);
+  --panel-glint: color-mix(in srgb, var(--glass-glint) 60%, transparent);
+}
+
 html[data-ui="liquid"] .liquid-panel {
   background:
-    linear-gradient(180deg, var(--glass-glint) 0%, transparent 32%),
+    linear-gradient(180deg, var(--panel-glint, var(--glass-glint)) 0%, transparent 32%),
     var(--glass-form),
-    var(--liquid-glass-bg);
+    var(--panel-tint, var(--liquid-glass-bg));
   /* 降低超大滚动容器的模糊半径 + 开启绘制隔离，核显滚动帧率大幅提升且观感一致 */
   backdrop-filter: blur(14px) saturate(155%);
   -webkit-backdrop-filter: blur(14px) saturate(150%);
@@ -470,6 +475,7 @@ html[data-ui="liquid"][data-theme="light"] .liquid-dock::before {
 
 /* 顶部抛光镜面弧光 + 底部微弱焦散反光 */
 html[data-ui="liquid"] .liquid-dock::after {
+  opacity: 0.74;
   content: "";
   position: absolute;
   inset: 0;
@@ -683,6 +689,7 @@ html[data-ui="liquid"][data-skin="on"] {
     rgba(255, 255, 255, 0.12) 0%,
     rgba(14, 20, 36, 0.16) 100%
   );
+  --liquid-track-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(14, 20, 36, 0.11));
   --liquid-glass-bg-subtle: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.10) 0%,
@@ -695,9 +702,9 @@ html[data-ui="liquid"][data-skin="on"] {
   );
   --liquid-glass-bg-dock: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(18, 24, 42, 0.22) 50%,
-    rgba(10, 14, 26, 0.30) 100%
+    rgba(255, 255, 255, 0.1) 0%,
+    rgba(18, 24, 42, 0.15) 50%,
+    rgba(10, 14, 26, 0.21) 100%
   );
   --liquid-glass-border: 1px solid rgba(255, 255, 255, 0.18);
   --liquid-glass-border-subtle: 1px solid rgba(255, 255, 255, 0.13);
@@ -716,6 +723,7 @@ html[data-ui="liquid"][data-theme="light"][data-skin="on"] {
     rgba(255, 255, 255, 0.38) 0%,
     rgba(244, 250, 255, 0.14) 100%
   );
+  --liquid-track-tint: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(244, 250, 255, 0.10));
   --liquid-glass-bg-subtle: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.44) 0%,
@@ -728,9 +736,9 @@ html[data-ui="liquid"][data-theme="light"][data-skin="on"] {
   );
   --liquid-glass-bg-dock: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.36) 0%,
-    rgba(248, 252, 255, 0.18) 52%,
-    rgba(240, 247, 255, 0.26) 100%
+    rgba(255, 255, 255, 0.25) 0%,
+    rgba(248, 252, 255, 0.12) 52%,
+    rgba(240, 247, 255, 0.18) 100%
   );
   --liquid-glass-border: 1px solid rgba(255, 255, 255, 0.72);
   --liquid-glass-border-subtle: 1px solid rgba(255, 255, 255, 0.56);

@@ -1,15 +1,4 @@
-/* ==========================================================================
-   丁未祥羊 · 羊年限定主题（Year of the Sheep — Celestial Jade & Imperial Lacquer）
-   严格作用域于 html[data-ui="sheep"]，绝不影响标准、拟物与液态玻璃主题。
-
-   双境美学语言（东方雅奢新中式 Hi-Fi）：
-   · 暗色模式「玄夜星羊 · 玄玉描金」：
-     玄墨星穹底 + 青玉琉璃光晕 + 鎏金发丝包边 + 十二地支星仪律动
-   · 浅色模式「云宣朱漆 · 宋瓷描金」：
-     宫廷朱漆鎏金侧栏 + 温润洒金宣纸主境 + 宋瓷玉釉内容匣 + 落梅流金动效
-   ========================================================================== */
-
-/* ---------- 暗色主题变量（玄夜星羊，默认） ---------- */
+/* 丁未羊年 · 青玉踏月 / 朱梅迎春 */
 html[data-ui="sheep"] {
   --sheep-font-serif:
     "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC",
@@ -18,7 +7,7 @@ html[data-ui="sheep"] {
   --bg: #080d14;
   --ink: #f5efe2;
   --ink-2: #b9c5cb;
-  --ink-3: #768794;
+  --ink-3: #92a4af;
   --line: rgba(230, 195, 122, 0.14);
 
   /* 核心材质令牌 */
@@ -42,8 +31,8 @@ html[data-ui="sheep"] {
   --sheep-sidebar-border: rgba(230, 195, 122, 0.18);
   --sheep-panel-bg: linear-gradient(
     180deg,
-    rgba(16, 28, 41, 0.78) 0%,
-    rgba(11, 20, 30, 0.88) 100%
+    rgba(16, 28, 41, 0.53) 0%,
+    rgba(11, 20, 30, 0.64) 100%
   );
   --sheep-panel-border: rgba(230, 195, 122, 0.22);
   --sheep-panel-inner: rgba(142, 229, 207, 0.06);
@@ -76,10 +65,10 @@ html[data-ui="sheep"] {
     rgba(230, 195, 122, 0.02) 100%
   );
   --sheep-row-hover-bg: rgba(230, 195, 122, 0.055);
-  --sheep-primary-bg: linear-gradient(122deg, #4ec4ab 0%, #86d8ba 48%, #e6c37a 100%);
+  --sheep-primary-bg: linear-gradient(120deg, #58c7b0, #94d9bc);
   --sheep-primary-ink: #09181a;
   --sheep-primary-shadow:
-    0 8px 24px -6px rgba(86, 203, 177, 0.44),
+    0 4px 12px -5px rgba(86, 203, 177, 0.4),
     inset 0 1px 0 rgba(255, 255, 255, 0.55);
   --sheep-play-ring: rgba(230, 195, 122, 0.62);
   --sheep-play-halo: rgba(86, 203, 177, 0.38);
@@ -101,14 +90,14 @@ html[data-ui="sheep"] {
   --backdrop-2: #0a141f;
   --ink-t: #f5efe2;
   --ink-2-t: #b9c5cb;
-  --ink-3-t: #768794;
+  --ink-3-t: #92a4af;
   --lyric-dim: rgba(245, 239, 226, 0.56);
   --bar-tint: rgba(11, 20, 30, 0.9);
   --bar-glass: linear-gradient(
     180deg,
-    rgba(19, 33, 47, 0.84) 0%,
-    rgba(12, 22, 33, 0.92) 55%,
-    rgba(9, 17, 26, 0.95) 100%
+    rgba(19, 33, 47, 0.62) 0%,
+    rgba(12, 22, 33, 0.7) 55%,
+    rgba(9, 17, 26, 0.74) 100%
   );
   --bar-line: rgba(230, 195, 122, 0.24);
   --bar-shadow:
@@ -143,12 +132,12 @@ html[data-ui="sheep"] {
   --skin-scrim: var(--skin-scrim-dark);
 }
 
-/* ---------- 浅色主题变量（云宣朱漆 · 宋瓷描金） ---------- */
+/* ---------- 朱梅迎春 ---------- */
 html[data-ui="sheep"][data-theme="light"] {
   --bg: #f5ede0;
   --ink: #2c1e16;
   --ink-2: #6d5342;
-  --ink-3: #9a806b;
+  --ink-3: #81644f;
   --line: rgba(173, 129, 64, 0.22);
 
   --sheep-gold: #c6913a;
@@ -162,18 +151,16 @@ html[data-ui="sheep"][data-theme="light"] {
   --sheep-jade-weak: rgba(184, 52, 42, 0.1);
   --sheep-vermilion: #b52b24;
 
-  /* 宫廷朱漆侧栏：温润漆器深绯红，带极细鎏金边 */
-  --sheep-sidebar-bg: linear-gradient(
-    180deg,
-    #922422 0%,
-    #7a1b1b 52%,
-    #621316 100%
-  );
-  --sheep-sidebar-border: rgba(235, 198, 128, 0.38);
+  /* 淡胭脂晕染逐渐露出整幅山水，侧栏与资料库共用底图。 */
+  --sheep-sidebar-bg:
+    radial-gradient(ellipse 145% 47% at 0 0, #ed9b7352, transparent),
+    linear-gradient(180deg, #f6d6b347, #faead48a 38%, #fff1df82 calc(100% - 120px),
+      #fff3dfe0 calc(100% - 56px), #fff3df94);
+  --sheep-sidebar-border: #ae692434;
   --sheep-panel-bg: linear-gradient(
     180deg,
-    rgba(255, 252, 246, 0.9) 0%,
-    rgba(252, 246, 236, 0.95) 100%
+    rgba(255, 252, 246, 0.61) 0%,
+    rgba(252, 246, 236, 0.71) 100%
   );
   --sheep-panel-border: rgba(196, 150, 78, 0.34);
   --sheep-panel-inner: rgba(255, 255, 255, 0.75);
@@ -193,13 +180,8 @@ html[data-ui="sheep"][data-theme="light"] {
   --sheep-badge-bg: rgba(198, 145, 58, 0.14);
   --sheep-badge-border: rgba(198, 145, 58, 0.32);
   --sheep-badge-ink: #8f5c18;
-  --sheep-nav-active-bg: linear-gradient(
-    90deg,
-    rgba(248, 217, 148, 0.26) 0%,
-    rgba(248, 217, 148, 0.12) 72%,
-    rgba(248, 217, 148, 0.04) 100%
-  );
-  --sheep-nav-active-border: rgba(245, 211, 138, 0.4);
+  --sheep-nav-active-bg: var(--sheep-primary-bg);
+  --sheep-nav-active-border: #a83425;
   --sheep-row-active-bg: linear-gradient(
     90deg,
     rgba(184, 52, 42, 0.1) 0%,
@@ -207,10 +189,10 @@ html[data-ui="sheep"][data-theme="light"] {
     rgba(198, 145, 58, 0.02) 100%
   );
   --sheep-row-hover-bg: rgba(198, 145, 58, 0.085);
-  --sheep-primary-bg: linear-gradient(122deg, #b42a24 0%, #cf472c 54%, #d89038 100%);
+  --sheep-primary-bg: linear-gradient(125deg, #9e221e, #c23e27);
   --sheep-primary-ink: #fff9ee;
   --sheep-primary-shadow:
-    0 8px 22px -6px rgba(180, 42, 36, 0.42),
+    0 4px 12px -5px rgba(152, 38, 24, 0.4),
     inset 0 1px 0 rgba(255, 236, 198, 0.46);
   --sheep-play-ring: rgba(198, 145, 58, 0.68);
   --sheep-play-halo: rgba(184, 52, 42, 0.32);
@@ -231,13 +213,13 @@ html[data-ui="sheep"][data-theme="light"] {
   --backdrop-2: #f4ead9;
   --ink-t: #2c1e16;
   --ink-2-t: #6d5342;
-  --ink-3-t: #9a806b;
+  --ink-3-t: #81644f;
   --lyric-dim: rgba(44, 30, 22, 0.52);
   --bar-tint: rgba(253, 248, 239, 0.94);
   --bar-glass: linear-gradient(
     180deg,
-    rgba(255, 252, 246, 0.93) 0%,
-    rgba(250, 242, 228, 0.96) 100%
+    rgba(255, 252, 246, 0.71) 0%,
+    rgba(250, 242, 228, 0.77) 100%
   );
   --bar-line: rgba(196, 150, 78, 0.38);
   --bar-shadow:
@@ -260,13 +242,28 @@ html[data-ui="sheep"][data-theme="light"] {
   --skin-scrim: var(--skin-scrim-light);
 }
 
-/* 默认强调色兜底 */
+/* 羊年主题首个色板跟随昼夜配色，其他色板保留用户选择。 */
 html[data-ui="sheep"] {
   --accent: #e6b868;
   --accent-strong: #fae1a4;
   --accent-soft: rgba(230, 184, 104, 0.34);
   --accent-weak: rgba(230, 184, 104, 0.14);
   --accent-on: #161006;
+}
+
+html[data-ui="sheep"][data-accent="amber"] body {
+  --accent: var(--sheep-jade);
+  --accent-strong: #9ae5d2;
+  --accent-weak: #55cbb121;
+  --accent-soft: #55cbb14a;
+  --accent-on: #081e1f;
+}
+html[data-ui="sheep"][data-accent="amber"][data-theme="light"] body {
+  --accent: var(--sheep-jade);
+  --accent-strong: #94221d;
+  --accent-weak: #b8342a14;
+  --accent-soft: #b8342a38;
+  --accent-on: #fffaf0;
 }
 
 /* ---------- 全局基础 ---------- */
@@ -354,9 +351,8 @@ html[data-ui="sheep"][data-theme="light"] .glass-strong {
     inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
-/* ---------- 羊年专属建筑级组件材质 ---------- */
+/* ---------- 侧栏与织锦 ---------- */
 
-/* 1. 侧边栏：暗色玄玉星漆 / 浅色宫廷朱漆 */
 html[data-ui="sheep"] .sheep-sidebar {
   background: var(--sheep-sidebar-bg);
   border-right: 1px solid var(--sheep-sidebar-border);
@@ -367,80 +363,493 @@ html[data-ui="sheep"] .sheep-sidebar {
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
 }
 
-/* 浅色朱漆侧栏：局部覆写高对比宣白与鎏金变量，确保无论用户选何强调色都清晰锐利 */
 html[data-ui="sheep"][data-theme="light"] .sheep-sidebar {
-  --ink: #fdf5e7;
-  --ink-2: rgba(253, 245, 231, 0.84);
-  --ink-3: rgba(246, 224, 188, 0.64);
-  --line: rgba(245, 211, 138, 0.22);
-  --shade: rgba(255, 238, 204, 0.1);
-  --shade-hover: rgba(255, 238, 204, 0.16);
-  --shade-strong: rgba(255, 233, 186, 0.24);
-  --accent: #f2cb79;
-  --accent-strong: #ffe7b0;
-  --accent-weak: rgba(242, 203, 121, 0.22);
-  --accent-soft: rgba(242, 203, 121, 0.45);
-  --accent-on: #551214;
-  color: #fdf5e7;
-  box-shadow:
-    inset -1px 0 0 rgba(250, 220, 152, 0.24),
-    inset 0 1px 0 rgba(255, 232, 186, 0.18),
-    10px 0 32px -14px rgba(96, 20, 18, 0.42);
+  --ink: #402420;
+  --ink-2: #583b30;
+  --ink-3: #795244;
+  --line: #af642c33;
+  --shade: #fffbf48c;
+  --shade-hover: #ae3c2110;
+  --shade-strong: #ab38201a;
+  --accent: #b32e21;
+  --accent-strong: #93221d;
+  --accent-weak: #b8342a19;
+  --accent-soft: #b8342a38;
+  --accent-on: #fffbf1;
+  --sheep-cloud-ink: #935820;
+  --sheep-gold: #bb7835;
+  color: var(--ink);
+  box-shadow: inset -1px 0 #fffaf352;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-/* 侧栏漆器丝绸光泽 + 极细 45° 宫廷暗菱丝锦微纹（数学直线，干净克制） */
-html[data-ui="sheep"] .sheep-sidebar::before {
+html[data-ui="sheep"][data-theme="light"] .sheep-brand-plaque {
+  --accent-strong: #a23121;
+  --ink: #81231b;
+}
+
+html[data-ui="sheep"][data-theme="light"] .sheep-sidebar [aria-current="page"] {
+  --ink: #fff7e8;
+  --ink-3: #ffe4ae;
+  --accent: #ffe4ae;
+  --accent-strong: #fff7e8;
+  --sheep-gold: #ffd991;
+}
+
+html[data-ui="sheep"][data-theme="light"] .sheep-sidebar [aria-current="page"]::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background-image:
-    radial-gradient(
-      ellipse 120% 38% at 50% 0%,
-      rgba(246, 214, 146, 0.11) 0%,
-      transparent 72%
-    ),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'%3E%3Cpath d='M18 0 L36 18 L18 36 L0 18 Z' fill='none' stroke='%23f6d992' stroke-width='0.45' stroke-opacity='0.048'/%3E%3C/svg%3E");
-  background-size: 100% 100%, 36px 36px;
-}
-html[data-ui="sheep"][data-theme="light"] .sheep-sidebar::before {
-  background-image:
-    radial-gradient(
-      ellipse 130% 36% at 50% 0%,
-      rgba(255, 226, 162, 0.17) 0%,
-      transparent 70%
-    ),
-    radial-gradient(
-      ellipse 100% 34% at 30% 100%,
-      rgba(42, 4, 7, 0.34) 0%,
-      transparent 74%
-    ),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' viewBox='0 0 36 36'%3E%3Cpath d='M18 0 L36 18 L18 36 L0 18 Z' fill='none' stroke='%23ffe6a8' stroke-width='0.5' stroke-opacity='0.068'/%3E%3C/svg%3E");
-  background-size: 100% 100%, 100% 100%, 36px 36px;
+  background: var(--sheep-weave) right center / 52px;
+  opacity: .12;
 }
 
-/* 侧栏品牌铭牌匣 */
-html[data-ui="sheep"] .sheep-brand-plaque {
-  background: linear-gradient(
-    135deg,
-    rgba(230, 195, 122, 0.09) 0%,
-    rgba(230, 195, 122, 0.025) 100%
-  );
-  border: 1px solid rgba(230, 195, 122, 0.2);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 245, 218, 0.14),
-    0 6px 18px -10px rgba(0, 0, 0, 0.45);
+html[data-ui="sheep"][data-theme="light"] .sheep-sidebar-footer {
+  border: none;
+  padding-block: 10px 22px;
 }
-html[data-ui="sheep"][data-theme="light"] .sheep-brand-plaque {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 232, 184, 0.14) 0%,
-    rgba(72, 10, 14, 0.28) 100%
-  );
-  border: 1px solid rgba(246, 212, 142, 0.34);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 236, 196, 0.24),
-    0 8px 20px -10px rgba(48, 6, 8, 0.5);
+
+html[data-ui="sheep"][data-theme="light"] .sheep-sidebar-footer::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #ac611575, transparent);
+}
+
+html[data-ui="sheep"][data-theme="light"] .sheep-footer-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  background: linear-gradient(#ac61154d, #ac61154d) center / 1px 14px no-repeat;
+}
+
+html[data-ui="sheep"][data-theme="light"] .sheep-footer-actions button {
+  justify-content: center;
+  height: 40px;
+  padding-inline: 0;
+  gap: 9px;
+}
+
+/* 四合花与如意云头织成底纹。山水留在外缘，正文下面不铺图。 */
+html[data-ui="sheep"] {
+  --sheep-landscape: url("../assets/themes/sheep/mountains-dark.webp");
+  --sheep-weave: url("../assets/themes/sheep/brocade.svg");
+  --sheep-cloud-ink: #e6c37a;
+  --sheep-petal: #ed9476;
+  --sheep-petal-pale: #ffdfaa;
+  --sheep-petal-edge: #ffdf9f;
+  --sheep-twig: #d4af68;
+}
+
+html[data-ui="sheep"][data-theme="light"] {
+  --sheep-landscape: url("../assets/themes/sheep/mountains-light.webp");
+  --sheep-cloud-ink: #a76420;
+  --sheep-petal: #be372b;
+  --sheep-petal-pale: #ed9276;
+  --sheep-petal-edge: #ffdf9c;
+  --sheep-twig: #935328;
+}
+
+html[data-ui="sheep"] .sheep-brocade {
+  background-image: var(--sheep-weave);
+  mask-image: linear-gradient(170deg, #000 0, transparent 48%, #000 100%);
+  opacity: .055;
+}
+
+html[data-ui="sheep"][data-theme="light"] .sheep-brocade {
+  filter: brightness(.55);
+  opacity: .079;
+}
+
+html[data-ui="sheep"] .sheep-horizon {
+  height: min(29vw, 52vh);
+  background: var(--sheep-landscape) bottom / 100% 100% no-repeat;
+  opacity: .39;
+}
+
+html[data-ui="sheep"][data-theme="dark"] .sheep-sidebar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--sheep-weave) center top / 64px;
+  mask-image: linear-gradient(#000, #0009 58%, transparent 92%);
+  opacity: .09;
+}
+
+html[data-ui="sheep"] .sheep-sidebar {
+  --sheep-eq-grad: linear-gradient(#ffe6a2, #d7a24a);
+  --sheep-gold: #f4d087;
+  --sheep-cloud-ink: #f4d087;
+  --sheep-gold-soft: #f4d08770;
+}
+
+html[data-ui="sheep"] .sheep-sidebar-landscape {
+  pointer-events: none;
+  position: absolute;
+  inset: auto 0 0;
+  height: clamp(150px, 23vh, 275px);
+  background: var(--sheep-landscape) right bottom / auto 100% no-repeat;
+  mask-image: linear-gradient(#0003, #0006 40%, #000b 64%, #0003 80%, #0002);
+}
+
+html[data-ui="sheep"] .sheep-brand-plaque {
+  --accent-strong: #ffe4ae;
+}
+
+/* 折枝梅和五瓣梅共用花色。侧栏选中项用浅色花枝衬朱漆。 */
+html[data-ui="sheep"] :is(.sheep-plum-branch, .sheep-plum) {
+  color: var(--sheep-petal);
+}
+
+html[data-ui="sheep"] .sheep-sidebar .sheep-plum-branch {
+  --sheep-petal: #f2ab78;
+  --sheep-petal-pale: #fff1ca;
+  --sheep-petal-edge: #a65e2d;
+  --sheep-twig: #ffe0a4;
+  height: 100%;
+}
+
+html[data-ui="sheep"] .sheep-lyric-plum {
+  --sheep-petal-edge: #ffe2a9;
+  width: clamp(100px, 16vh, 160px);
+  transform: rotate(-8deg);
+  mask-image: linear-gradient(90deg, #000 84%, transparent 99%);
+}
+
+html[data-ui="sheep"] .sheep-lyric-plum .sheep-plum-center {
+  --sheep-petal-edge: #ad592d;
+}
+
+html[data-ui="sheep"] .sheep-progress-flower {
+  width: 100%;
+  height: 100%;
+  color: var(--sheep-petal);
+  filter: drop-shadow(0 1px 2px #59240e52);
+}
+
+html[data-ui="sheep"][data-theme="dark"] .sheep-progress-flower {
+  color: #ffdc8e;
+  --sheep-petal-edge: #976226;
+}
+
+html[data-ui="sheep"] .sheep-divider {
+  color: var(--sheep-cloud-ink);
+}
+
+html[data-ui="sheep"] .sheep-divider::before,
+html[data-ui="sheep"] .sheep-divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, transparent, currentColor);
+  opacity: .6;
+}
+
+html[data-ui="sheep"] .sheep-divider::after {
+  transform: scaleX(-1);
+}
+
+html[data-ui="sheep"] .sheep-library-header {
+  container: library-heading / inline-size;
+  padding: 6px 24px 10px;
+}
+
+html[data-ui="sheep"] .sheep-library-heading {
+  min-height: 70px;
+}
+
+html[data-ui="sheep"] .sheep-library-title {
+  flex-shrink: 0;
+  max-width: 40%;
+  padding: 6px 0 0 4px;
+}
+
+html[data-ui="sheep"] .sheep-heading-info {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  gap: 3px 9px;
+  align-items: center;
+}
+
+html[data-ui="sheep"] .sheep-heading-info h1 {
+  font-size: 27px;
+  line-height: 1.15;
+  letter-spacing: .08em;
+}
+
+html[data-ui="sheep"] .sheep-heading-info > div {
+  grid-column: 1 / -1;
+}
+
+html[data-ui="sheep"] .sheep-year-stamp {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 32px;
+  padding-block: 2px;
+  font: bold 12px/1 var(--sheep-font-serif);
+  border: 1px solid;
+  border-radius: 3px;
+  color: #ff9077;
+}
+
+html[data-ui="sheep"][data-theme="light"] .sheep-year-stamp {
+  color: #ae291e;
+}
+
+html[data-ui="sheep"] .sheep-library-heading .sheep-scenic {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  height: 70px;
+}
+
+html[data-ui="sheep"] .sheep-library-heading > :last-child:not(.sheep-scenic) {
+  /* 让首行按钮避开窗口顶部 36px 拖拽区。 */
+  padding-top: 32px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 60%;
+  row-gap: 4px;
+}
+
+html[data-ui="sheep"] .sheep-library-heading > .sheep-scenic:last-child {
+  object-position: 75% center;
+}
+
+html[data-ui="sheep"] .sheep-library-heading + div {
+  margin-top: 8px;
+}
+
+html[data-ui="sheep"] .sheep-sort-menu {
+  display: none;
+}
+
+@container library-heading (max-width: 940px) {
+  html[data-ui="sheep"] .sheep-sort-chips {
+    display: none;
+  }
+
+  html[data-ui="sheep"] .sheep-sort-menu {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  html[data-ui="sheep"] .sheep-sort-menu .select-trigger {
+    height: 32px;
+    font-size: 12px;
+    padding-inline: 9px;
+    background: var(--shade);
+  }
+}
+
+@container library-heading (max-width: 670px) {
+  html[data-ui="sheep"] .sheep-library-heading {
+    gap: 6px;
+  }
+
+  html[data-ui="sheep"] .sheep-heading-info h1 {
+    font-size: 26px;
+  }
+
+  html[data-ui="sheep"] .sheep-library-heading button,
+  html[data-ui="sheep"] .sheep-library-heading + div > button {
+    padding-inline: 5px !important;
+    white-space: nowrap;
+  }
+}
+
+html[data-ui="sheep"] .sheep-view-ram {
+  position: absolute;
+  right: 128px;
+  top: 6px;
+  height: 62px;
+  width: min(26%, 186px);
+}
+
+html[data-ui="sheep"] header h1 {
+  font-family: var(--sheep-font-serif);
+}
+
+html[data-ui="sheep"] .sheep-stage-ram {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(31vw, 36vh, 410px);
+}
+
+html[data-ui="sheep"] .sheep-stage-landscape {
+  position: absolute;
+  inset: auto 0 0;
+  height: min(32vw, 40vh);
+  background: var(--sheep-landscape) bottom / 100% 100% no-repeat;
+  mask-image: linear-gradient(transparent, #0004 32%, #000 80%);
+}
+
+/* 九幅合印的册页。向画内收一点，避开三排画面之间不等宽的接缝。 */
+html[data-ui="sheep"] .cover-placeholder {
+  background-image: url("../assets/themes/sheep/album-art.webp") !important;
+  background-position: var(--scene-x, .6%) var(--scene-y, .5%);
+  background-repeat: no-repeat;
+  background-size: 307% var(--scene-height, 326%);
+}
+
+html[data-ui="sheep"] .cover-placeholder:is([data-scene="1"], [data-scene="4"], [data-scene="7"]) {
+  --scene-x: 50%;
+}
+
+html[data-ui="sheep"] .cover-placeholder:is([data-scene="2"], [data-scene="5"], [data-scene="8"]) {
+  --scene-x: 99.4%;
+}
+
+html[data-ui="sheep"] .cover-placeholder:is([data-scene="3"], [data-scene="4"], [data-scene="5"]) {
+  --scene-y: 47%;
+  --scene-height: 306%;
+}
+
+html[data-ui="sheep"] .cover-placeholder:is([data-scene="6"], [data-scene="7"], [data-scene="8"]) {
+  --scene-y: 99.5%;
+  --scene-height: 288%;
+}
+
+html[data-ui="sheep"] .cover-placeholder > svg {
+  display: none;
+}
+
+html[data-ui="sheep"] .sheep-filigree {
+  border-radius: inherit;
+  background: var(--sheep-weave) center / 52px;
+  mask-image: linear-gradient(90deg, #000, transparent 24%, transparent 76%, #000);
+  opacity: .12;
+}
+
+html[data-ui="sheep"][data-theme="light"] .sheep-filigree {
+  filter: brightness(.52);
+}
+
+html[data-ui="sheep"] :focus-visible {
+  outline: 2px solid var(--sheep-cloud-ink);
+  outline-offset: 2px;
+}
+
+/* 目录栏拖宽时优先显示歌曲、时长和操作。 */
+html[data-ui="sheep"] .library-tracks {
+  container: track-list / inline-size;
+}
+
+html[data-ui="sheep"] .sheep-rail > div:first-child {
+  padding: 16px 12px;
+}
+
+html[data-ui="sheep"] .sheep-rail > div:first-child > button {
+  min-height: 30px;
+}
+
+@container track-list (max-width: 725px) {
+  html[data-ui="sheep"] :is(.sheep-columns, .sheep-row) {
+    grid-template-columns: 36px minmax(128px, 3fr) minmax(66px, 2fr) 104px 76px;
+    column-gap: 8px;
+  }
+
+  html[data-ui="sheep"] .sheep-row {
+    padding-inline: 6px;
+  }
+
+  html[data-ui="sheep"] .sheep-columns {
+    padding-inline: 17px;
+  }
+
+  html[data-ui="sheep"] .sheep-row > :nth-child(2) {
+    gap: 9px;
+  }
+}
+
+@container track-list (max-width: 495px) {
+  html[data-ui="sheep"] :is(.sheep-columns, .sheep-row) {
+    grid-template-columns: 36px minmax(128px, 3fr) minmax(58px, 2fr) 44px 76px;
+  }
+
+  html[data-ui="sheep"] .sheep-row > :nth-child(4) > :first-child {
+    display: none;
+  }
+}
+
+@container track-list (max-width: 420px) {
+  html[data-ui="sheep"] :is(.sheep-columns, .sheep-row) {
+    grid-template-columns: 36px minmax(80px, 1fr) 40px 70px;
+  }
+
+  html[data-ui="sheep"] :is(.sheep-columns, .sheep-row) > :nth-child(3) {
+    display: none;
+  }
+}
+
+/* 窗口、侧栏与播放页都会改变底栏的实际可用宽度。 */
+html[data-ui="sheep"] .sheep-player-bar {
+  container: transport / inline-size;
+  padding-inline: clamp(10px, 1.5vw, 20px);
+  gap: 10px;
+}
+
+@container transport (max-width: 920px) {
+  html[data-ui="sheep"] .player-meta,
+  html[data-ui="sheep"] .player-tools {
+    width: 26%;
+    min-width: 0;
+    gap: 4px;
+  }
+
+  html[data-ui="sheep"] .player-transport {
+    gap: 5px;
+  }
+
+  html[data-ui="sheep"] .player-tools .btn-ghost {
+    width: 28px;
+  }
+}
+
+@container transport (max-width: 720px) {
+  html[data-ui="sheep"] .player-transport .sheep-cloud,
+  html[data-ui="sheep"] .player-meta .sheep-format-hires {
+    display: none;
+  }
+
+  html[data-ui="sheep"] .player-tools {
+    width: 170px;
+    gap: 0;
+  }
+
+  html[data-ui="sheep"] .player-transport {
+    gap: 1px;
+  }
+}
+
+@media (max-height: 720px) {
+  html[data-ui="sheep"] .sheep-stage > :first-child {
+    gap: 14px;
+  }
+
+  html[data-ui="sheep"] .sheep-stage > :first-child > :first-child {
+    width: 35vh;
+  }
+
+  html[data-ui="sheep"] .sheep-stage-landscape {
+    height: 32vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="sheep"] :is(.sheep-orbit-spin, .sheep-disc-spin, .sheep-slider-shimmer),
+  html[data-ui="sheep"] .sheep-play-btn.playing::before,
+  html[data-ui="sheep"] .sheep-play-btn.playing::after {
+    animation: none;
+  }
 }
 
 /* 篆印方章（「未」字朱砂 / 鎏金印） */
@@ -454,7 +863,7 @@ html[data-ui="sheep"] .sheep-chop {
     inset 0 0 0 1px rgba(255, 235, 196, 0.18);
 }
 
-/* 仪式感主标题（宋体韵味 + 精致字距） */
+/* 宋体标题 */
 html[data-ui="sheep"] .sheep-display-title {
   font-family: var(--sheep-font-serif);
   letter-spacing: 0.04em;
@@ -501,8 +910,8 @@ html[data-ui="sheep"] .sheep-panel {
   background: var(--sheep-panel-bg);
   border: 1px solid var(--sheep-panel-border);
   box-shadow: var(--sheep-panel-shadow);
-  backdrop-filter: blur(16px) saturate(1.18);
-  -webkit-backdrop-filter: blur(16px) saturate(1.18);
+  backdrop-filter: blur(10px) saturate(1.18);
+  -webkit-backdrop-filter: blur(10px) saturate(1.18);
 }
 
 /* 顶缘发丝流金光带 */
@@ -559,7 +968,7 @@ html[data-ui="sheep"] .sheep-seal {
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 5px;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -609,6 +1018,67 @@ html[data-ui="sheep"] .sheep-row.active::before {
   box-shadow: 0 0 10px var(--sheep-gold-soft);
 }
 
+/* 水纹沿表头和当前曲目的下沿展开。 */
+html[data-ui="sheep"] .sheep-columns {
+  position: relative;
+}
+
+html[data-ui="sheep"] :is(.sheep-columns, .sheep-row.active)::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 16px;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(transparent, var(--sheep-gold-deep));
+  mask: url("../assets/themes/sheep/waves.svg") center bottom / 32px 16px repeat-x;
+  opacity: .27;
+}
+
+html[data-ui="sheep"] .sheep-row.active::after {
+  height: 9px;
+  background: linear-gradient(90deg, var(--sheep-gold), transparent 38%, transparent 62%, var(--sheep-gold));
+  opacity: .45;
+}
+
+html[data-ui="sheep"] .sheep-row.active {
+  border-color: var(--sheep-gold);
+}
+
+html[data-ui="sheep"] .sheep-row :is(img, .cover-placeholder) {
+  outline: 1px solid var(--sheep-gold-soft);
+  outline-offset: -1px;
+}
+
+/* 播放曲目滚出视口后，序号栏显示定位钮，列表不挪动。 */
+html[data-ui="sheep"] .sheep-index-heading {
+  display: grid;
+  place-items: center;
+}
+
+html[data-ui="sheep"] .sheep-index-heading:empty::before {
+  content: "#";
+}
+
+html[data-ui="sheep"] .sheep-locate {
+  position: relative;
+  z-index: 1;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--accent-strong);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--sheep-gold);
+  box-shadow: inset 0 0 0 2px var(--sheep-gold-weak);
+}
+
+html[data-ui="sheep"] .sheep-locate:hover {
+  background: var(--sheep-primary-bg);
+  color: var(--sheep-primary-ink);
+}
+
 /* 音频格式珐琅标签（FLAC / M4A / MP3） */
 html[data-ui="sheep"] .sheep-format-badge {
   background: var(--sheep-badge-bg);
@@ -622,8 +1092,8 @@ html[data-ui="sheep"] .sheep-player-bar {
   background: var(--bar-glass);
   border: 1px solid var(--bar-line);
   box-shadow: var(--bar-shadow);
-  backdrop-filter: blur(20px) saturate(1.26);
-  -webkit-backdrop-filter: blur(20px) saturate(1.26);
+  backdrop-filter: blur(14px) saturate(1.26);
+  -webkit-backdrop-filter: blur(14px) saturate(1.26);
   overflow: visible;
 }
 html[data-ui="sheep"] .sheep-player-bar::before {
@@ -734,11 +1204,6 @@ html[data-ui="sheep"] .sheep-input:focus {
   to { transform: rotate(360deg); }
 }
 
-@keyframes sheepOrbitSpinRev {
-  from { transform: rotate(360deg); }
-  to { transform: rotate(0deg); }
-}
-
 @keyframes sheepHaloPulse {
   0%, 100% {
     transform: scale(0.95);
@@ -750,49 +1215,6 @@ html[data-ui="sheep"] .sheep-input:focus {
   }
 }
 
-@keyframes sheepCloudDriftA {
-  0%, 100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(26px, -4px, 0);
-  }
-}
-
-@keyframes sheepCloudDriftB {
-  0%, 100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(-24px, 5px, 0);
-  }
-}
-
-@keyframes sheepStarTwinkle {
-  0%, 100% {
-    opacity: 0.32;
-    transform: scale(0.86);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.14);
-  }
-}
-
-@keyframes sheepFloatGentle {
-  0%, 100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(0, -4px, 0);
-  }
-}
-
-html[data-ui="sheep"] .sheep-float-gentle {
-  animation: sheepFloatGentle 6.4s ease-in-out infinite;
-  will-change: transform;
-}
-
 @keyframes sheepShimmer {
   from { background-position: 200% 0; }
   to { background-position: -200% 0; }
@@ -802,12 +1224,7 @@ html[data-ui="sheep"] .sheep-orbit-spin {
   animation: sheepOrbitSpin 72s linear infinite;
   will-change: transform;
 }
-html[data-ui="sheep"] .sheep-orbit-spin-rev {
-  animation: sheepOrbitSpinRev 96s linear infinite;
-  will-change: transform;
-}
-html[data-ui="sheep"] .sheep-orbit-spin.paused,
-html[data-ui="sheep"] .sheep-orbit-spin-rev.paused {
+html[data-ui="sheep"] .sheep-orbit-spin.paused {
   animation-play-state: paused;
 }
 
@@ -818,18 +1235,6 @@ html[data-ui="sheep"] .sheep-disc-spin {
 }
 html[data-ui="sheep"] .sheep-disc-spin.is-playing {
   animation-play-state: running;
-}
-
-html[data-ui="sheep"] .sheep-cloud-a {
-  animation: sheepCloudDriftA 22s ease-in-out infinite;
-}
-html[data-ui="sheep"] .sheep-cloud-b {
-  animation: sheepCloudDriftB 28s ease-in-out infinite;
-}
-html[data-ui="sheep"] .sheep-star-twinkle {
-  animation: sheepStarTwinkle 3.8s ease-in-out infinite;
-  transform-box: fill-box;
-  transform-origin: center;
 }
 
 /* ---------- 全局交互反馈与基础动画 ---------- */
@@ -1057,7 +1462,7 @@ html[data-ui="sheep"] .btn-primary {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border-radius: 12px;
+  border-radius: 8px;
   padding: 9px 18px;
   font-weight: 700;
   font-size: 13px;
@@ -1098,7 +1503,7 @@ html[data-ui="sheep"] .btn-secondary {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border-radius: 12px;
+  border-radius: 8px;
   padding: 9px 15px;
   font-weight: 500;
   font-size: 13px;
@@ -1208,12 +1613,12 @@ html[data-ui="sheep"][data-skin="on"] {
   );
   --sheep-panel-bg: linear-gradient(
     180deg,
-    rgba(13, 21, 31, 0.44) 0%,
-    rgba(9, 15, 24, 0.58) 100%
+    rgba(13, 21, 31, 0.31) 0%,
+    rgba(9, 15, 24, 0.42) 100%
   );
   --glass-bg: rgba(14, 21, 30, 0.36);
   --glass-bg-strong: rgba(18, 26, 36, 0.92);
-  --bar-glass: rgba(14, 22, 32, 0.64);
+  --bar-glass: rgba(14, 22, 32, 0.48);
   --lyric-dim: var(--ink-3);
   --np-skin-veil: linear-gradient(
     180deg,
@@ -1228,17 +1633,17 @@ html[data-ui="sheep"][data-theme="light"][data-skin="on"] {
   --ink-3: rgba(36, 25, 18, 0.6);
   --sheep-sidebar-bg: linear-gradient(
     180deg,
-    rgba(138, 32, 30, 0.72) 0%,
-    rgba(96, 18, 20, 0.78) 100%
+    rgba(249, 222, 199, 0.91) 0%,
+    rgba(252, 241, 222, 0.85) 100%
   );
   --sheep-panel-bg: linear-gradient(
     180deg,
-    rgba(255, 251, 244, 0.54) 0%,
-    rgba(250, 242, 230, 0.66) 100%
+    rgba(255, 251, 244, 0.39) 0%,
+    rgba(250, 242, 230, 0.49) 100%
   );
   --glass-bg: rgba(255, 251, 244, 0.48);
   --glass-bg-strong: rgba(254, 250, 243, 0.96);
-  --bar-glass: rgba(255, 251, 244, 0.72);
+  --bar-glass: rgba(255, 251, 244, 0.55);
   --np-skin-veil: linear-gradient(
     180deg,
     rgba(252, 247, 238, 0.66) 0%,

@@ -5,7 +5,7 @@ import CoverImg from "../CoverImg";
 import { getFxFrame, onFxFrame, setFxWanted } from "../../fx";
 import { useNowPlayingController } from "../../hooks/useNowPlayingController";
 import { lyricAdaptiveColors } from "../../utils";
-import { SHEEP_ASSETS, SheepNowPlayingStageArt, SheepRuyiDivider, SheepSealStamp } from "./SheepArt";
+import { PlumFlower, SheepLogo, SheepNowPlayingStageArt, SheepPlumBranch, SheepRuyiDivider } from "./SheepArt";
 import SheepBackdrop from "./SheepBackdrop";
 
 const LyricMatchModal = lazy(() => import("../LyricMatchModal"));
@@ -139,7 +139,7 @@ function CelestialAudioHalo({
   return (
     <canvas
       ref={canvasRef}
-      className="pointer-events-none absolute -inset-[35px] w-[calc(100%+70px)] h-[calc(100%+70px)]"
+      className="pointer-events-none absolute -inset-[10.3%] w-[120.6%] h-[120.6%]"
       aria-hidden="true"
     />
   );
@@ -220,7 +220,7 @@ export default function NowPlayingSheep() {
             <div className="absolute inset-0" style={{ background: "var(--np-skin-veil)" }} />
           </>
         ) : (
-          <SheepBackdrop subtle={hasDynamicBg} />
+          <SheepBackdrop stage subtle={hasDynamicBg} />
         )}
 
         {hasDynamicBg && (
@@ -246,7 +246,7 @@ export default function NowPlayingSheep() {
           </>
         )}
 
-        <SheepNowPlayingStageArt theme={theme} />
+        <SheepNowPlayingStageArt />
       </div>
 
       {/* 顶栏 */}
@@ -264,11 +264,10 @@ export default function NowPlayingSheep() {
             />
             <span className="sheep-serif tracking-[0.18em]">
               {isLight
-                ? tr("丁未岁 · 云宣雅乐", "DING-WEI · IMPERIAL SILK")
-                : tr("丁未岁 · 玄夜星仪", "DING-WEI · CELESTIAL RAM")}
+                ? tr("丁未 · 朱梅迎春", "Vermilion Blossom")
+                : tr("丁未 · 青玉踏月", "Moonlit Jade")}
             </span>
           </div>
-          <SheepSealStamp char="未" size="sm" />
           {platformBadge && (
             <span className="text-[10.5px] px-2.5 py-0.5 rounded-full glass text-[var(--ink-2)]">
               {platformBadge}
@@ -302,10 +301,10 @@ export default function NowPlayingSheep() {
       </div>
 
       {/* 主体：左星仪玉盘 + 右流金歌词 */}
-      <div className="relative flex gap-12 px-12 pb-[100px] items-stretch flex-1 min-h-0 z-10 max-w-[1440px] mx-auto w-full">
+      <div className="sheep-stage relative flex gap-12 px-12 pb-[100px] items-stretch flex-1 min-h-0 z-10 max-w-[1440px] mx-auto w-full">
         {/* 左：十二地支星仪 + 旋转玉盘封面 */}
         <div className="w-[43%] max-w-[470px] flex flex-col items-center justify-center gap-6 shrink-0">
-          <div className="relative w-[min(42vh,340px)] h-[min(42vh,340px)] flex items-center justify-center">
+          <div className="relative w-[min(40vh,340px)] aspect-square shrink-0 flex items-center justify-center">
             {/* 实时音频 FFT 60 道流金/青玉外环日冕 */}
             <CelestialAudioHalo playing={playing} isLight={isLight} />
 
@@ -370,6 +369,9 @@ export default function NowPlayingSheep() {
                 const isWei = ch === "未";
                 return (
                   <g key={ch} transform={`translate(${x}, ${y}) rotate(${angleDeg})`}>
+                    <g className="sheep-plum" opacity=".78">
+                      <PlumFlower transform="rotate(15 0 142) scale(.32)" />
+                    </g>
                     {isWei && (
                       <circle
                         cx="0"
@@ -384,7 +386,7 @@ export default function NowPlayingSheep() {
                       x="0"
                       y="3.8"
                       textAnchor="middle"
-                      fontSize={isWei ? "11" : "9.5"}
+                      fontSize={isWei ? "12" : "11"}
                       fontWeight={isWei ? "700" : "500"}
                       fill={
                         isWei
@@ -409,7 +411,7 @@ export default function NowPlayingSheep() {
               type="button"
               onClick={togglePlay}
               title={playing ? tr("点击暂停", "Click to pause") : tr("点击播放", "Click to play")}
-              className="group relative w-[216px] h-[216px] rounded-full p-[6px] cursor-pointer transition-transform duration-300 hover:scale-[1.02]"
+              className="group relative w-[64%] h-[64%] rounded-full p-[6px] cursor-pointer transition-transform duration-300 hover:scale-[1.02]"
               style={{
                 background: isLight
                   ? "linear-gradient(135deg, #fbe8b8 0%, #c8913a 48%, #f5d896 100%)"
@@ -418,7 +420,7 @@ export default function NowPlayingSheep() {
               }}
             >
               <div
-                className={`relative w-full h-full rounded-full overflow-hidden sheep-disc-spin ${
+                className={`relative w-full h-full rounded-full overflow-hidden ${current.cover ? "sheep-disc-spin" : ""} ${
                   playing ? "is-playing" : ""
                 }`}
               >
@@ -461,12 +463,7 @@ export default function NowPlayingSheep() {
                         : "radial-gradient(circle at 38% 32%, #172f40 0%, #0b1824 62%, #060d14 100%)",
                     }}
                   >
-                    <img
-                      src={isLight ? SHEEP_ASSETS.emblemLight : SHEEP_ASSETS.emblemDark}
-                      alt=""
-                      draggable={false}
-                      className="w-[88%] h-[88%] object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.45)]"
-                    />
+                    <SheepLogo size="90%" theme={theme} />
                   </div>
                 )}
                 {/* 柔和玉盘光泽边环 */}
@@ -575,7 +572,7 @@ export default function NowPlayingSheep() {
         <div className="flex-1 min-w-0 relative flex flex-col justify-center">
           <div
             ref={scrollRef}
-            className="relative h-full overflow-y-auto py-[28%] lyrics-mask pr-3"
+            className={`relative h-full overflow-y-auto lyrics-mask pr-3 ${syncedLines.length ? "py-[28%]" : "flex flex-col"}`}
             style={{ scrollbarWidth: "none", zoom: lyricsFontScale }}
           >
             {lyricsLoading && (
@@ -584,7 +581,7 @@ export default function NowPlayingSheep() {
               </div>
             )}
             {!lyricsLoading && syncedLines.length === 0 && (
-              <div className="flex flex-col items-center gap-3.5 text-[var(--ink-3)] pt-[28%] px-6">
+              <div className="flex flex-col items-center gap-3.5 text-[var(--ink-3)] my-auto py-12 px-6 text-center">
                 {lyrics && lyrics.lines.length ? (
                   <>
                     <Mic2 size={24} className="text-[var(--sheep-gold)] opacity-75" />
@@ -599,13 +596,15 @@ export default function NowPlayingSheep() {
                   </>
                 ) : (
                   <>
-                    <SheepRuyiDivider className="w-40 opacity-85" />
+                    <SheepPlumBranch className="sheep-lyric-plum" />
                     <div className="sheep-serif text-[18px] tracking-[0.22em] text-[var(--ink-2)]">
-                      {tr("纯乐清韵 · 静听天籁", "SERENE INSTRUMENTAL")}
+                      {tr("暂无歌词", "No lyrics")}
                     </div>
-                    <div className="text-[12px] text-[var(--ink-3)] tracking-wider">
-                      {tr("暂未匹配到同步歌词，可于左侧点击「匹配歌词」寻词", "No synced lyrics yet · Click Match on the left")}
-                    </div>
+                    {current.kind === "track" && current.id != null && (
+                      <div className="text-[12px] text-[var(--ink-3)] tracking-wider">
+                        {tr("点击「匹配歌词」查找这首歌的歌词", "Choose Match to look up lyrics")}
+                      </div>
+                    )}
                     <SheepRuyiDivider className="w-28 opacity-60" />
                   </>
                 )}

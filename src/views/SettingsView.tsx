@@ -16,8 +16,6 @@ import { StorageSections } from "./settings/StorageSections";
 export default function SettingsView() {
   const { tr } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
-  const theme = useStore((s) => s.theme);
-  const playing = useStore((s) => s.playing);
   const isSkeuo = uiTheme === "skeuo";
   const isLiquid = uiTheme === "liquid";
   const isSheep = uiTheme === "sheep";
@@ -57,12 +55,12 @@ export default function SettingsView() {
       }`}
     >
       {isSheep && (
-        <SheepHeaderScenic theme={theme} playing={playing} offsetClass="right-[118px]" />
+        <SheepHeaderScenic className="sheep-view-ram" />
       )}
       <div className="relative z-10 w-full max-w-[820px] min-[1300px]:max-w-[1440px] min-[1300px]:mx-auto">
         {isSheep && (
           <div className="flex items-center gap-2 text-[11px] font-semibold text-[var(--ink-3)] tracking-[0.18em] mb-1">
-            <span>{tr("丁未岁 · 雅器调校", "DING-WEI · PREFERENCES")}</span>
+            <span>RustMusic</span>
             <SheepSealBadge zh="祥羊主题" en="RAM THEME" />
           </div>
         )}

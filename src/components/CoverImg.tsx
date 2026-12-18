@@ -6,6 +6,7 @@ import {
   fetchRemoteCover,
   getCachedRemoteCover,
   gradientFor,
+  hashStr,
   isRemoteCover,
 } from "../utils";
 
@@ -142,11 +143,14 @@ function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: C
       />
     );
   }
+  // 用乘法散列的高位选择九宫格，分散相近曲名的默认封面。
+  const scene = (Math.imul(hashStr(seed), 0x9e3779b1) >>> 16) % 9;
   return (
     <div
       ref={hostRef}
-      className={`flex items-center justify-center text-[var(--ink)]/40 ${className}`}
-      style={{ background: gradientFor(seed) }}
+      className={`cover-placeholder flex items-center justify-center text-[var(--ink)]/40 ${className}`}
+      data-scene={scene}
+      style={{ backgroundImage: gradientFor(seed) }}
     >
       <Music2 size={iconSize} strokeWidth={1.6} />
     </div>

@@ -46,18 +46,15 @@ function makeParticles(w: number, h: number, isLight: boolean): Particle[] {
   return list;
 }
 
-/**
- * 丁未祥羊动态氛围幕：
- * - 暗色「玄夜星羊」：青玉天幕晕染 + 缓动流云 + 轻量化 30fps 星屑金萤粒子
- * - 浅色「云宣朱漆」：洒金暖宣底韵 + 丝绸流云 + 飘落梅瓣与流金微尘
- * 性能克制：全屏播放页盖住 / 窗口隐藏 / 系统减弱动画时立即停帧，零后台空转。
- */
+/** 曲库与播放页共用的锦纹底色和落梅、金屑。播放页另有独立山水层。 */
 export default function SheepBackdrop({
   paused = false,
   subtle = false,
+  stage = false,
 }: {
   paused?: boolean;
   subtle?: boolean;
+  stage?: boolean;
 }) {
   const theme = useStore((s) => s.theme);
   const playing = useStore((s) => s.playing);
@@ -204,29 +201,8 @@ export default function SheepBackdrop({
         }}
       />
 
-      {/* 精密建筑级极细星仪同心弧线（替代粗糙手绘波浪线，干净高级） */}
-      <svg
-        className={`pointer-events-none absolute -top-24 -right-24 w-[520px] h-[520px] ${
-          isLight ? "text-[#c88d3a] opacity-[0.14]" : "text-[#e6c37a] opacity-[0.1]"
-        }`}
-        viewBox="0 0 520 520"
-        fill="none"
-      >
-        <circle cx="260" cy="260" r="245" stroke="currentColor" strokeWidth="0.65" />
-        <circle cx="260" cy="260" r="198" stroke="currentColor" strokeWidth="0.55" strokeDasharray="3 8" />
-        <circle cx="260" cy="260" r="146" stroke="currentColor" strokeWidth="0.5" strokeOpacity="0.65" />
-      </svg>
-
-      <svg
-        className={`pointer-events-none absolute -bottom-36 left-[12%] w-[420px] h-[420px] ${
-          isLight ? "text-[#b83b2f] opacity-[0.07]" : "text-[#56cbb1] opacity-[0.08]"
-        }`}
-        viewBox="0 0 420 420"
-        fill="none"
-      >
-        <circle cx="210" cy="210" r="195" stroke="currentColor" strokeWidth="0.6" strokeDasharray="2 7" />
-        <circle cx="210" cy="210" r="148" stroke="currentColor" strokeWidth="0.5" strokeOpacity="0.6" />
-      </svg>
+      <div className="sheep-brocade absolute inset-0" />
+      {!stage && <div className="sheep-horizon absolute inset-x-0 bottom-0" />}
 
       {/* 动态粒子画布（星屑金萤 / 落梅流金） */}
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />

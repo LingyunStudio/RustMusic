@@ -91,6 +91,11 @@ const nowPlaying = {
 export function installMockTauri() {
   const w = window as unknown as Record<string, unknown>;
 
+  w.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener(_event: string, id: number) {
+      delete w[`_${id}`];
+    },
+  };
   w.__TAURI_INTERNALS__ = {
     transformCallback: (cb: unknown) => {
       const id = Math.floor(Math.random() * 1e9);
@@ -103,15 +108,15 @@ export function installMockTauri() {
     async invoke(cmd: string, args?: Record<string, unknown>) {
       if (cmd === "plugin:event|listen") {
         const handler = (args as { handler?: number } | undefined)?.handler;
-        if (handler != null) {
+        if (handler != null && args?.event === "webview://resumed") {
           setTimeout(() => {
             const cb = w[`_${handler}`] as
               | ((p: unknown) => void)
               | undefined;
-            cb?.({ event: "webview://resumed", id: 0, payload: null });
+            cb?.({ event: "webview://resumed", id: handler, payload: null });
           }, 60);
         }
-        return 0;
+        return handler ?? 0;
       }
       switch (cmd) {
         case "get_settings":

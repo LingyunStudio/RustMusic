@@ -113,13 +113,13 @@ export function SidebarPlaylists({
           >
             <span
               className={`text-[10.5px] font-semibold text-[var(--ink-3)] tracking-[0.18em] ${
-                isSheep ? "sheep-serif" : ""
+                isSheep ? "sheep-serif !text-[12px] !text-[var(--sheep-cloud-ink)]" : ""
               }`}
             >
               {batchMode
                 ? tr(`已选 ${batchSel.size} 个`, `${batchSel.size} Selected`)
                 : isSheep
-                  ? tr("雅集歌单", "PLAYLISTS")
+                  ? tr("我的歌单", "Playlists")
                   : tr("播放列表", "PLAYLISTS")}
             </span>
           <div className="flex items-center gap-1">
@@ -214,6 +214,7 @@ export function SidebarPlaylists({
                 <div key={p.id} {...(batchMode ? {} : rowProps(i))}>
                   <div
                     role="button"
+                    aria-current={active ? "page" : undefined}
                     tabIndex={-1}
                     title={
                       sidebarCollapsed
@@ -357,6 +358,7 @@ export function SidebarPlaylists({
                 <div
                   key={f.key}
                   role="button"
+                  aria-current={active ? "page" : undefined}
                   tabIndex={-1}
                   title={tr(
                     `本地目录：${f.path}（右键可重命名/打开/移出）`,

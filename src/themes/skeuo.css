@@ -33,7 +33,7 @@ html[data-ui="skeuo"] {
   --lyric-dim: rgba(242, 238, 230, 0.48);
 
   --bar-tint: rgba(24, 23, 21, 0.96);
-  --bar-glass: linear-gradient(180deg, #242320 0%, #1a1917 55%, #151413 100%);
+  --bar-glass: linear-gradient(180deg, rgba(36, 35, 32, 0.74) 0%, rgba(26, 25, 23, 0.8) 55%, rgba(21, 20, 19, 0.84) 100%);
   --bar-line: rgba(255, 248, 236, 0.08);
   --bar-shadow:
     0 16px 38px -10px rgba(0, 0, 0, 0.78),
@@ -96,7 +96,7 @@ html[data-ui="skeuo"][data-theme="light"] {
   --lyric-dim: rgba(30, 28, 24, 0.5);
 
   --bar-tint: rgba(247, 245, 240, 0.96);
-  --bar-glass: linear-gradient(180deg, #faf9f5 0%, #f1eee7 58%, #eae6de 100%);
+  --bar-glass: linear-gradient(180deg, rgba(250, 249, 245, 0.76) 0%, rgba(241, 238, 231, 0.82) 58%, rgba(234, 230, 222, 0.86) 100%);
   --bar-line: rgba(36, 30, 22, 0.12);
   --bar-shadow:
     0 14px 32px -8px rgba(42, 35, 24, 0.16),
@@ -418,7 +418,7 @@ html[data-ui="skeuo"][data-skin="on"] {
   --ink-3: rgba(246, 242, 234, 0.60);
   --glass-bg: linear-gradient(180deg, rgba(32, 30, 27, 0.60) 0%, rgba(21, 20, 18, 0.68) 100%);
   --glass-bg-strong: rgba(24, 23, 21, 0.94);
-  --bar-glass: linear-gradient(180deg, rgba(34, 32, 29, 0.78) 0%, rgba(20, 19, 17, 0.85) 100%);
+  --bar-glass: linear-gradient(180deg, rgba(34, 32, 29, 0.57) 0%, rgba(20, 19, 17, 0.67) 100%);
   --bar-line: rgba(255, 248, 236, 0.14);
   --bar-blur: 14px;
   --bar-shadow:
@@ -451,7 +451,7 @@ html[data-ui="skeuo"][data-theme="light"][data-skin="on"] {
   --ink-3: rgba(30, 28, 24, 0.58);
   --glass-bg: linear-gradient(180deg, rgba(250, 248, 243, 0.66) 0%, rgba(242, 239, 232, 0.74) 100%);
   --glass-bg-strong: rgba(252, 250, 246, 0.95);
-  --bar-glass: linear-gradient(180deg, rgba(255, 254, 250, 0.80) 0%, rgba(244, 241, 235, 0.88) 100%);
+  --bar-glass: linear-gradient(180deg, rgba(255, 254, 250, 0.61) 0%, rgba(244, 241, 235, 0.7) 100%);
   --bar-line: rgba(36, 30, 22, 0.13);
   --bar-blur: 14px;
   --bar-shadow:
@@ -1222,7 +1222,7 @@ html[data-ui="skeuo"][data-theme="light"] .skeuo-nameplate {
 
 /* 5b) 主内容区机架金属舱（ViewShell） */
 html[data-ui="skeuo"] .skeuo-rack-panel {
-  background: linear-gradient(180deg, rgba(29, 28, 26, 0.96) 0%, rgba(22, 21, 19, 0.98) 100%);
+  background: linear-gradient(180deg, rgba(29, 28, 26, 0.69) 0%, rgba(22, 21, 19, 0.76) 100%);
   border: 1px solid rgba(255, 248, 236, 0.07);
   box-shadow:
     0 12px 32px -8px rgba(0, 0, 0, 0.55),
@@ -1230,17 +1230,12 @@ html[data-ui="skeuo"] .skeuo-rack-panel {
     inset 0 -1px 0 rgba(0, 0, 0, 0.5);
 }
 html[data-ui="skeuo"][data-theme="light"] .skeuo-rack-panel {
-  background: linear-gradient(180deg, #f8f7f3 0%, #f1eee8 100%);
+  background: linear-gradient(180deg, rgba(248, 247, 243, 0.71) 0%, rgba(241, 238, 232, 0.78) 100%);
   border: 1px solid rgba(36, 30, 22, 0.1);
   box-shadow:
     0 10px 26px -8px rgba(42, 35, 24, 0.1),
     inset 0 1px 0 #ffffff,
     inset 0 -1px 0 rgba(36, 30, 22, 0.05);
-}
-html[data-ui="skeuo"][data-skin="on"] .skeuo-rack-panel {
-  background: var(--glass-bg);
-  backdrop-filter: blur(12px) saturate(1.12);
-  -webkit-backdrop-filter: blur(12px) saturate(1.12);
 }
 
 /* 6) 物理轻触拨动开关（.skeuo-switch） */
@@ -1831,7 +1826,7 @@ html[data-ui="skeuo"] .mini-lyric-row:hover .mini-lyric-main:not(.active) {
    置于文件末尾以覆盖默认实体金属/浅象牙样式，使按钮、输入框、分段槽、铭牌、
    仪表显示屏与机架舱统一转为半透明磨砂金属质感，并针对深/浅文字极性反转壁纸自动切换表面明暗。 */
 html[data-ui="skeuo"][data-skin="on"] .skeuo-rack-panel {
-  background: var(--glass-bg);
+  background: linear-gradient(180deg, rgba(32, 30, 27, 0.43), rgba(21, 20, 18, 0.52));
   border-color: var(--sk-edge);
   box-shadow:
     0 10px 28px -8px rgba(0, 0, 0, 0.28),
@@ -1841,6 +1836,7 @@ html[data-ui="skeuo"][data-skin="on"] .skeuo-rack-panel {
   -webkit-backdrop-filter: blur(12px) saturate(1.14);
 }
 html[data-ui="skeuo"][data-theme="light"][data-skin="on"] .skeuo-rack-panel {
+  background: linear-gradient(180deg, rgba(250, 248, 243, 0.48), rgba(242, 239, 232, 0.57));
   border-color: rgba(36, 30, 22, 0.12);
   box-shadow:
     0 10px 26px -8px rgba(36, 30, 22, 0.12),

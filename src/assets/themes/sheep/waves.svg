@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="44" height="22" viewBox="0 0 44 22">
+  <defs>
+    <path id="wave" fill="none" stroke="black" stroke-width="1.1" d="M-22 0a22 22 0 0 1 44 0M-18 0a18 18 0 0 1 36 0M-14 0a14 14 0 0 1 28 0M-10 0a10 10 0 0 1 20 0M-6 0a6 6 0 0 1 12 0M-2 0a2 2 0 0 1 4 0"/>
+    <clipPath id="cap"><path d="M-22-22H22V-11A22 22 0 0 0 0 11A22 22 0 0 0-22-11Z"/></clipPath>
+    <g id="crest" clip-path="url(#cap)"><use href="#wave"/></g>
+  </defs>
+  <use href="#crest" x="22" y="11"/><use href="#crest" x="0" y="22"/><use href="#crest" x="44" y="22"/><use href="#crest" x="22" y="33"/>
+</svg>

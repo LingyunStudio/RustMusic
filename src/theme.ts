@@ -182,6 +182,7 @@ export function applyAccent(key: string) {
         };
       })()
     : ACCENTS.find((a) => a.key === key) ?? ACCENTS[0];
+  document.documentElement.dataset.accent = key;
   const root = document.documentElement.style;
   root.setProperty("--accent", acc.base);
   // strong 档按主题派生：暗色主题用亮档（浅色文字/渐变高光）；

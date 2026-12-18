@@ -237,7 +237,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
             )}
           </div>
         ) : (
-          <div className="flex items-center gap-3.5 w-[clamp(160px,23vw,260px)] min-w-[150px] shrink">
+          <div className="player-meta flex items-center gap-3.5 w-[clamp(160px,23vw,260px)] min-w-[150px] shrink">
             {current ? (
               <>
                 <button
@@ -336,7 +336,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
 
         {/* 中部控制 */}
         <div className="flex-1 flex flex-col items-center justify-center gap-1 min-w-0">
-          <div className={`flex items-center ${isSkeuo ? "gap-1.5 xl:gap-2.5" : "gap-3"}`}>
+          <div className={`player-transport flex items-center ${isSkeuo ? "gap-1.5 xl:gap-2.5" : "gap-3"}`}>
             <button
               className={`btn-ghost ${isSkeuo ? "w-[30px] h-[30px]" : "w-[30px] h-[30px]"} ${shuffle ? "!text-[var(--accent)]" : ""}`}
               onClick={toggleShuffle}
@@ -459,7 +459,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
 
         {/* 右侧控制 */}
         <div
-          className={`flex items-center justify-end ${
+          className={`player-tools flex items-center justify-end ${
             isSkeuo
               ? "gap-1.5 w-[212px] xl:w-[238px] min-w-0 shrink-0"
               : "gap-2 w-[260px] min-w-[200px]"

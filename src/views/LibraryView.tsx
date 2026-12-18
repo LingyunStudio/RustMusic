@@ -67,6 +67,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
 
   const [deleteTarget, setDeleteTarget] = useState<TrackMeta | null>(null);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [locateSlot, setLocateSlot] = useState<HTMLSpanElement | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -600,7 +601,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
         headerClass="px-8 pt-6 pb-4 shrink-0"
         liquidHeaderClass="px-5 pt-4 pb-4 shrink-0"
         bottomPadding={isSkeuo ? "pb-[96px]" : isSheep ? "pb-[92px]" : "pb-[86px]"}
-        sheepScenicOffset={mode === "library" ? "right-[364px] xl:right-[376px]" : "right-[118px]"}
+        sheepLibraryHeader
       >
         <div className="flex-1 min-h-0 flex">
           {showFolderRail && (
@@ -616,7 +617,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
             />
           )}
 
-          <div className="flex-1 min-w-0 flex flex-col overflow-x-auto">
+          <div className="library-tracks flex-1 min-w-0 flex flex-col overflow-x-auto">
             {mode === "library" && selectedFolder && (
               <LibraryFolderBar
                 selectedFolder={selectedFolder}
@@ -637,11 +638,16 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
                   isLiquid
                     ? "grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-10 px-5 border-b border-[var(--line)] bg-[var(--liquid-glass-bg-subtle)] text-[11px] text-[var(--ink-3)] tracking-wider font-semibold select-none shrink-0"
                     : isSheep
-                      ? "grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-10 px-6 border-b border-[var(--line)] bg-[var(--shade)] text-[11px] font-semibold text-[var(--ink-3)] tracking-wider select-none shrink-0"
+                      ? "sheep-columns grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-10 px-6 border-b border-[var(--line)] bg-[var(--shade)] text-[11px] font-semibold text-[var(--ink-3)] tracking-wider select-none shrink-0"
                       : "grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-9 px-6 border-b border-[var(--line)] text-[11px] font-semibold text-[var(--ink-3)] tracking-wider select-none shrink-0"
                 }
               >
-                <span className="text-center">#</span>
+                {isSheep ? (
+                  // 保持 portal 宿主独立，换主题时避免序号文本提前清空按钮。
+                  <span key="locate-slot" className="sheep-index-heading" ref={setLocateSlot} />
+                ) : (
+                  <span className="text-center">#</span>
+                )}
                 <span className="pl-1">{tr("歌曲", "TITLE")}</span>
                 <span>{tr("专辑", "ALBUM")}</span>
                 <span className="text-right">{tr("时长", "TIME")}</span>
@@ -678,6 +684,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
               />
             ) : (
               <TrackList
+                locateSlot={isSheep ? locateSlot : null}
                 tracks={sortedTracks}
                 inCard
                 onlineEntries={onlineEntries}

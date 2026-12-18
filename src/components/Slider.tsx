@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { SheepProgressFlower } from "./sheep/SheepArt";
 import { useStore } from "../store";
 
 export interface SliderProps {
@@ -222,18 +223,17 @@ export default function Slider({
           />
         ) : isSheep ? (
           <div
-            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full transition-[opacity,transform] duration-100 pointer-events-none group-hover:opacity-100"
+            className="absolute top-1/2 rounded-full transition-[opacity,transform] duration-100 pointer-events-none group-hover:opacity-100"
             style={{
               left: `${pct * 100}%`,
-              width: dragging ? 15 : 12,
-              height: dragging ? 15 : 12,
-              background: "var(--sheep-thumb-bg)",
-              border: "1.5px solid var(--sheep-thumb-ring)",
-              boxShadow: "0 2px 8px rgba(0,0,0,0.42), 0 0 10px var(--sheep-gold-soft)",
-              opacity: dragging ? 1 : showThumb === "always" ? 1 : 0.88,
+              width: 16,
+              height: 16,
+              opacity: dragging || showThumb === "always" ? 1 : 0.94,
               transform: `translate(-50%, -50%) scale(${dragging ? 1.18 : 1})`,
             }}
-          />
+          >
+            <SheepProgressFlower />
+          </div>
         ) : (
           <div
             className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-[var(--accent-strong)] shadow-[0_0_8px_rgba(0,0,0,0.5)] transition-[opacity,transform] duration-100"

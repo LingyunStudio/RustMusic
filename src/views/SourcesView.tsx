@@ -836,7 +836,7 @@ export default function SourcesView() {
       />
       {isLiquid ? (
         <div className="flex-1 min-h-0 flex flex-col pl-3 pr-2 pt-2 pb-[90px]">
-          <div className="liquid-panel flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="track-panel liquid-panel flex-1 min-h-0 flex flex-col overflow-hidden">
             {pageContent}
           </div>
         </div>

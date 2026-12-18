@@ -21,7 +21,7 @@ import type { ViewName } from "../types";
 import Logo from "./Logo";
 import SkinPicker from "./SkinPicker";
 import { SidebarPlaylists } from "./sidebar/SidebarPlaylists";
-import { SheepLogo, SheepSealStamp, SheepSidebarOrnament } from "./sheep/SheepArt";
+import { SheepLogo, SheepPlumBranch, SheepSidebarOrnament } from "./sheep/SheepArt";
 
 const NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
   { key: "library", zh: "资料库", en: "Library", icon: Library },
@@ -77,7 +77,7 @@ export default function Sidebar() {
                 : "w-[236px] shrink-0 flex flex-col px-4 pt-3 relative z-20 transition-[width] duration-200"
       }
     >
-      {isSheep && <SheepSidebarOrnament collapsed={sidebarCollapsed} theme={theme} />}
+      {isSheep && theme === "dark" && <SheepSidebarOrnament collapsed={sidebarCollapsed} />}
       {/* 品牌区 */}
       {sidebarCollapsed ? (
         <div className="flex flex-col items-center gap-2 pt-1 pb-4 relative z-10">
@@ -99,15 +99,14 @@ export default function Sidebar() {
           </button>
         </div>
       ) : isSheep ? (
-        <div className="sheep-brand-plaque relative z-10 flex items-center gap-2 px-2.5 py-2.5 mb-3.5 rounded-2xl">
-          <SheepLogo size={38} playing={playing} theme={theme} />
+        <div className="sheep-brand-plaque relative z-10 flex items-center gap-3 px-1.5 py-1 mb-5">
+          <SheepLogo size={52} playing={playing} theme={theme} />
           <div className="min-w-0 flex-1">
-            <div className="text-[14.5px] font-bold tracking-wide leading-tight text-[var(--ink)] whitespace-nowrap">
+            <div className="text-[17px] font-bold tracking-wide leading-tight text-[var(--ink)] whitespace-nowrap">
               RustMusic
             </div>
-            <div className="text-[10px] text-[var(--accent-strong)] tracking-[0.12em] mt-1 font-medium flex items-center gap-1.5 opacity-95 whitespace-nowrap">
-              <SheepSealStamp char="未" size="xs" />
-              <span className="sheep-serif">{tr("丁未 · 雅乐集", "LUNAR RAM")}</span>
+            <div className="text-[11px] text-[var(--accent-strong)] tracking-[0.18em] mt-1 font-medium flex items-center gap-1.5 opacity-95 whitespace-nowrap">
+              <span className="sheep-serif">{tr("丁未羊年", "Year of the Ram")}</span>
             </div>
           </div>
           <button
@@ -187,7 +186,7 @@ export default function Sidebar() {
 
       {/* 导航 + 播放列表（可滚动区） */}
       <div
-        className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-3 ${isLiquid ? "pr-0.5" : ""}`}
+        className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-3 ${isSheep ? "relative" : ""} ${isLiquid ? "pr-0.5" : ""}`}
       >
         <button
           type="button"
@@ -206,7 +205,7 @@ export default function Sidebar() {
             <>
               <span className="truncate">
                 {isSheep
-                  ? tr("寻曲 · 跨源快搜", "Seek melodies…")
+                  ? tr("跨源快搜", "Seek melodies…")
                   : tr("全库 / 在线快搜…", "Quick search…")}
               </span>
               <kbd className="ml-auto text-[10px] px-1.5 py-0.5 rounded bg-[var(--shade-strong)] text-[var(--ink-3)] font-mono shrink-0">
@@ -223,6 +222,7 @@ export default function Sidebar() {
             return (
               <button
                 key={key}
+                aria-current={active ? "page" : undefined}
                 title={
                   sidebarCollapsed
                     ? key === "liked" && likedCount > 0
@@ -337,14 +337,7 @@ export default function Sidebar() {
                   </span>
                 )}
                 {!sidebarCollapsed && isSheep && active && key !== "liked" && (
-                  <span
-                    className="ml-auto w-[5px] h-[5px] rotate-45 shrink-0"
-                    style={{
-                      background: "var(--accent-strong)",
-                      boxShadow: "0 0 8px var(--accent-soft)",
-                    }}
-                    aria-hidden="true"
-                  />
+                  <SheepPlumBranch className="ml-auto -mr-3 w-[70px] min-w-0" />
                 )}
                 {!sidebarCollapsed &&
                   key === "liked" &&
@@ -389,7 +382,7 @@ export default function Sidebar() {
             : isLiquid
               ? "shrink-0 flex flex-col justify-end pt-2 gap-2 border-t border-[var(--line)]"
               : isSheep
-                ? "shrink-0 relative z-10 flex flex-col justify-end pt-2.5 pb-[10px] gap-2 border-t border-[var(--line)]"
+                ? "sheep-sidebar-footer shrink-0 relative z-10 flex flex-col justify-end pt-2.5 pb-[10px] gap-2 border-t border-[var(--line)]"
                 : "shrink-0 flex flex-col justify-end pb-[10px] gap-2"
         }
       >
@@ -416,7 +409,7 @@ export default function Sidebar() {
           </div>
         )}
 
-        <div className={sidebarCollapsed ? "flex flex-col items-center gap-1.5" : "flex gap-2"}>
+        <div className={sidebarCollapsed ? "flex flex-col items-center gap-1.5" : isSheep ? "sheep-footer-actions flex gap-2" : "flex gap-2"}>
           <button
             onClick={() => setView("settings")}
             title={sidebarCollapsed ? tr("设置", "Settings") : undefined}

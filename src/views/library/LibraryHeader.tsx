@@ -1,5 +1,7 @@
 import type { RefObject } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Clock3,
   Disc3,
   FolderOpen,
@@ -18,7 +20,8 @@ import {
 } from "lucide-react";
 import { api } from "../../api";
 import type { SortKey } from "../../components/TrackList";
-import { SheepSealBadge } from "../../components/sheep/SheepArt";
+import { Select } from "../../components/Select";
+import { SheepHeaderScenic } from "../../components/sheep/SheepArt";
 import { useI18n } from "../../i18n";
 import type { PinnedFolder } from "../../types";
 import type { LibraryFolderNode } from "../../utils/libraryFolders";
@@ -66,36 +69,6 @@ const META: Record<
     zhSub: "本地目录歌单",
     enSub: "Local Folder Playlist",
     icon: FolderOpen,
-  },
-};
-
-const SHEEP_META: Record<
-  LibraryMode,
-  { zhSub: string; enSub: string; sealZh: string; sealEn: string }
-> = {
-  library: {
-    zhSub: "丁未岁藏 · 你的全部音乐",
-    enSub: "YEAR OF THE RAM · ALL YOUR MUSIC",
-    sealZh: "祥羊限定",
-    sealEn: "RAM EDITION",
-  },
-  liked: {
-    zhSub: "心仪清音 · 收藏的心动之歌",
-    enSub: "CURATED MELODIES · FAVORITES",
-    sealZh: "心藏佳音",
-    sealEn: "CURATED",
-  },
-  recent: {
-    zhSub: "余韵绕梁 · 刚刚听过的旋律",
-    enSub: "LINGERING ECHOES · RECENT",
-    sealZh: "岁音回响",
-    sealEn: "RECENT",
-  },
-  folder: {
-    zhSub: "本地目录歌单",
-    enSub: "LOCAL FOLDER PLAYLIST",
-    sealZh: "丁未目录",
-    sealEn: "FOLDER",
   },
 };
 
@@ -187,7 +160,6 @@ export function LibraryHeader({
 }) {
   const { tr } = useI18n();
   const meta = META[mode];
-  const sheepMeta = SHEEP_META[mode];
   const title =
     mode === "folder"
       ? activePinnedFolder?.name ?? tr("本地目录", "Local Folder")
@@ -195,40 +167,44 @@ export function LibraryHeader({
   const sub =
     mode === "folder"
       ? activePinnedFolder?.path ?? tr(meta.zhSub, meta.enSub)
-      : isSheep
-        ? tr(sheepMeta.zhSub, sheepMeta.enSub)
-        : tr(meta.zhSub, meta.enSub);
+      : tr(meta.zhSub, meta.enSub);
   const Icon = meta.icon;
+  const sorts = SORTS.filter(
+    (s) =>
+      (s.key !== "manual" || ((mode === "library" || mode === "liked") && !showGrid)) &&
+      (!showGrid || s.key !== "album")
+  ).map((s) => ({
+    value: s.key,
+    label: showGrid && s.key === "duration" ? tr("曲目数", "Tracks") : tr(s.zh, s.en),
+  }));
+  const SortArrow = dir === 1 ? ArrowUp : ArrowDown;
 
   return (
     <>
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0 anim-rise">
-          <div
-            className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink-3)] tracking-widest uppercase mb-1 min-w-0"
-            title={mode === "folder" ? activePinnedFolder?.path : undefined}
-          >
-            <Icon size={12} className="text-[var(--accent)] shrink-0" />
-            <span
-              className={
-                mode === "folder" ? "truncate normal-case tracking-normal font-medium" : ""
-              }
+      <div className={`flex items-center justify-between gap-4 ${isSheep ? "sheep-library-heading" : ""}`}>
+        <div className={isSheep ? "sheep-library-title min-w-0 anim-rise" : "min-w-0 anim-rise"}>
+          {(!isSheep || mode === "folder" || (mode === "library" && scan.active)) && (
+            <div
+              className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink-3)] tracking-widest uppercase mb-1 min-w-0"
+              title={mode === "folder" ? activePinnedFolder?.path : undefined}
             >
-              {sub}
-            </span>
-            {isSheep && (
-              <span className="ml-1 shrink-0 normal-case tracking-normal">
-                <SheepSealBadge zh={sheepMeta.sealZh} en={sheepMeta.sealEn} />
+              <Icon size={12} className="text-[var(--accent)] shrink-0" />
+              <span
+                className={
+                  mode === "folder" ? "truncate normal-case tracking-normal font-medium" : ""
+                }
+              >
+                {sub}
               </span>
-            )}
-            {mode === "library" && scan.active && (
-              <span className="text-[var(--accent)] tracking-normal flex items-center gap-1.5 ml-1 shrink-0">
-                · <LoaderSpin /> {tr("扫描中", "Scanning")}{" "}
-                {scan.total ? `${scan.done}/${scan.total}` : ""}
-              </span>
-            )}
-          </div>
-          <div className="flex items-baseline gap-3">
+              {mode === "library" && scan.active && (
+                <span className="text-[var(--accent)] tracking-normal flex items-center gap-1.5 ml-1 shrink-0">
+                  · <LoaderSpin /> {tr("扫描中", "Scanning")}{" "}
+                  {scan.total ? `${scan.done}/${scan.total}` : ""}
+                </span>
+              )}
+            </div>
+          )}
+          <div className={isSheep ? "sheep-heading-info" : "flex items-baseline gap-3"}>
             <h1
               className={`text-[28px] font-extrabold leading-none tracking-tight text-[var(--ink)] truncate ${
                 isSheep ? "sheep-display-title" : ""
@@ -236,6 +212,12 @@ export function LibraryHeader({
             >
               {title}
             </h1>
+            {isSheep && (
+              <span className="sheep-year-stamp" aria-hidden="true">
+                <span>丁</span>
+                <span>未</span>
+              </span>
+            )}
             <div className="flex items-center gap-2 text-[12px] text-[var(--ink-2)] shrink-0">
               <span className="tabular-nums">
                 {tr(
@@ -253,18 +235,15 @@ export function LibraryHeader({
           </div>
           {mode === "library" && !hasFolders && !scan.active && (
             <p className="text-[12px] text-[var(--ink-3)] mt-2">
-              {isSheep
-                ? tr(
-                    "添加音乐文件夹，或直接把音轨拖入曲匣，开启丁未雅乐之旅",
-                    "Add a music folder or drop tracks into the vault to begin",
-                  )
-                : tr(
-                    "添加音乐文件夹，或直接把文件 / 文件夹拖进窗口",
-                    "Add a music folder, or drag and drop audio files / folders here",
-                  )}
+              {tr(
+                "添加音乐文件夹，或直接把文件 / 文件夹拖进窗口",
+                "Add a music folder, or drag and drop audio files / folders here",
+              )}
             </p>
           )}
         </div>
+
+        {isSheep && <SheepHeaderScenic />}
 
         {/* 资料库右上角：歌曲/专辑/艺术家视图切换 + 目录分类折叠开关 */}
         {mode === "library" && (
@@ -442,36 +421,47 @@ export function LibraryHeader({
           </>
         )}
 
-        {/* 排序标签 */}
-        <div className="flex items-center gap-1 flex-wrap">
+        {/* 窄窗下与排序标签共用选项，给搜索框留出空间。 */}
+        {isSheep && (
+          <div className="sheep-sort-menu">
+            <Select
+              value={sorts.some((s) => s.value === sortKey) ? sortKey : "title"}
+              options={sorts}
+              onChange={onSort}
+            />
+            {sortKey !== "manual" && (
+              <button
+                type="button"
+                className="btn-ghost w-7 h-8"
+                title={dir === 1 ? tr("改为降序", "Sort descending") : tr("改为升序", "Sort ascending")}
+                onClick={() => onSort(sortKey)}
+              >
+                <SortArrow size={14} />
+              </button>
+            )}
+          </div>
+        )}
+        <div className={`flex items-center gap-1 flex-wrap ${isSheep ? "sheep-sort-chips" : ""}`}>
           <span className="text-[11px] text-[var(--ink-3)] mr-0.5 shrink-0">
             {tr("排序", "Sort")}
           </span>
-          {SORTS.filter(
-            (s) =>
-              (s.key !== "manual" || ((mode === "library" || mode === "liked") && !showGrid)) &&
-              (!showGrid ||
-                s.key === "added" ||
-                s.key === "title" ||
-                s.key === "artist" ||
-                s.key === "duration"),
-          ).map((s) => (
+          {sorts.map(({ value, label }) => (
             <button
-              key={s.key}
-              onClick={() => onSort(s.key)}
+              key={value}
+              onClick={() => onSort(value)}
               className={`chip shrink-0 !px-2.5 !py-1 !text-[11.5px] ${
                 isSkeuo
-                  ? sortKey === s.key
+                  ? sortKey === value
                     ? "active"
                     : ""
-                  : sortKey === s.key
+                  : sortKey === value
                     ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
                     : "text-[var(--ink-3)] hover:text-[var(--ink-2)] hover:bg-[var(--shade-hover)]"
               }`}
             >
-              {s.key === "manual" && <MoveVertical size={11} className="mr-0.5 -ml-0.5 inline" />}
-              {showGrid && s.key === "duration" ? tr("曲目数", "Tracks") : tr(s.zh, s.en)}
-              {sortKey === s.key && s.key !== "manual" && (
+              {value === "manual" && <MoveVertical size={11} className="mr-0.5 -ml-0.5 inline" />}
+              {label}
+              {sortKey === value && value !== "manual" && (
                 <span className="ml-0.5">{dir === 1 ? "↑" : "↓"}</span>
               )}
             </button>
@@ -496,7 +486,7 @@ export function LibraryHeader({
             onChange={(e) => setSearch(e.target.value)}
             placeholder={
               isSheep
-                ? tr("寻曲、专辑或乐人… (Ctrl+F)", "Seek tracks, albums… (Ctrl+F)")
+                ? tr("搜索歌曲、专辑或歌手 (Ctrl+F)", "Tracks, albums, artists (Ctrl+F)")
                 : tr("搜索歌曲、专辑… (Ctrl+F)", "Search tracks, albums… (Ctrl+F)")
             }
             className={

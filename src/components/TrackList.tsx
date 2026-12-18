@@ -1,4 +1,5 @@
-import { Play } from "lucide-react";
+import { createPortal } from "react-dom";
+import { LocateFixed, Play } from "lucide-react";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useDragList } from "../hooks/useDragList";
 import { useLocatePill } from "../hooks/useLocatePill";
@@ -27,6 +28,8 @@ interface TrackListProps {
     | { type: "local"; t: TrackMeta }
     | { type: "online"; e: PlaylistEntryMeta }
   )[];
+  /** 有表头时，将定位按钮放进序号栏，以免覆盖曲目操作。 */
+  locateSlot?: HTMLElement | null;
   inCard?: boolean;
   emptyHint?: string;
   emptyAction?: { label: string; onClick: () => void };
@@ -78,6 +81,7 @@ export default function TrackList({
   onlineEntries = [],
   mergedRows,
   inCard,
+  locateSlot,
   emptyHint,
   emptyAction,
   dragSortable,
@@ -361,11 +365,26 @@ export default function TrackList({
             </>
           )}
         </div>
-        <LocateCurrentPill
-          show={pill.show}
-          onClick={pill.locate}
-          className={`absolute ${inCard ? "bottom-[98px]" : "bottom-[70px]"} left-1/2 -translate-x-1/2`}
-        />
+        {locateSlot ? (
+          pill.show && createPortal(
+            <button
+              type="button"
+              className="sheep-locate"
+              title={tr("定位到正在播放", "Locate Playing")}
+              aria-label={tr("定位到正在播放", "Locate Playing")}
+              onClick={pill.locate}
+            >
+              <LocateFixed size={16} />
+            </button>,
+            locateSlot,
+          )
+        ) : (
+          <LocateCurrentPill
+            show={pill.show}
+            onClick={pill.locate}
+            className={`absolute ${inCard ? "bottom-[98px]" : "bottom-[70px]"} left-1/2 -translate-x-1/2`}
+          />
+        )}
       </div>
 
       <TrackContextMenus

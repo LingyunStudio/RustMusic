@@ -39,6 +39,13 @@ export function AppearanceLyricsSection({
   const setTheme = useStore((s) => s.setTheme);
   const setUiTheme = useStore((s) => s.setUiTheme);
   const accent = useStore((s) => s.accent);
+  const accents = isSheep
+    ? ACCENTS.map((color) =>
+        color.key === "amber"
+          ? { ...color, label: "主题色", labelEn: "Theme color", base: "var(--sheep-jade)", strong: "var(--sheep-jade-bright)" }
+          : color
+      )
+    : ACCENTS;
   const setAccent = useStore((s) => s.setAccent);
   const desktopLyricsOn = useStore((s) => s.desktopLyricsOn);
   const desktopLyricsLock = useStore((s) => s.desktopLyricsLock);
@@ -105,19 +112,19 @@ export function AppearanceLyricsSection({
                 <div className="text-[12.5px] font-semibold text-[var(--ink)] flex items-center gap-2">
                   <span className="sheep-serif">
                     {theme === "light"
-                      ? tr("当前境韵：云宣朱漆 · 宋瓷描金", "Active Realm: Imperial Cinnabar & Xuan Silk")
-                      : tr("当前境韵：玄夜星羊 · 玄玉描金", "Active Realm: Celestial Obsidian & Celadon Jade")}
+                      ? tr("朱梅迎春", "Vermilion Blossom")
+                      : tr("青玉踏月", "Moonlit Jade")}
                   </span>
                 </div>
                 <div className="text-[11px] text-[var(--ink-2)] mt-0.5 leading-snug">
                   {theme === "light"
                     ? tr(
-                        "暗菱朱漆侧栏、现代金箔梅韵瑞羊与飘落梅瓣流金动效",
-                        "Cinnabar silk-lattice sidebar, gold-foil ram & drifting plum petals"
+                        "剪纸瑞羊，牡丹缠枝，山间红梅初绽。",
+                        "A paper-cut ram among peonies and plum blossoms."
                       )
                     : tr(
-                        "玄玉星穹漆匣、流光青玉灵羊与十二地支星仪实时律动",
-                        "Obsidian lacquer panels, celadon spirit ram & live FFT astrolabe"
+                        "青玉瑞羊，金丝勾莲，踏浪逐月。",
+                        "A jade ram with gilt lotus motifs above moonlit waves."
                       )}
                 </div>
               </div>
@@ -126,7 +133,7 @@ export function AppearanceLyricsSection({
                 onClick={() => setTheme(theme === "light" ? "dark" : "light")}
                 className="btn-secondary !py-1 !px-2.5 !text-[11px] shrink-0 whitespace-nowrap"
               >
-                {theme === "light" ? tr("赏玄夜", "Dark Realm") : tr("赏云宣", "Light Realm")}
+                {theme === "light" ? tr("切换深色", "Dark mode") : tr("切换浅色", "Light mode")}
               </button>
             </div>
           )}
@@ -169,7 +176,7 @@ export function AppearanceLyricsSection({
               {tr("强调色", "Accent Color")}
             </span>
             <div className="flex items-center gap-2 flex-wrap">
-              {ACCENTS.map((a) => (
+              {accents.map((a) => (
                 <button
                   key={a.key}
                   onClick={() => setAccent(a.key)}
