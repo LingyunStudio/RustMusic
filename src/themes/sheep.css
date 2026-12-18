@@ -722,6 +722,9 @@ html[data-ui="sheep"] .sheep-glint:nth-of-type(3) {
 html[data-ui="sheep"] [data-stage-motion="paused"] :is(.sheep-stage-ram, .sheep-glint, .sheep-orbit-spin) {
   animation-play-state: paused;
 }
+html[data-ui="sheep"] [data-stage-motion="idle"] .sheep-orbit-spin {
+  animation-play-state: paused;
+}
 
 html[data-ui="sheep"] .sheep-stage-landscape {
   position: absolute;
@@ -884,8 +887,11 @@ html[data-ui="sheep"] .sheep-player-bar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-ui="sheep"] .sheep-glint { display: none; }
-  html[data-ui="sheep"] :is(.sheep-stage-ram, .sheep-orbit-spin, .sheep-disc-spin, .sheep-slider-shimmer),
+  /* Windows 关闭系统动画时保留播放器自身的律动开关，减缓装饰运动。 */
+  html[data-ui="sheep"] [data-stage-motion] .sheep-stage-ram { animation-duration: 8s; }
+  html[data-ui="sheep"] [data-stage-motion] .sheep-disc-spin { animation-duration: 40s; }
+  html[data-ui="sheep"] [data-stage-motion] .sheep-orbit-spin { animation-duration: 96s; }
+  html[data-ui="sheep"] .sheep-slider-shimmer,
   html[data-ui="sheep"] .sheep-play-btn.playing::before,
   html[data-ui="sheep"] .sheep-play-btn.playing::after {
     animation: none;

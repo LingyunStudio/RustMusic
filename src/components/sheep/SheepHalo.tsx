@@ -1,25 +1,30 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getFxFrame, onFxFrame, setFxWanted } from "../../fx";
 import { useStore } from "../../store";
 import { createStageClock, type StageClock } from "./stageMotion";
 
-const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-const motionAllowed = () => !document.hidden && !reduced.matches;
-function watchMotion(notify: () => void) {
+const MOTION_KEY = "rustmusic.sheepStageMotion";
+const visible = () => !document.hidden;
+function watchVisibility(notify: () => void) {
   document.addEventListener("visibilitychange", notify);
-  reduced.addEventListener("change", notify);
-  return () => {
-    document.removeEventListener("visibilitychange", notify);
-    reduced.removeEventListener("change", notify);
-  };
+  return () => document.removeEventListener("visibilitychange", notify);
 }
 
-export function useStageMotion(playing: boolean) {
+export function useStageMotion(hasTrack: boolean, playing: boolean) {
   const clock = useMemo(createStageClock, []);
-  const running = useSyncExternalStore(watchMotion, motionAllowed) && playing;
-  const audio = useStore(s => s.fxAudio);
+  const [enabled, setEnabled] = useState(() => {
+    try { return localStorage.getItem(MOTION_KEY) !== "0"; }
+    catch { return true; }
+  });
+  const toggleMotion = () => {
+    setEnabled(!enabled);
+    try { localStorage.setItem(MOTION_KEY, enabled ? "0" : "1"); }
+    catch { /* 无法持久化时本次仍生效 */ }
+  };
+  const active = useSyncExternalStore(watchVisibility, visible) && enabled && hasTrack;
+  const audio = useStore(s => s.fxAudio) && playing;
   useEffect(() => {
-    if (!running) return;
+    if (!active) return;
     clock.resetTime();
     if (audio) setFxWanted(true, "sheep-np");
     const unsubscribe = audio ? onFxFrame(() => {
@@ -27,12 +32,12 @@ export function useStageMotion(playing: boolean) {
     }) : null;
     let last = 0;
     let raf = 0;
+    const fps = playing ? 30 : 12;
     const loop = (now: number) => {
-      if (!motionAllowed()) return;
-      if (!last || now - last >= 1000 / 30 - 0.8) {
+      if (!document.hidden && (!last || now - last >= 1000 / fps - 0.8)) {
         last = now;
         const live = audio ? getFxFrame() : null;
-        clock.tick(now, live && live.age < 500 && live.frame.bands.length ? live.frame : null);
+        clock.tick(now, live && live.age < 500 && live.frame.bands.length ? live.frame : null, playing);
       }
       raf = requestAnimationFrame(loop);
     };
@@ -42,8 +47,8 @@ export function useStageMotion(playing: boolean) {
       unsubscribe?.();
       if (audio) setFxWanted(false, "sheep-np");
     };
-  }, [audio, clock, running]);
-  return { clock, running };
+  }, [active, audio, clock, playing]);
+  return { clock, enabled, toggleMotion, active, running: active && playing };
 }
 
 const TAU = Math.PI * 2;
@@ -72,7 +77,9 @@ export default function SheepHalo({ clock, isLight }: { clock: StageClock; isLig
     ctx.lineCap = "round";
     let orbit = 0;
 
-    return clock.subscribe(({ time, dt, bands, pulse, energy }) => {
+    return clock.subscribe(({ time, dt, bands, pulse, energy, playing }) => {
+      if (!playing && dt > 0) return;
+      if (!playing) levels.fill(0.1);
       ctx.clearRect(-205, -205, 410, 410);
       ctx.fillStyle = wash;
       ctx.globalAlpha = 0.13 + energy * 0.28 + pulse * 0.32;

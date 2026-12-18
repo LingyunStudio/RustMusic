@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createStageClock } from "../src/components/sheep/stageMotion.ts";
 
-test("星仪和山水使用同一时钟，暂停或隐藏后恢复不快进", () => {
+test("星仪和山水使用同一时钟，隐藏后恢复不快进", () => {
   const clock = createStageClock();
   const times = [];
   const off = clock.subscribe(f => times.push(f.time));
@@ -14,6 +14,26 @@ test("星仪和山水使用同一时钟，暂停或隐藏后恢复不快进", ()
   off();
   clock.tick(80180, null);
   assert.equal(times.length, 4);
+});
+
+test("暂停时山水慢行，清除节拍，重新播放不快进", () => {
+  const clock = createStageClock();
+  let frame;
+  clock.subscribe(f => { frame = { ...f }; });
+  clock.beat();
+  clock.tick(100, { level: 1, bands: [1], beat: true });
+  assert.equal(frame.pulse, 1);
+  clock.resetTime();
+  clock.tick(200, null, false);
+  clock.tick(283, null, false);
+  assert.equal(frame.playing, false);
+  assert.equal(frame.pulse, 0);
+  assert.equal(frame.energy, 0);
+  assert.ok(frame.time > 0.04 && frame.time < 0.05);
+  const time = frame.time;
+  clock.resetTime();
+  clock.tick(5000, null);
+  assert.equal(frame.time, time);
 });
 
 test("两次绘制之间的节拍可触发光纹，短时间连击不会闪烁", () => {

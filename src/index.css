@@ -104,8 +104,8 @@ html[data-np-open="on"] .sheep-ambient-anim {
   .marquee-inner,
   .skeuo-vinyl-spin,
   .sheep-ambient-anim,
-  .sheep-orbit-spin,
-  .sheep-disc-spin,
+  .sheep-orbit-spin:not([data-stage-motion] *),
+  .sheep-disc-spin:not([data-stage-motion] *),
   .sheep-play-btn::before,
   .sheep-slider-shimmer {
     animation: none !important;

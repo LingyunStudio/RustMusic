@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { ChevronDown, Heart, Maximize2, Mic2, Minimize2 } from "lucide-react";
+import { ChevronDown, Heart, Maximize2, Mic2, Minimize2, Sparkles } from "lucide-react";
 import { formatLyricSource } from "../../i18n";
 import SyncedLyrics from "../SyncedLyrics";
 import CoverImg from "../CoverImg";
@@ -47,7 +47,7 @@ export default function NowPlayingSheep() {
     platformBadge,
   } = useNowPlayingController();
 
-  const { clock, running } = useStageMotion(playing && !!current);
+  const { clock, active, running, enabled, toggleMotion } = useStageMotion(!!current, playing);
   const isLight = theme === "light";
   const adaptive = palette.length >= 1 ? lyricAdaptiveColors(palette, theme) : null;
   const lyricVars = (adaptive?.vars ?? {}) as React.CSSProperties;
@@ -60,7 +60,7 @@ export default function NowPlayingSheep() {
 
   return (
     <div
-      data-stage-motion={running ? "running" : "paused"}
+      data-stage-motion={!active ? "paused" : running ? "running" : "idle"}
       className="absolute inset-0 z-40 anim-np overflow-hidden select-none flex flex-col transition-colors duration-700"
       style={{
         background: hasDynamicBg ? adaptive.baseBg : "var(--bg)",
@@ -142,6 +142,16 @@ export default function NowPlayingSheep() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="btn-ghost w-9 h-9 !rounded-full glass"
+            aria-label={tr("播放页动效", "Player animation")}
+            aria-pressed={enabled}
+            title={enabled ? tr("关闭播放页动效", "Disable player animation") : tr("开启播放页动效", "Enable player animation")}
+            onClick={toggleMotion}
+          >
+            <Sparkles size={17} className={enabled ? "text-[var(--accent)]" : "opacity-45"} />
+          </button>
           <button
             className="btn-ghost w-9 h-9 !rounded-full glass"
             onClick={() => toggleFullscreen()}

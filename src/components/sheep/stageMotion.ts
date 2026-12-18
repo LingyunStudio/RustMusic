@@ -1,6 +1,7 @@
 import type { SpectrumFrame } from "../../fx";
 
 export interface StageFrame {
+  playing: boolean;
   time: number;
   dt: number;
   energy: number;
@@ -10,10 +11,10 @@ export interface StageFrame {
 
 type Paint = (frame: StageFrame) => void;
 
-/** 两张现有画布共用播放时间，暂停和托盘隐藏时不累计时间。 */
+/** 共用播放时钟。暂停时山水慢行，隐藏时停止计时。 */
 export function createStageClock() {
   const quiet: number[] = [];
-  const frame: StageFrame = { time: 0, dt: 0, energy: 0, pulse: 0, bands: quiet };
+  const frame: StageFrame = { playing: false, time: 0, dt: 0, energy: 0, pulse: 0, bands: quiet };
   const painters = new Set<Paint>();
   let last = 0;
   let beatPending = false;
@@ -29,10 +30,19 @@ export function createStageClock() {
       last = 0;
       beatPending = false;
     },
-    tick(now: number, audio: SpectrumFrame | null) {
-      frame.dt = last ? Math.min(0.066, (now - last) / 1000) : 0;
+    tick(now: number, audio: SpectrumFrame | null, playing = true) {
+      frame.playing = playing;
+      frame.dt = last ? Math.min(0.066, (now - last) / 1000 * (playing ? 1 : 0.55)) : 0;
       last = now;
       frame.time += frame.dt;
+      if (!playing) {
+        frame.bands = quiet;
+        frame.energy = frame.pulse = 0;
+        previousBeat = -1;
+        beatPending = false;
+        for (const paint of painters) paint(frame);
+        return;
+      }
       frame.bands = audio?.bands ?? quiet;
       const energy = audio?.level ?? (0.32 + 0.16 * Math.sin(frame.time * 2.5));
       frame.energy += (energy - frame.energy) * (1 - Math.exp(-frame.dt * 9));
