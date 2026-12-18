@@ -118,7 +118,10 @@ export default function NowPlayingSheep() {
             title={enabled ? tr("关闭播放页动效", "Disable player animation") : tr("开启播放页动效", "Enable player animation")}
             onClick={toggleMotion}
           >
-            <Sparkles size={17} className={enabled ? "text-[var(--accent)]" : "opacity-45"} />
+            <Sparkles
+              size={17}
+              className={!enabled ? "opacity-45" : isLight ? "text-[var(--accent)]" : "text-[var(--sheep-jade)]"}
+            />
           </button>
           <button
             className="btn-ghost w-9 h-9 !rounded-full glass"
