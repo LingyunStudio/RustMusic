@@ -19,6 +19,7 @@ import type {
 
 // 请求号在发出 IPC 前分配，慢请求和乱序到达的命令均不能抢占后一次点击。
 let playRequestId = Math.floor(performance.timeOrigin * 1000);
+let preloadRevision = playRequestId;
 export const currentPlayRequestId = () => playRequestId;
 function invokePlay(command: string, args: Record<string, unknown>) {
   return invoke<void>(command, { ...args, requestId: ++playRequestId });
@@ -80,6 +81,8 @@ export const api = {
   listPlaylists: () => invoke<Playlist[]>("list_playlists"),
   getPlaylistEntries: (playlistId: number) =>
     invoke<import("./types").PlaylistEntryMeta[]>("get_playlist_entries", { playlistId }),
+  saveQueuePlaylist: (name: string, rows: (number | { kind: string; rid: string; title: string })[]) =>
+    invoke<number>("save_queue_playlist", { name, rows }),
   createPlaylist: (name: string) => invoke<number>("create_playlist", { name }),
   deletePlaylist: (id: number) => invoke<void>("delete_playlist", { id }),
   deletePlaylists: (ids: number[]) => invoke<void>("delete_playlists", { ids }),
@@ -593,8 +596,10 @@ export const api = {
       album?: string;
       cover?: string;
       durationMs?: number;
-    } | null
-  ) => invoke<void>("engine_preload_next", { item }),
+    } | null,
+    seq: number,
+    queueIndex: number | null,
+  ) => invoke<void>("engine_preload_next", { item, seq, queueIndex, revision: ++preloadRevision }),
   /** 整包推送同步歌词行（歌词加载/切歌时一次）；行推进由 Rust monitor
    *  按播放位置自动完成——挂起期间前端停摆也能继续更新 */
   dlyricsTaskbarSetLines: (lines: { timeMs: number; text: string }[]) =>

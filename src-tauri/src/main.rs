@@ -443,6 +443,7 @@ fn main() {
             commands::list_playlists,
             commands::get_playlist_entries,
             commands::create_playlist,
+            commands::save_queue_playlist,
             commands::delete_playlist,
             commands::delete_playlists,
             commands::rename_playlist,

@@ -45,6 +45,8 @@ impl Drop for BusyGuard<'_> {
 #[derive(Clone, Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preload_index: Option<usize>,
     pub id: Option<i64>,
     /// "track"（本地曲目）| "url"（自定义在线音源）| "netease"（网易云在线曲库）
     pub kind: String,
@@ -136,6 +138,13 @@ impl PlayIntent {
     }
 }
 
+#[derive(Default)]
+struct PreloadPlan {
+    revision: u64,
+    seq: u64,
+    track: Option<TrackInfo>,
+}
+
 pub struct Engine {
     /// 独占持有 `MixerDeviceSink` 的宿主线程（切设备/重建时干净 Drop 旧流，零泄漏）
     out: OutputHost,
@@ -160,7 +169,7 @@ pub struct Engine {
     pub current: Arc<RwLock<Option<TrackInfo>>>,
     /// 自然播完后直接续播的预载下一曲（仅本库曲目可预载；前端规划，
     /// monitor 在播完判定时取出起播，无需唤醒前端做切歌决策）
-    preload: RwLock<Option<TrackInfo>>,
+    preload: Mutex<PreloadPlan>,
     volume: Arc<AtomicU32>,
     speed: Arc<AtomicU32>,
     /// 传给 rodio Player / WASAPI 线性重采样器的采样率倍速：
@@ -253,7 +262,7 @@ impl Engine {
             rebuilding: Arc::new(AtomicU32::new(0)),
             switching: Arc::new(AtomicU32::new(0)),
             current: Arc::new(RwLock::new(None)),
-            preload: RwLock::new(None),
+            preload: Mutex::new(PreloadPlan::default()),
             volume: Arc::new(AtomicU32::new(volume.to_bits())),
             speed: Arc::new(AtomicU32::new(speed.to_bits())),
             varispeed: Arc::new(AtomicU32::new(init_varispeed.to_bits())),
@@ -299,7 +308,8 @@ impl Engine {
         result
     }
 
-    pub fn play_file(&self, info: TrackInfo) -> Result<(), String> {
+    pub fn play_file(&self, mut info: TrackInfo) -> Result<(), String> {
+        info.preload_index = None;
         let _tx = self.transition_mu.lock();
         self.intent.lock().cancel();
         self.start_file_locked(info)
@@ -447,16 +457,35 @@ impl Engine {
         Ok(())
     }
 
-    /// 设置"自然播完后直接续播"的预载下一曲（None = 清除，走前端编排路径）。
-    /// 仅覆盖引擎可直接起播的本地曲目；在线曲目取链需要前端（登录态+网络），
-    /// 保持原唤醒编排路径
-    pub fn set_preload(&self, info: Option<TrackInfo>) {
-        *self.preload.write() = info;
+    // 预载解析可能乱序返回，且同一首歌能在队列中出现多次。
+    pub fn set_preload(&self, revision: u64, seq: u64, track: Option<TrackInfo>) {
+        let mut plan = self.preload.lock();
+        if revision > plan.revision && seq == self.play_seq.load(Ordering::Relaxed) {
+            *plan = PreloadPlan { revision, seq, track };
+        }
     }
 
-    /// 自然播完时取出预载曲（一次性）
-    pub fn take_preload(&self) -> Option<TrackInfo> {
-        self.preload.write().take()
+    pub fn take_preload(&self) -> Option<(u64, TrackInfo)> {
+        let mut plan = self.preload.lock();
+        let track = plan.track.take()?;
+        Some((plan.revision, track))
+    }
+
+    pub fn play_preloaded(&self, revision: u64, info: TrackInfo) -> Result<(), String> {
+        let _tx = self.transition_mu.lock();
+        {
+            let plan = self.preload.lock();
+            let mut intent = self.intent.lock();
+            if intent.pending || self.stopped.load(Ordering::Relaxed)
+                || plan.seq != self.play_seq.load(Ordering::Relaxed) {
+                return Err(SUPERSEDED.into());
+            }
+            if plan.revision != revision {
+                return Err("preload changed".into());
+            }
+            intent.cancel();
+        }
+        self.start_file_locked(info)
     }
 
     pub fn pause(&self) {
@@ -528,7 +557,7 @@ impl Engine {
 
     pub fn stop(&self) {
         self.intent.lock().cancel();
-        self.preload.write().take();
+        self.preload.lock().track.take();
         // 先置 stopped 并取消流式阻塞读取器，确保即便 play_file 正在等待流式缓冲也能立刻退出
         self.stopped.store(true, Ordering::Relaxed);
         self.user_paused.store(false, Ordering::Relaxed);

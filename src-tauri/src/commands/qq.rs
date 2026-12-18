@@ -101,6 +101,7 @@ fn qq_play_task(app: &AppHandle, request_id: u64, track: QqPlayReq) -> Result<()
         })
     };
     let info = TrackInfo {
+        preload_index: None,
         id: None,
         kind: "qq".into(),
         path: String::new(),

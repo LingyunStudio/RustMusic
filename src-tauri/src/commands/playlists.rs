@@ -456,6 +456,77 @@ pub struct OnlinePlaylistBatchItem {
     pub vip: bool,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum QueueRow {
+    Local(i64),
+    Online(OnlinePlaylistBatchItem),
+}
+
+#[tauri::command]
+pub async fn save_queue_playlist(
+    state: State<'_, AppState>,
+    name: String,
+    rows: Vec<QueueRow>,
+) -> Result<usize, String> {
+    save_queue(&state.db.lock(), name.trim(), &rows)
+}
+
+// 新建和写入共用一次事务。遵守歌单原有唯一约束，按首次出现顺序保留。
+fn save_queue(conn: &rusqlite::Connection, name: &str, rows: &[QueueRow]) -> Result<usize, String> {
+    if name.is_empty() {
+        return Err(crate::i18n::pick("播放列表名称不能为空", "Playlist name cannot be empty").into());
+    }
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let pid = db::create_playlist(&tx, name)?;
+    let mut added = 0usize;
+    for row in rows {
+        let pos = (added + 1) as i64;
+        let result = match row {
+            QueueRow::Local(id) => tx.execute(
+                "INSERT INTO playlist_tracks(playlist_id,track_id,position)
+                 SELECT ?1,id,?2 FROM tracks WHERE id=?3 ON CONFLICT DO NOTHING",
+                rusqlite::params![pid, pos, id],
+            ),
+            QueueRow::Online(row) => {
+                db::upsert_online_track(
+                    &tx, &row.kind, &row.rid, &row.title, &row.artist, &row.album,
+                    &row.cover, row.duration_ms, &row.media_mid, row.vip,
+                );
+                tx.execute(
+                    "INSERT INTO playlist_tracks(playlist_id,track_id,position,kind,online_id)
+                     SELECT ?1,0,?2,kind,rid FROM online_tracks WHERE kind=?3 AND rid=?4
+                     ON CONFLICT DO NOTHING",
+                    rusqlite::params![pid, pos, row.kind, row.rid],
+                )
+            }
+        };
+        added += result.map_err(|e| e.to_string())?;
+    }
+    if added == 0 {
+        return Err(crate::i18n::pick("没有可保存的歌曲", "No tracks to save").into());
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(added)
+}
+
+#[test]
+fn mixed_queue_preserves_first_occurrence_and_rolls_back_empty_playlist() {
+    let conn = db::init(std::path::Path::new(":memory:")).unwrap();
+    conn.execute("INSERT INTO tracks(path) VALUES('a'),('c')", []).unwrap();
+    let rows = serde_json::from_value::<Vec<QueueRow>>(serde_json::json!([
+        1, {"kind":"qq", "rid":"b", "title":"B"}, 1, 2
+    ])).unwrap();
+    assert_eq!(save_queue(&conn, "ok", &rows).unwrap(), 3);
+    let ids: String = conn.query_row(
+        "SELECT group_concat(track_id) FROM (SELECT track_id FROM playlist_tracks ORDER BY position)",
+        [], |r| r.get(0),
+    ).unwrap();
+    assert_eq!(ids, "1,0,2");
+    assert!(save_queue(&conn, "missing", &[QueueRow::Local(999)]).is_err());
+    assert_eq!(db::list_playlists(&conn).len(), 1);
+}
+
 /// 单事务批量添加在线曲目到播放列表（替代前端逐首串行 IPC + N 次全表刷新）
 #[tauri::command]
 pub async fn add_online_tracks_to_playlist(

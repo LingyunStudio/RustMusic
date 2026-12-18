@@ -395,6 +395,7 @@ fn bilibili_play_task(app: &AppHandle, request_id: u64, track: BiliPlayReq) -> R
     // 字幕与音频并行预取：开播时歌词缓存已就绪
     crate::bilibili::spawn_lyric_warmup(track.rid.clone());
     let info = TrackInfo {
+        preload_index: None,
         id: None,
         kind: "bilibili".into(),
         path: String::new(),

@@ -179,6 +179,7 @@ fn kugou_play_task(app: &AppHandle, request_id: u64, track: KgPlayReq) -> Result
         cover
     };
     let info = TrackInfo {
+        preload_index: None,
         id: None,
         kind: "kugou".into(),
         path: String::new(),

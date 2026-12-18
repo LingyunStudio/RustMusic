@@ -162,7 +162,7 @@ pub(crate) fn monitor(app: AppHandle) {
             // 预载下一曲（本库曲目）：引擎直接起播，挂起期间也无缝连续，
             // 前端通过 player://state 事件同步（start() 内部发出）。
             // 预载缺失/起播失败 → 原有编排路径：唤醒前端做切歌决策
-            if let Some(info) = eng.take_preload() {
+            if let Some((revision, info)) = eng.take_preload() {
                 let preload_id = info.id;
                 let preload_kind = info.kind.clone();
                 let preload_online_rid = match info.kind.as_str() {
@@ -177,7 +177,7 @@ pub(crate) fn monitor(app: AppHandle) {
                 let preload_album = info.album.clone();
                 let preload_cover = info.cover.clone();
                 let preload_dur_ms = info.duration_ms;
-                match eng.play_file(info) {
+                match eng.play_preloaded(revision, info) {
                     Ok(()) => {
                         // 补记播放统计并同步加载本地或已缓存的在线歌词到任务栏与桌面歌词（主窗挂起时也不丢词）
                         let loaded_lyrics = if let Some(tid) = preload_id {
@@ -245,6 +245,7 @@ pub(crate) fn monitor(app: AppHandle) {
                             let _ = app.emit_to("desktop-lyrics", "dlyrics://state", merged);
                         }
                     }
+                    Err(e) if e == crate::engine::SUPERSEDED => {}
                     Err(e) => {
                         eprintln!("[monitor] 预载续播失败: {e} → 回落前端编排");
                         emit_to_frontend(&app, "player://ended", serde_json::json!({}), true);

@@ -336,6 +336,7 @@ pub fn resolve_with_cookies(
     let (audio_url, quality) = fetch_audio(&bvid, cid, cookies)?;
 
     let info = TrackInfo {
+        preload_index: None,
         id: None,
         kind: "bilibili".into(),
         path: String::new(),

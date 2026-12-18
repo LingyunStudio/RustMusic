@@ -122,6 +122,9 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
   },
 
   removeQueueItem(i) {
+    const before = get();
+    if (!before.queue[i]) return;
+    const removedCurrent = i === before.qIndex;
     set((s) => {
       const q = s.queue.filter((_, idx) => idx !== i);
       let qIndex = s.qIndex;
@@ -129,7 +132,11 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
       if (i > s.qIndex && i <= s.qIndex + s.upNextCount) {
         upNextCount = Math.max(0, upNextCount - 1);
       }
-      if (i <= s.qIndex) qIndex = Math.max(-1, qIndex - 1);
+      if (i < s.qIndex) qIndex--;
+      if (removedCurrent) {
+        qIndex = q.length ? Math.min(i, q.length - 1) : -1;
+        upNextCount = Math.max(0, upNextCount - 1);
+      }
       const history = s.history
         .filter((h) => h !== i)
         .map((h) => (h > i ? h - 1 : h));
@@ -140,6 +147,16 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
         : [];
       return { queue: q, qIndex, upNextCount, history, shuffleOrder };
     });
+    if (removedCurrent) {
+      const { qIndex, queue } = get();
+      if (queue.length && before.playing) {
+        get().playQueueIndex(qIndex);
+      } else {
+        clearColdRestoredSession();
+        set({ current: null, playing: false, playingSourceId: null, pos: 0, dur: 0 });
+        void api.stop().catch(() => {});
+      }
+    }
   },
 
   reorderQueue(from, to) {
@@ -182,17 +199,15 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
     const clean = name.trim();
     const st = get();
     if (!clean || !st.queue.length) return;
-    const pid = await st.createPlaylist(clean);
-    if (pid < 0) return;
-    const localIds: number[] = [];
-    const onlineRows: Parameters<Store["addOnlineTracksToPlaylist"]>[1] = [];
+    type OnlineRow = Parameters<Store["addOnlineTracksToPlaylist"]>[1][number];
+    const rows: (number | OnlineRow)[] = [];
     for (const item of st.queue) {
       if (item.kind === "track") {
-        localIds.push(item.id);
+        rows.push(item.id);
       } else if (item.kind === "netease") {
         const t = st.neteaseCache[item.id];
         if (t) {
-          onlineRows.push({
+          rows.push({
             kind: "netease",
             id: t.id,
             name: t.name,
@@ -206,7 +221,7 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
       } else if (item.kind === "qq") {
         const t = st.qqCache[item.id];
         if (t) {
-          onlineRows.push({
+          rows.push({
             kind: "qq",
             id: t.id,
             name: t.name,
@@ -223,7 +238,7 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
       } else if (item.kind === "kugou") {
         const t = st.kugouCache[item.id];
         if (t) {
-          onlineRows.push({
+          rows.push({
             kind: "kugou",
             id: t.id,
             name: t.name,
@@ -238,7 +253,7 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
       } else if (item.kind === "bilibili") {
         const t = st.biliCache[item.id];
         if (t) {
-          onlineRows.push({
+          rows.push({
             kind: "bilibili",
             id: t.rid,
             name: t.title,
@@ -251,7 +266,7 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
       } else if (item.kind === "navidrome") {
         const t = st.ndCache[item.id];
         if (t) {
-          onlineRows.push({
+          rows.push({
             kind: "navidrome",
             id: item.id,
             name: t.title,
@@ -263,8 +278,23 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
         }
       }
     }
-    if (localIds.length) await st.addTracksToPlaylist(pid, localIds);
-    if (onlineRows.length) await st.addOnlineTracksToPlaylist(pid, onlineRows);
+    if (!rows.length) {
+      st.toast(tr("没有可保存的歌曲，请检查音源和歌曲信息", "No supported tracks with metadata to save"), "error");
+      return;
+    }
+    try {
+      const added = await api.saveQueuePlaylist(clean, rows.map(row => typeof row === "number"
+        ? row : { ...row, rid: String(row.id), title: row.name }));
+      await st.refreshPlaylists();
+      const skipped = st.queue.length - added;
+      st.toast(skipped
+        ? tr(`已保存 ${added} 首，跳过 ${skipped} 首重复、信息缺失或不支持的歌曲`,
+             `Saved ${added} tracks, skipped ${skipped} duplicates, missing or unsupported tracks`)
+        : tr(`已保存 ${added} 首到「${clean}」`, `Saved ${added} tracks to "${clean}"`),
+        skipped ? "info" : "success");
+    } catch (e) {
+      st.toast(String(e), "error");
+    }
   },
 
   clearQueue() {
@@ -273,7 +303,7 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
     const filtered = keep.filter(Boolean);
     set((s) => ({
       queue: filtered,
-      qIndex: 0,
+      qIndex: filtered.length ? 0 : -1,
       upNextCount: 0,
       shuffleOrder: s.shuffle && filtered.length ? [0] : [],
       history: [],

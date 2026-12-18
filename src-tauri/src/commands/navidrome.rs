@@ -222,6 +222,7 @@ fn navidrome_play_task(
     let username = if username.is_empty() { saved_user } else { username };
     let url = crate::navidrome::stream_url(&server, &username, &track.id)?;
     let info = TrackInfo {
+        preload_index: None,
         id: None,
         kind: "navidrome".into(),
         path: String::new(),

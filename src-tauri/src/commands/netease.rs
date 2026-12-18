@@ -146,6 +146,7 @@ fn netease_play_task(app: &AppHandle, request_id: u64, track: NeteasePlayReq) ->
         );
     }
     let info = TrackInfo {
+        preload_index: None,
         id: None,
         kind: "netease".into(),
         path: String::new(),

@@ -103,6 +103,7 @@ fn play_source_task(app: &AppHandle, request_id: u64, id: i64) -> Result<(), Str
         db::get_source(&conn, id).ok_or_else(|| crate::i18n::pick("音源不存在", "Source not found"))?
     };
     let info = TrackInfo {
+        preload_index: None,
         id: None,
         kind: "url".into(),
         path: String::new(),

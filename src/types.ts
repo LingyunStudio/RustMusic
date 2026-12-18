@@ -307,6 +307,7 @@ export interface NetRandomPlaylist {
 }
 
 export interface PlayState extends TrackInfo {
+  preloadIndex?: number;
   playing: boolean;
   /** 后端“开播代次”（每次换曲 +1），用于区分开播与暂停/恢复 */
   seq?: number;

@@ -295,25 +295,15 @@ export default function PlaylistDetail({ id }: { id: number }) {
     currentIndex: currentIdx,
   });
 
+  const locatedId = useRef<number | null>(null);
   useLayoutEffect(() => {
-    const doLocate = () => {
-      const el = win.containerRef.current;
-      if (!el) return;
-      if (currentIdx >= 0) win.scrollToIndex(currentIdx);
-      else el.scrollTop = 0;
-    };
-    doLocate();
-    let raf = 0;
-    let frame = 0;
-    const tick = () => {
-      doLocate();
-      frame += 1;
-      if (frame < 3) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+    if (locatedId.current === id) return;
+    locatedId.current = null;
+    if (!pl?.entriesLoaded || !win.containerRef.current) return;
+    locatedId.current = id;
+    if (currentIdx >= 0) win.scrollToIndex(currentIdx);
+    else win.containerRef.current.scrollTop = 0;
+  }, [id, pl?.entriesLoaded, currentIdx, win.scrollToIndex, win.containerRef]);
 
   if (!pl) {
     return (

@@ -245,3 +245,31 @@ export function peekNextIdx(
   }
   return null;
 }
+
+/** 手动切歌与后端无缝续播必须一致地消费插队项和维护随机历史。 */
+export function advanceQueue(s: Store, idx: number) {
+  let nextUpNext = s.upNextCount;
+  if (nextUpNext > 0 && idx > s.qIndex && idx <= s.qIndex + nextUpNext) {
+    nextUpNext = Math.max(0, nextUpNext - (idx - s.qIndex));
+  } else {
+    nextUpNext = 0;
+  }
+  // 随机模式下若走完了一整轮洗牌并因 repeat="all" 回到 shuffleOrder[0]，生成新一轮洗牌防止每轮顺序雷同
+  let nextShuffleOrder = s.shuffleOrder;
+  if (
+    s.shuffle &&
+    s.upNextCount === 0 &&
+    s.repeat === "all" &&
+    s.shuffleOrder.length === s.queue.length &&
+    s.shuffleOrder[0] === idx &&
+    s.qIndex !== idx
+  ) {
+    nextShuffleOrder = buildShuffleOrder(s.queue.length, idx);
+  }
+  return {
+    qIndex: idx,
+    upNextCount: nextUpNext,
+    shuffleOrder: nextShuffleOrder,
+    history: [...s.history.slice(-50), s.qIndex],
+  };
+}

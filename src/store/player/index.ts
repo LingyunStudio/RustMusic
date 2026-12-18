@@ -6,6 +6,7 @@ import type { CurrentTrack, PlaylistEntryMeta, QueueItem } from "../../types";
 import type { Store } from "../contract";
 import { capOnlineCache, pinnedIdsOf } from "../onlineCache";
 import {
+  advanceQueue,
   buildShuffleOrder,
   clearColdRestoredSession,
   consumePendingColdSeekMs,
@@ -780,32 +781,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       }
       return;
     }
-    set((s) => {
-      let nextUpNext = s.upNextCount;
-      if (nextUpNext > 0 && idx > s.qIndex && idx <= s.qIndex + nextUpNext) {
-        nextUpNext = Math.max(0, nextUpNext - (idx - s.qIndex));
-      } else {
-        nextUpNext = 0;
-      }
-      // 随机模式下若走完了一整轮洗牌并因 repeat="all" 回到 shuffleOrder[0]，生成新一轮洗牌防止每轮顺序雷同
-      let nextShuffleOrder = s.shuffleOrder;
-      if (
-        s.shuffle &&
-        s.upNextCount === 0 &&
-        s.repeat === "all" &&
-        s.shuffleOrder.length === s.queue.length &&
-        s.shuffleOrder[0] === idx &&
-        s.qIndex !== idx
-      ) {
-        nextShuffleOrder = buildShuffleOrder(s.queue.length, idx);
-      }
-      return {
-        qIndex: idx,
-        upNextCount: nextUpNext,
-        shuffleOrder: nextShuffleOrder,
-        history: [...s.history.slice(-50), s.qIndex],
-      };
-    });
+    set((s) => advanceQueue(s, idx));
     get().playQueueIndex(idx);
   },
   prev() {

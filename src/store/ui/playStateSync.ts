@@ -3,7 +3,7 @@ import type { StoreApi } from "zustand";
 import { api, type ListenerUnbind } from "../../api";
 import type { PlayState, QueueItem, RepeatMode } from "../../types";
 import type { Store } from "../contract";
-import { peekNextIdx } from "../playSession";
+import { advanceQueue, peekNextIdx } from "../playSession";
 import { pushDesktopLyrics } from "../util";
 
 export type SetFn = (partial: Partial<Store> | ((s: Store) => Partial<Store>)) => void;
@@ -35,6 +35,8 @@ export function applyPlayState(
   posOverride?: number,
 ): void {
   const prev = get();
+  if (p.seq != null && p.seq < prev.playSeq) return;
+  if (!p.playing && !prev.current && p.seq === prev.playSeq) return;
   const liked =
     p.kind === "track" && p.id != null
       ? prev.tracks.find((t) => t.id === p.id)?.liked ?? false
@@ -85,17 +87,19 @@ export function applyPlayState(
       pos: posOverride != null ? posOverride : isFreshStart ? 0 : s.pos,
     };
 
-    if (isFreshStart && p.id != null && p.kind === "track") {
-      const curItem = s.queue[s.qIndex];
-      if (!(curItem?.kind === "track" && curItem.id === p.id)) {
-        const qi = s.queue.findIndex((q) => q.kind === "track" && q.id === p.id);
-        if (qi >= 0 && qi !== s.qIndex) {
-          patch.qIndex = qi;
-          if (s.upNextCount > 0 && qi > s.qIndex && qi <= s.qIndex + s.upNextCount) {
-            patch.upNextCount = Math.max(0, s.upNextCount - (qi - s.qIndex));
-          }
-        }
+    if (isFreshStart) {
+      const id = p.kind === "track" ? p.id : p.kind === "netease" ? p.nid
+        : p.kind === "kugou" ? p.kgid : p.qid;
+      const matches = (q?: QueueItem) => id != null && q?.kind === p.kind && String(q.id) === String(id);
+      if (p.preloadIndex != null) {
+        const next = matches(s.queue[p.preloadIndex]) ? p.preloadIndex : peekNextIdx(s, true);
+        if (next != null && matches(s.queue[next])) Object.assign(patch, advanceQueue(s, next));
+      } else if (id != null && !matches(s.queue[s.qIndex])) {
+        const index = s.queue.findIndex(matches);
+        if (index >= 0) patch.qIndex = index;
       }
+    }
+    if (isFreshStart && p.id != null && p.kind === "track") {
       const idx = s.tracks.findIndex((t) => t.id === p.id);
       if (idx >= 0) {
         const now = Math.floor(Date.now() / 1000);
@@ -103,27 +107,6 @@ export function applyPlayState(
         const t = nextTracks[idx];
         nextTracks[idx] = { ...t, lastPlayed: now, playCount: t.playCount + 1 };
         patch.tracks = nextTracks;
-      }
-    } else if (isFreshStart && p.kind !== "track") {
-      const oid =
-        p.kind === "netease" && p.nid != null
-          ? p.nid
-          : p.kind === "kugou"
-            ? p.kgid
-            : p.qid;
-      if (oid != null) {
-        const curItem = s.queue[s.qIndex];
-        if (!(curItem?.kind === p.kind && String(curItem.id) === String(oid))) {
-          const qi = s.queue.findIndex(
-            (q) => q.kind === p.kind && String(q.id) === String(oid),
-          );
-          if (qi >= 0 && qi !== s.qIndex) {
-            patch.qIndex = qi;
-            if (s.upNextCount > 0 && qi > s.qIndex && qi <= s.qIndex + s.upNextCount) {
-              patch.upNextCount = Math.max(0, s.upNextCount - (qi - s.qIndex));
-            }
-          }
-        }
       }
     }
     return patch;
@@ -182,7 +165,6 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
     ) {
       return;
     }
-    const seqChanged = prevPreloadDeps != null && prevPreloadDeps.playSeq !== st.playSeq;
     prevPreloadDeps = {
       queue: st.queue,
       qIndex: st.qIndex,
@@ -273,10 +255,12 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
         };
       }
     }
-    const key = payload ? `${payload.kind}:${payload.id ?? payload.onlineId ?? ""}` : "";
-    if (key === lastPreloadKey && !(seqChanged && st.repeat === "one" && payload != null)) return;
+    const key = payload ? [st.playSeq, item, payload.kind, payload.id ?? payload.onlineId].join(":") : "";
+    if (key === lastPreloadKey) return;
     lastPreloadKey = key;
-    void api.enginePreloadNext(payload).catch(() => {});
+    void api.enginePreloadNext(payload, st.playSeq, item).catch(() => {
+      if (key === lastPreloadKey) lastPreloadKey = "";
+    });
   };
 
   planPreload();

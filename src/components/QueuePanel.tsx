@@ -120,6 +120,7 @@ export default function QueuePanel() {
   const queue = useStore((s) => s.queue);
   const unavailable = useStore((s) => s.unavailable);
   const qIndex = useStore((s) => s.qIndex);
+  const hasCurrent = useStore((s) => s.current != null);
   const upNextCount = useStore((s) => s.upNextCount);
   const playing = useStore((s) => s.playing);
   const jumpTo = useStore((s) => s.jumpTo);
@@ -303,7 +304,7 @@ export default function QueuePanel() {
           )}
           {virtualRows(queue, win, pinnedIndex, (item, i) => {
             const { title, artist, cover } = queueLabel(item, labelCtx, tr);
-            const active = i === qIndex;
+            const active = hasCurrent && i === qIndex;
             const isUpNext = upNextCount > 0 && i > qIndex && i <= qIndex + upNextCount;
             const dead = unavailable[`${item.kind}:${item.id}`] != null;
             const rowClass = isSkeuo

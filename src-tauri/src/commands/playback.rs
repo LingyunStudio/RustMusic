@@ -46,6 +46,7 @@ fn track_info_from_meta(
     local_quality: &str,
 ) -> crate::engine::TrackInfo {
     crate::engine::TrackInfo {
+        preload_index: None,
         id: Some(meta.id),
         kind: "track".into(),
         path: meta.path,
@@ -91,6 +92,9 @@ pub struct PreloadTrack {
 pub async fn engine_preload_next(
     state: State<'_, AppState>,
     item: Option<PreloadTrack>,
+    revision: u64,
+    seq: u64,
+    queue_index: Option<usize>,
 ) -> Result<(), String> {
     let eng = engine_clone(&state);
     let info = match item {
@@ -134,6 +138,7 @@ pub async fn engine_preload_next(
                         None
                     };
                     crate::engine::TrackInfo {
+                        preload_index: None,
                         id: None,
                         kind: kind.to_string(),
                         path: cached_path.to_string_lossy().into_owned(),
@@ -154,7 +159,10 @@ pub async fn engine_preload_next(
         }
         None => None,
     };
-    eng.set_preload(info);
+    eng.set_preload(revision, seq, info.map(|mut track| {
+        track.preload_index = queue_index;
+        track
+    }));
     Ok(())
 }
 
