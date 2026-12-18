@@ -1453,11 +1453,6 @@ html[data-ui="sheep"][data-theme="light"] .lyric-fill .lyric-fill-ov > span {
   color: var(--lyric-sung, #b52b24);
 }
 
-html[data-ui="sheep"] .dynamic-gradient-layer {
-  will-change: transform;
-  transform-origin: center;
-}
-
 html[data-ui="sheep"] .lyrics-mask {
   mask-image: linear-gradient(
     to bottom,

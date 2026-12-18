@@ -235,7 +235,7 @@ export function SheepParticles({
   return <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true" />;
 }
 
-/** 曲库与播放页共用底色，播放页把粒子画在山水和取色层之上。 */
+/** 曲库与播放页共用底色，播放页把粒子画在山水之上。 */
 export default function SheepBackdrop({ paused = false, stage = false }: { paused?: boolean; stage?: boolean }) {
   const isLight = useStore((s) => s.theme === "light");
 

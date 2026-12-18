@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, coverSrc } from "../api";
+import { useStore } from "../store";
 import { fetchRemoteCover, getCachedRemoteCover, isRemoteCover } from "../utils";
 
-/** 播放条、背景和播放页共用落盘请求，以同一路径取色，避免原图重复下载和解码。 */
-export function usePlaybackCover(src = "") {
+/** 背景和播放页共用取色来源。羊年主题使用固定配色，唱片封面由 CoverImg 单独显示。 */
+export function usePlaybackCover() {
+  const src = useStore((s) => s.uiTheme === "sheep" ? "" : s.current?.cover ?? "");
   const remote = isRemoteCover(src);
   const [result, setResult] = useState<{ src: string; path: string | null } | null>(null);
   useEffect(() => {
@@ -19,6 +21,7 @@ export function usePlaybackCover(src = "") {
   const settled = result?.src === src;
   const path = remote ? (settled ? result.path : getCachedRemoteCover(src)) : src;
   return {
+    cover: src,
     coverUrl: path ? coverSrc(path) : "",
     // 仅当落盘失败时才尝试原始地址取色。
     paletteSource: path || (settled ? src : ""),

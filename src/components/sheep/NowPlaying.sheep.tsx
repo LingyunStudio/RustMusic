@@ -5,7 +5,6 @@ import SyncedLyrics from "../SyncedLyrics";
 import CoverImg from "../CoverImg";
 import SheepHalo, { useStageMotion } from "./SheepHalo";
 import { useNowPlayingController } from "../../hooks/useNowPlayingController";
-import { lyricAdaptiveColors } from "../../utils";
 import { PlumFlower, SheepLogo, SheepNowPlayingStageArt, SheepPlumBranch, SheepRuyiDivider } from "./SheepArt";
 import SheepBackdrop, { SheepParticles } from "./SheepBackdrop";
 
@@ -40,7 +39,6 @@ export default function NowPlayingSheep() {
     renderFrameRef,
     hasTrans,
     syncedLines,
-    palette,
     canLike,
     isLiked,
     handleToggleLike,
@@ -49,10 +47,6 @@ export default function NowPlayingSheep() {
 
   const { clock, active, running, enabled, toggleMotion } = useStageMotion(!!current, playing);
   const isLight = theme === "light";
-  const adaptive = palette.length >= 1 ? lyricAdaptiveColors(palette, theme) : null;
-  const lyricVars = (adaptive?.vars ?? {}) as React.CSSProperties;
-  const meshColors = adaptive?.mesh ?? [];
-  const hasDynamicBg = meshColors.length >= 2 && !!adaptive?.baseBg;
 
   if (!current) return null;
 
@@ -62,14 +56,11 @@ export default function NowPlayingSheep() {
     <div
       data-stage-motion={!active ? "paused" : running ? "running" : "idle"}
       className="absolute inset-0 z-40 anim-np overflow-hidden select-none flex flex-col transition-colors duration-700"
-      style={{
-        background: hasDynamicBg ? adaptive.baseBg : "var(--bg)",
-        ...(lyricVars as React.CSSProperties),
-      }}
+      style={{ background: "var(--bg)" }}
     >
-      {/* 背景层：封面取色流体 + 丁未祥羊动态星屑/落梅氛围 + 天际淡水印 */}
+      {/* 背景只跟随主题和皮肤，山水与粒子独立绘制。 */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {!hasDynamicBg && skinUrl ? (
+        {skinUrl ? (
           <>
             <div
               className="absolute inset-0 scale-105"
@@ -86,29 +77,6 @@ export default function NowPlayingSheep() {
           </>
         ) : (
           <SheepBackdrop stage />
-        )}
-
-        {hasDynamicBg && (
-          <>
-            <div
-              className="absolute -inset-[20%] dynamic-gradient-layer transition-opacity duration-700"
-              style={{
-                background: `radial-gradient(circle at 26% 36%, ${meshColors[0]} 0%, transparent 56%), radial-gradient(circle at 74% 28%, ${meshColors[1]} 0%, transparent 58%), radial-gradient(circle at 56% 78%, ${meshColors[2] ?? meshColors[0]} 0%, transparent 60%)`,
-                opacity: isLight ? 0.56 : 0.68,
-                animation: "slowSpin 52s linear infinite",
-                animationPlayState: running ? "running" : "paused",
-                willChange: running ? "transform" : "auto",
-              }}
-            />
-            <div
-              className="absolute inset-0"
-              style={{
-                background: isLight
-                  ? "radial-gradient(ellipse 130% 110% at 50% 45%, rgba(250,244,233,0.22) 20%, rgba(244,232,212,0.52) 100%)"
-                  : "radial-gradient(ellipse 130% 110% at 50% 45%, rgba(8,14,22,0.18) 25%, rgba(6,10,16,0.62) 100%)",
-              }}
-            />
-          </>
         )}
 
         <SheepNowPlayingStageArt />

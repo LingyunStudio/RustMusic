@@ -33,7 +33,6 @@ import { SheepLogo } from "./components/sheep/SheepArt";
 
 function DynamicBackdrop() {
   const uiTheme = useStore((s) => s.uiTheme);
-  const cover = useStore((s) => s.current?.cover);
   const skin = useStore((s) => s.skin);
   const fxAudio = useStore((s) => s.fxAudio);
   const nowPlayingOpen = useStore((s) => s.nowPlayingOpen);
@@ -49,7 +48,7 @@ function DynamicBackdrop() {
     setFxWanted(reactiveVisible, "backdrop");
     return () => setFxWanted(false, "backdrop");
   }, [skin, reactive, reactiveVisible, skinUrl]);
-  const { coverUrl: url, paletteSource } = usePlaybackCover(cover);
+  const { cover, coverUrl: url, paletteSource } = usePlaybackCover();
 
   useEffect(() => {
     if (!cover) {

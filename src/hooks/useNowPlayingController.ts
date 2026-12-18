@@ -274,14 +274,14 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
     };
   }, [syncedLines, playing, farOpacity, farScale, nearOpacityStep, nearScaleStep]);
 
-  const { coverUrl, paletteSource } = usePlaybackCover(current?.cover);
+  const { cover, coverUrl, paletteSource } = usePlaybackCover();
 
   const [palette, setPalette] = useState<string[]>([]);
   const { fallbackMinPalette, clearPaletteOnError } = cfg;
 
   useEffect(() => {
     if (!paletteSource) {
-      if (!current?.cover) setPalette([]);
+      if (!cover) setPalette([]);
       return;
     }
     let alive = true;
@@ -302,7 +302,7 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
     return () => {
       alive = false;
     };
-  }, [current?.cover, paletteSource, coverUrl, fallbackMinPalette, clearPaletteOnError]);
+  }, [cover, paletteSource, coverUrl, fallbackMinPalette, clearPaletteOnError]);
 
   const platformBadge = !current
     ? ""
