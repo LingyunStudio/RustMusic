@@ -52,7 +52,7 @@ pub(super) fn save_cover(
             // 列表用小缩略图（160px 解码 ≈ 100KB，600px ≈ 1.4MB）：
             // 长列表滚动时的解码缓存是渲染内存的大头，行高只有 64px 用不到 600px
             img.thumbnail(160, 160)
-                .to_rgb8()
+                .into_rgb8()
                 .save_with_format(&small_jpg, image::ImageFormat::Jpeg)
                 .ok();
             return Some(dest_jpg.to_string_lossy().into_owned());
@@ -168,7 +168,7 @@ pub fn migrate_cover_thumbs(app_data: &Path) {
             }
             if let Ok(img) = image::open(&p) {
                 img.thumbnail(160, 160)
-                    .to_rgb8()
+                    .into_rgb8()
                     .save_with_format(&small, image::ImageFormat::Jpeg)
                     .ok();
             }

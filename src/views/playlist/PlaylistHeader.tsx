@@ -20,7 +20,6 @@ import type { Playlist } from "../../types";
 export function PlaylistHeader({
   pl,
   listCount,
-  windowed,
   isLiquid,
   isSkeuo,
   playlistOnlineCount,
@@ -42,7 +41,6 @@ export function PlaylistHeader({
 }: {
   pl: Playlist;
   listCount: number;
-  windowed: boolean;
   isLiquid: boolean;
   isSkeuo: boolean;
   playlistOnlineCount: number;
@@ -110,7 +108,7 @@ export function PlaylistHeader({
             `${listCount} 首曲目`,
             `${listCount} ${listCount === 1 ? "track" : "tracks"}`,
           )}
-          {listCount > 0 && !windowed && (
+          {listCount > 0 && (
             <span className="text-[var(--ink-3)] ml-2">
               · {tr("长按歌曲可拖动调序", "Long-press a track to drag and reorder")}
             </span>

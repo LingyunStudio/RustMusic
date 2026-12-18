@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { createElement, useCallback, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 
 /**
  * 固定行高列表的窗口化（只渲染可视区 ± overscan 行）。
@@ -32,11 +32,12 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
       }
       return;
     }
-    const start = Math.max(0, Math.floor(el.scrollTop / rowHeight) - overscan);
-    const end = Math.min(
-      total,
-      Math.ceil((el.scrollTop + el.clientHeight) / rowHeight) + overscan
-    );
+    // 成组移动窗口，避免每跨一行都重建所有可见行的事件和元素。
+    // 分组只向外取整，快滚时仍保留完整预渲染区。
+    const step = Math.max(1, Math.floor(overscan / 2));
+    const first = Math.floor(Math.max(0, el.scrollTop) / rowHeight / step) * step;
+    const start = Math.max(0, first - overscan);
+    const end = Math.min(total, first + Math.ceil(el.clientHeight / rowHeight) + step + overscan);
     const cur = rangeRef.current;
     if (cur.start !== start || cur.end !== end) {
       const next = { start, end };
@@ -47,8 +48,14 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
 
   // 滚动重算 rAF 节流：一帧至多一次 setState
   const onScroll = useCallback(() => {
-    cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(measure);
+    // 回滚时重新挂载的头几行不再重复播放入场动画。
+    const el = containerRef.current;
+    if (el && !el.classList.contains("virtual-scrolled")) el.classList.add("virtual-scrolled");
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      measure();
+    });
   }, [measure]);
 
   // 定位到第 i 行（垂直居中）：打开播放队列/歌单/歌曲列表时跳到当前播放曲。
@@ -69,32 +76,50 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
 
   // 追踪当前挂载的实际容器元素：条件渲染的列表（初始 count=0 未挂载，
   // 异步数据到达后才挂载 DOM）必须在元素从 null → HTMLDivElement 时立刻挂上 ResizeObserver
-  const observedElRef = useRef<HTMLDivElement | null>(null);
-  const roRef = useRef<ResizeObserver | null>(null);
-
   useLayoutEffect(() => {
     measure();
     const el = containerRef.current;
-    if (el !== observedElRef.current) {
-      roRef.current?.disconnect();
-      roRef.current = null;
-      observedElRef.current = el;
-      if (el) {
-        const ro = new ResizeObserver(() => measure());
-        ro.observe(el);
-        roRef.current = ro;
-      }
-    }
+    if (!el) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    };
   }, [count, measure]);
 
-  useLayoutEffect(() => {
-    return () => {
-      roRef.current?.disconnect();
-      roRef.current = null;
-      observedElRef.current = null;
-      cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
+  return {
+    containerRef, rowHeight, onScroll, scrollToIndex,
+    start: Math.min(range.start, count),
+    end: Math.min(range.end, count),
+  };
+}
 
-  return { containerRef, start: range.start, end: range.end, onScroll, scrollToIndex };
+/** 用同一层级的 key 保留跨屏拖动的原行，其余不可见行仍用等高占位。 */
+export function virtualRows<T>(
+  rows: readonly T[],
+  win: Pick<ReturnType<typeof useVirtualWindow>, "start" | "end" | "rowHeight">,
+  pinned: number,
+  render: (row: T, index: number) => ReactElement,
+) {
+  const { start, end, rowHeight } = win;
+  const children: ReactElement[] = [];
+  const gap = (key: string, count: number) => children.push(createElement("div", {
+    key, "aria-hidden": true, "data-drag-skip": "", style: { height: count * rowHeight },
+  }));
+  const before = pinned >= 0 && pinned < start;
+  const after = pinned >= end && pinned < rows.length;
+  gap("gap-top", before ? pinned : start);
+  if (before) {
+    children.push(render(rows[pinned], pinned));
+    gap("gap-before", start - pinned - 1);
+  }
+  for (let i = start; i < end; i++) children.push(render(rows[i], i));
+  if (after) {
+    gap("gap-after", pinned - end);
+    children.push(render(rows[pinned], pinned));
+  }
+  gap("gap-bottom", rows.length - (after ? pinned + 1 : end));
+  return children;
 }

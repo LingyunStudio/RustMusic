@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { ChevronDown, Heart, Maximize2, Mic2, Minimize2 } from "lucide-react";
 import { formatLyricSource } from "../i18n";
+import SyncedLyrics from "./SyncedLyrics";
 import CoverImg from "./CoverImg";
 import VUMeter from "./VUMeter";
 import Tonearm from "./Tonearm";
@@ -342,33 +343,14 @@ export default function NowPlaying() {
                 </div>
               )}
 
-              {syncedLines.map((l, i) => {
-                const text = l.text || "···";
-                return (
-                  <div
-                    key={i}
-                    ref={(el) => {
-                      lineRefs.current[i] = el;
-                    }}
-                    onClick={() => {
-                      if (l.timeMs == null) return;
-                      seek(l.timeMs);
-                      renderFrameRef.current();
-                    }}
-                    className="lyric-line lyric-fill px-4 py-[9px] text-center cursor-pointer select-none"
-                  >
-                    <span className="inline-block transition-transform duration-300">{text}</span>
-                    {lyricsShowTrans && l.trans && (
-                      <div className="text-[12.5px] leading-snug mt-1 opacity-70 font-normal tracking-normal">
-                        {l.trans}
-                      </div>
-                    )}
-                    <div className="lyric-fill-ov" aria-hidden>
-                      <span>{text}</span>
-                    </div>
-                  </div>
-                );
-              })}
+              <SyncedLyrics
+                lines={syncedLines}
+                lineRefs={lineRefs}
+                showTrans={lyricsShowTrans}
+                seek={seek}
+                renderFrameRef={renderFrameRef}
+                skeuo
+              />
             </div>
           </div>
         </div>

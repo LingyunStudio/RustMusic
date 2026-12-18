@@ -66,6 +66,13 @@ export default function SheepBackdrop({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (paused) {
+      // 播放页自带一张粒子画布。入场过渡期间沿用上一帧，结束后释放下层位图。
+      const release = window.setTimeout(() => {
+        canvas.width = canvas.height = 0;
+      }, 350);
+      return () => window.clearTimeout(release);
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -82,8 +89,11 @@ export default function SheepBackdrop({
       const nextW = Math.max(1, canvas.clientWidth || window.innerWidth);
       const nextH = Math.max(1, canvas.clientHeight || window.innerHeight);
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.round(nextW * dpr);
-      canvas.height = Math.round(nextH * dpr);
+      const pixelW = Math.round(nextW * dpr);
+      const pixelH = Math.round(nextH * dpr);
+      if (canvas.width === pixelW && canvas.height === pixelH) return;
+      canvas.width = pixelW;
+      canvas.height = pixelH;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (Math.abs(nextW - width) > 80 || Math.abs(nextH - height) > 80) {
         particles = makeParticles(nextW, nextH, isLight);
@@ -167,7 +177,7 @@ export default function SheepBackdrop({
       }
     };
 
-    if (paused || reduceMotion) {
+    if (reduceMotion) {
       drawFrame(false);
       return () => ro?.disconnect();
     }
@@ -175,16 +185,23 @@ export default function SheepBackdrop({
     let raf = 0;
     let last = 0;
     const tick = (t: number) => {
-      if (!document.hidden && t - last >= 33) {
+      raf = 0;
+      if (document.hidden) return;
+      if (t - last >= 33) {
         last = t;
         drawFrame(true);
       }
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
+    const resume = () => {
+      if (!document.hidden && !raf) raf = requestAnimationFrame(tick);
+    };
+    document.addEventListener("visibilitychange", resume);
+    resume();
 
     return () => {
       cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", resume);
       ro?.disconnect();
     };
   }, [isLight, paused, subtle]);

@@ -222,7 +222,8 @@ export function applyLyricFill(el: HTMLElement, fill: number): void {
   const clamped = Math.max(0, Math.min(1, fill));
   const prevFill = lyricLastFillCache.get(el);
   // 进度变化极微（<0.15%）时跳过 DOM 读/写，减少 60fps 冗余样式重算
-  if (prevFill !== undefined && Math.abs(clamped - prevFill) < 0.0015 && clamped > 0 && clamped < 1) {
+  if (prevFill === clamped ||
+      (prevFill !== undefined && Math.abs(clamped - prevFill) < 0.0015 && clamped > 0 && clamped < 1)) {
     return;
   }
   lyricLastFillCache.set(el, clamped);
@@ -343,8 +344,10 @@ export function applyLyricFill(el: HTMLElement, fill: number): void {
 export function clearLyricFill(el: HTMLElement): void {
   el.style.removeProperty("--fill");
   lyricLastFillCache.delete(el);
-  const ov = getLyricOverlaySpan(el);
+  const ov = lyricOverlaySpanCache.get(el);
+  lyricOverlaySpanCache.delete(el);
   if (ov) {
+    lyricOverlayOwner.delete(ov);
     ov.style.clipPath = "";
     lyricLayoutCache.delete(ov);
     if (lyricResizeObserver && lyricObserved.has(ov)) {

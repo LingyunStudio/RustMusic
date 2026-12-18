@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { ChevronDown, Heart, Maximize2, Mic2, Minimize2, Music4 } from "lucide-react";
 import { useStore } from "../store";
 import { formatLyricSource } from "../i18n";
+import SyncedLyrics from "./SyncedLyrics";
 import CoverImg from "./CoverImg";
 import { useNowPlayingController } from "../hooks/useNowPlayingController";
 import { lyricAdaptiveColors } from "../utils";
@@ -366,33 +367,13 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
                   : tr("暂无歌词", "No lyrics")}
               </div>
             )}
-            {syncedLines.map((l, i) => {
-              const text = l.text || "···";
-              return (
-                <div
-                  key={i}
-                  ref={(el) => {
-                    lineRefs.current[i] = el;
-                  }}
-                  onClick={() => {
-                    if (l.timeMs == null) return;
-                    seek(l.timeMs);
-                    renderFrameRef.current();
-                  }}
-                  className="lyric-line lyric-fill px-4 py-[9px] text-center cursor-pointer"
-                >
-                  {text}
-                  {lyricsShowTrans && l.trans && (
-                    <div className="text-[12.5px] leading-snug mt-0.5 opacity-80">
-                      {l.trans}
-                    </div>
-                  )}
-                  <div className="lyric-fill-ov" aria-hidden>
-                    <span>{text}</span>
-                  </div>
-                </div>
-              );
-            })}
+            <SyncedLyrics
+              lines={syncedLines}
+              lineRefs={lineRefs}
+              showTrans={lyricsShowTrans}
+              seek={seek}
+              renderFrameRef={renderFrameRef}
+            />
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import type { HTMLAttributes } from "react";
+import { memo, type HTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { Ban, Check, Cloud, Heart, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
 import CoverImg from "../../components/CoverImg";
@@ -41,7 +41,7 @@ export type DetailRow =
       liked: boolean;
     };
 
-export function PlaylistRowItem({
+export const PlaylistRowItem = memo(function PlaylistRowItem({
   row: r,
   index: i,
   active,
@@ -51,15 +51,13 @@ export function PlaylistRowItem({
   isSkeuo,
   isLiquid,
   unavailableReason,
-  dragProps,
+  rowProps,
   onToggleSel,
-  onPlayOrToggle,
-  onDoubleClickPlay,
-  onContextMenu,
+  onPlay,
+  onMenu,
   onOpenDetail,
   onToggleLike,
   onPlayNext,
-  onOpenMoreMenu,
 }: {
   row: DetailRow;
   index: number;
@@ -70,19 +68,17 @@ export function PlaylistRowItem({
   isSkeuo: boolean;
   isLiquid: boolean;
   unavailableReason?: string;
-  dragProps?: HTMLAttributes<HTMLDivElement>;
-  onToggleSel: () => void;
-  onPlayOrToggle: () => void;
-  onDoubleClickPlay: () => void;
-  onContextMenu: (ev: React.MouseEvent) => void;
+  rowProps: (index: number) => HTMLAttributes<HTMLDivElement>;
+  onToggleSel: (rowid: number) => void;
+  onPlay: (index: number, toggle: boolean) => void;
+  onMenu: (menu: { x: number; y: number; e: PlaylistEntryMeta }) => void;
   onOpenDetail: (
     field: "artist" | "album",
     text: string,
     src?: "netease" | "qq" | "kugou",
   ) => void;
-  onToggleLike: () => void;
-  onPlayNext: () => void;
-  onOpenMoreMenu: (ev: React.MouseEvent) => void;
+  onToggleLike: (row: DetailRow) => void;
+  onPlayNext: (entry: PlaylistEntryMeta) => void;
 }) {
   const { tr } = useI18n();
   const dead = unavailableReason != null;
@@ -91,7 +87,7 @@ export function PlaylistRowItem({
 
   return (
     <div
-      {...dragProps}
+      {...(batchMode ? undefined : rowProps(i))}
       style={{ ["--row-idx" as string]: Math.min(i, 12) }}
       className={
         isSkeuo
@@ -116,12 +112,16 @@ export function PlaylistRowItem({
       }
       title={dead ? tr(`无法播放：${unavailableReason}`, `Unavailable: ${unavailableReason}`) : undefined}
       onClick={() => {
-        if (batchMode) onToggleSel();
+        if (batchMode) onToggleSel(r.entry.rowid);
       }}
       onDoubleClick={() => {
-        if (!batchMode) onDoubleClickPlay();
+        if (!batchMode) onPlay(i, false);
       }}
-      onContextMenu={onContextMenu}
+      onContextMenu={(ev) => {
+        if (batchMode) return;
+        ev.preventDefault();
+        onMenu({ x: ev.clientX, y: ev.clientY, e: r.entry });
+      }}
     >
       <div className="relative h-11 flex items-center justify-center">
         {batchMode ? (
@@ -134,7 +134,7 @@ export function PlaylistRowItem({
             }`}
             onClick={(e) => {
               e.stopPropagation();
-              onToggleSel();
+              onToggleSel(r.entry.rowid);
             }}
           >
             {isSelected && <Check size={12} strokeWidth={3} />}
@@ -152,7 +152,7 @@ export function PlaylistRowItem({
               className="absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all hover:scale-105 bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.2)]"
               onClick={(ev) => {
                 ev.stopPropagation();
-                onPlayOrToggle();
+                onPlay(i, active);
               }}
               title={active && playing ? tr("暂停", "Pause") : tr("播放", "Play")}
             >
@@ -215,7 +215,7 @@ export function PlaylistRowItem({
             onClick={(ev) => {
               ev.stopPropagation();
               if (batchMode) {
-                onToggleSel();
+                onToggleSel(r.entry.rowid);
                 return;
               }
               onOpenDetail("artist", r.artist || tr("未知艺术家", "Unknown Artist"), metaSrc);
@@ -239,7 +239,7 @@ export function PlaylistRowItem({
         onClick={(ev) => {
           ev.stopPropagation();
           if (batchMode) {
-            onToggleSel();
+            onToggleSel(r.entry.rowid);
             return;
           }
           onOpenDetail("album", r.album || tr("未知专辑", "Unknown Album"), metaSrc);
@@ -264,7 +264,7 @@ export function PlaylistRowItem({
           className="btn-ghost w-8 h-8"
           onClick={(e) => {
             e.stopPropagation();
-            onToggleLike();
+            onToggleLike(r);
           }}
           title={
             r.liked
@@ -289,7 +289,7 @@ export function PlaylistRowItem({
           className="btn-ghost w-8 h-8"
           onClick={(e) => {
             e.stopPropagation();
-            onPlayNext();
+            onPlayNext(r.entry);
           }}
           title={tr("下一首播放", "Play Next")}
         >
@@ -304,7 +304,10 @@ export function PlaylistRowItem({
         </button>
         <button
           className="btn-ghost w-8 h-8"
-          onClick={onOpenMoreMenu}
+          onClick={(ev) => {
+            const rect = ev.currentTarget.getBoundingClientRect();
+            onMenu({ x: rect.right - 215, y: rect.bottom + 4, e: r.entry });
+          }}
           title={isSkeuo ? tr("更多选项", "More Options") : undefined}
         >
           <MoreHorizontal
@@ -319,7 +322,7 @@ export function PlaylistRowItem({
       </div>
     </div>
   );
-}
+});
 
 export function PlaylistRowMenu({
   menu,

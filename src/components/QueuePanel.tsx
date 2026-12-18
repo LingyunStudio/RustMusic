@@ -8,7 +8,7 @@ import LocateCurrentPill from "./LocateCurrentPill";
 import { InputModal } from "./Dialogs";
 import { fmtTime } from "../utils";
 import CoverImg from "./CoverImg";
-import { useVirtualWindow } from "../hooks/useVirtualWindow";
+import { useVirtualWindow, virtualRows } from "../hooks/useVirtualWindow";
 import type { QueueItem } from "../types";
 
 /** 行标签解析需要的各域缓存（选取粒度收敛到真正用到的字段） */
@@ -180,15 +180,9 @@ export default function QueuePanel() {
 
   const upcomingCount = Math.max(0, queue.length - 1 - qIndex);
 
-  // 队列可达全库规模（“播放全部”）：窗口化渲染，只挂可视区行；overscan=20 让可视区上下长按拖拽同样顺畅
   const ROW_H = 48;
-  const win = useVirtualWindow(queue.length, ROW_H, 20);
-  const winStartRef = useRef(win.start);
-  winStartRef.current = win.start;
-  const { rowProps } = useDragList((from, to) => {
-    const base = winStartRef.current;
-    reorderQueue(base + from, base + to);
-  });
+  const win = useVirtualWindow(queue.length, ROW_H);
+  const { rowProps, pinnedIndex } = useDragList(reorderQueue, queue.length);
 
   // 面板是条件挂载（打开 = 挂载）：打开即定位到当前播放行
   useLayoutEffect(() => {
@@ -307,9 +301,7 @@ export default function QueuePanel() {
               {tr("队列是空的", "Queue is empty")}
             </div>
           )}
-          <div data-drag-skip="" style={{ height: win.start * ROW_H }} aria-hidden />
-          {queue.slice(win.start, win.end).map((item, k) => {
-            const i = win.start + k;
+          {virtualRows(queue, win, pinnedIndex, (item, i) => {
             const { title, artist, cover } = queueLabel(item, labelCtx, tr);
             const active = i === qIndex;
             const isUpNext = upNextCount > 0 && i > qIndex && i <= qIndex + upNextCount;
@@ -329,7 +321,7 @@ export default function QueuePanel() {
             return (
               <div
                 key={keySeq[i]}
-                {...rowProps(k)}
+                {...rowProps(i)}
                 style={{ ["--row-idx" as string]: Math.min(i, 12) }}
                 className={rowClass}
                 title={dead ? tr(`无法播放：${unavailable[`${item.kind}:${item.id}`]}`, `Unplayable: ${unavailable[`${item.kind}:${item.id}`]}`) : tr("点击播放 · 长按拖动调整顺序", "Click to play · Hold and drag to reorder")}
@@ -391,7 +383,6 @@ export default function QueuePanel() {
               </div>
             );
           })}
-          <div data-drag-skip="" style={{ height: Math.max(0, queue.length - win.end) * ROW_H }} aria-hidden />
         </div>
         <LocateCurrentPill
           show={pill.show}

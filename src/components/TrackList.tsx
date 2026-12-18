@@ -3,7 +3,7 @@ import { LocateFixed, Play } from "lucide-react";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useDragList } from "../hooks/useDragList";
 import { useLocatePill } from "../hooks/useLocatePill";
-import { useVirtualWindow } from "../hooks/useVirtualWindow";
+import { useVirtualWindow, virtualRows } from "../hooks/useVirtualWindow";
 import { useI18n } from "../i18n";
 import { useStore } from "../store";
 import type { PlaylistEntryMeta, TrackMeta } from "../types";
@@ -60,7 +60,6 @@ type RowEntry =
   | { type: "online"; e: PlaylistEntryMeta; i: number; idxNum: number };
 
 const ROW_H = 64;
-const DRAG_MAX = 500;
 
 function toOnlineActionPayload(e: PlaylistEntryMeta) {
   return {
@@ -122,9 +121,6 @@ export default function TrackList({
   }, []);
 
   const hasMerged = !!mergedRows && mergedRows.length > 0;
-  const { rowProps, setEnabled } = useDragList((from, to) => {
-    if (dragSortable && onDragReorder) onDragReorder(from, to);
-  });
 
   const localIndexById = useMemo(() => {
     const m = new Map<number, number>();
@@ -172,9 +168,10 @@ export default function TrackList({
     ];
   }, [hasMerged, mergedRows, tracks, onlineEntries, localIndexById, onlineIndexByKey]);
 
-  const dragMode = !!dragSortable && !!onDragReorder && rows.length <= DRAG_MAX;
-  const dragTooBig = !!dragSortable && !!onDragReorder && rows.length > DRAG_MAX;
-  setEnabled(dragMode);
+  const { rowProps, pinnedIndex, setEnabled } = useDragList((from, to) => {
+    if (dragSortable) onDragReorder?.(from, to);
+  }, rows.length);
+  setEnabled(!!dragSortable && !!onDragReorder);
 
   const win = useVirtualWindow(rows.length, ROW_H);
 
@@ -341,29 +338,13 @@ export default function TrackList({
 
   return (
     <>
-      {dragTooBig && (
-        <div className="mx-3 mb-2 px-3 py-1.5 rounded-lg text-[11.5px] text-[var(--ink-2)] glass">
-          {tr(
-            `当前列表 ${rows.length} 首，超过 ${DRAG_MAX} 首暂不支持拖拽排序（已临时关闭，其它排序方式不受影响）`,
-            `List has ${rows.length} tracks; drag reorder is disabled above ${DRAG_MAX} tracks (other sort modes still work)`,
-          )}
-        </div>
-      )}
       <div className="relative flex-1 min-h-0 flex flex-col">
         <div
           ref={win.containerRef}
           onScroll={win.onScroll}
           className={`flex-1 min-h-0 overflow-y-auto ${inCard ? "px-2.5 pt-2.5 pb-12" : "px-5 pb-[62px]"}`}
         >
-          {dragMode ? (
-            rows.map(renderRow)
-          ) : (
-            <>
-              <div style={{ height: win.start * ROW_H }} aria-hidden />
-              {rows.slice(win.start, win.end).map(renderRow)}
-              <div style={{ height: Math.max(0, rows.length - win.end) * ROW_H }} aria-hidden />
-            </>
-          )}
+          {virtualRows(rows, win, pinnedIndex, renderRow)}
         </div>
         {locateSlot ? (
           pill.show && createPortal(

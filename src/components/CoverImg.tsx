@@ -50,35 +50,23 @@ interface CoverImgProps {
 
 function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: CoverImgProps) {
   const isRemote = isRemoteCover(src);
-  const syncHit = isRemote && src ? getCachedRemoteCover(src) : null;
   const [err, setErr] = useState(false);
   const [smallMissing, setSmallMissing] = useState(false);
   const [retriedRemote, setRetriedRemote] = useState(false);
-  // 绑定 src 一起存，避免 src 切换首帧闪现上一首的本地缓存路径
-  const [remoteState, setRemoteState] = useState<{ src: string; path: string } | null>(
-    syncHit && src ? { src, path: syncHit } : null
+  const [remotePath, setRemotePath] = useState(() =>
+    isRemote && src ? getCachedRemoteCover(src) : null
   );
   const hostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setErr(false);
-    setSmallMissing(false);
-    setRetriedRemote(false);
-    if (!isRemote || !src) {
-      setRemoteState(null);
-      return;
-    }
-    const cached = getCachedRemoteCover(src);
-    if (cached) {
-      setRemoteState({ src, path: cached });
-      return;
-    }
-    setRemoteState(null);
-    let alive = true;
+    if (!isRemote || !src || remotePath || err) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     const startFetch = () => {
-      if (!alive) return;
-      fetchRemoteCover(src, api.fetchCover).then((path) => {
-        if (alive && path) setRemoteState({ src, path });
+      fetchRemoteCover(src, api.fetchCover, signal).then((path) => {
+        if (signal.aborted) return;
+        if (path) setRemotePath(path);
+        else setErr(true);
       });
     };
     const el = hostRef.current;
@@ -87,20 +75,17 @@ function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: C
       coverListeners.set(el, startFetch);
       obs.observe(el);
       return () => {
-        alive = false;
+        controller.abort();
         obs.unobserve(el);
         coverListeners.delete(el);
       };
     }
     startFetch();
-    return () => {
-      alive = false;
-    };
-  }, [src, isRemote]);
+    return () => controller.abort();
+  }, [src, isRemote, remotePath, err]);
 
   const isLocal = !!src && !isRemote;
-  const resolvedRemote = syncHit ?? (remoteState && remoteState.src === src ? remoteState.path : null);
-  const effectiveLocalPath = isLocal ? src : resolvedRemote;
+  const effectiveLocalPath = isLocal ? src : remotePath;
   // 本地封面与已落盘远程封面（fetch_cover_task 同步生成 _s.jpg）均优先走 160px 缩略图
   const useSmall =
     small && !!effectiveLocalPath && !smallMissing && /\.(jpg|jpeg|png)$/i.test(effectiveLocalPath);
@@ -130,11 +115,8 @@ function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: C
           if (isRemote && src && !retriedRemote) {
             evictRemoteCover(src);
             setRetriedRemote(true);
-            setRemoteState(null);
-            fetchRemoteCover(src, api.fetchCover).then((path) => {
-              if (path) setRemoteState({ src, path });
-              else setErr(true);
-            });
+            setSmallMissing(false);
+            setRemotePath(null);
             return;
           }
           setErr(true);
@@ -157,4 +139,7 @@ function CoverImg({ src, seed, className = "", iconSize = 18, small = false }: C
   );
 }
 
-export default memo(CoverImg);
+// 换曲时一次重置路径、回退及重试状态，旧请求不会覆盖新封面。
+export default memo(function Cover(props: CoverImgProps) {
+  return <CoverImg key={props.src} {...props} />;
+});

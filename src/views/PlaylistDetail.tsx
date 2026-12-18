@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ConfirmModal, InputModal, PlaylistDownloadConfirmModal } from "../components/Dialogs";
 import LocateCurrentPill from "../components/LocateCurrentPill";
 import ViewShell from "../components/ViewShell";
 import { useDragList } from "../hooks/useDragList";
 import { useLocatePill } from "../hooks/useLocatePill";
-import { useVirtualWindow } from "../hooks/useVirtualWindow";
+import { useVirtualWindow, virtualRows } from "../hooks/useVirtualWindow";
 import { useI18n } from "../i18n";
 import { useStore } from "../store";
 import type { OnlineDownloadRow, PlaylistEntryMeta } from "../types";
@@ -129,14 +129,40 @@ export default function PlaylistDetail({ id }: { id: number }) {
       });
   }, [pl, tracksById, debouncedSearch, savedOnline]);
 
-  const toggleSel = (rowid: number) => {
+  // 滚动时只渲染新进入窗口的行。所有行共享回调，不闭包捕获行号。
+  const playRow = useCallback((index: number, toggle: boolean) => {
+    if (toggle) useStore.getState().togglePlay();
+    else playEntries(list.map((x) => x.entry), index);
+  }, [list, playEntries]);
+
+  const playRowNext = useCallback((entry: PlaylistEntryMeta) => {
+    const item = entryToQueueItem(entry);
+    if (item) playNext(item);
+  }, [entryToQueueItem, playNext]);
+
+  const toggleRowLike = useCallback((r: DetailRow) => {
+    if (r.kind === "track") toggleLike(r.id);
+    else toggleLikeOnline({
+      kind: r.kind,
+      id: r.id,
+      name: r.name,
+      artist: r.artist,
+      album: r.album,
+      cover: r.cover,
+      durationMs: r.durationMs,
+      mediaMid: r.entry.mediaMid,
+      vip: r.entry.vip,
+    });
+  }, [toggleLike, toggleLikeOnline]);
+
+  const toggleSel = useCallback((rowid: number) => {
     setSel((prev) => {
       const next = new Set(prev);
       if (next.has(rowid)) next.delete(rowid);
       else next.add(rowid);
       return next;
     });
-  };
+  }, []);
 
   useEffect(() => {
     if (!batchMode) return;
@@ -229,7 +255,7 @@ export default function PlaylistDetail({ id }: { id: number }) {
     [pl],
   );
 
-  const { rowProps } = useDragList((from, to) => {
+  const { rowProps, pinnedIndex } = useDragList((from, to) => {
     if (!pl) return;
     const allEntries = pl.entries;
     if (!search && !debouncedSearch) {
@@ -246,10 +272,9 @@ export default function PlaylistDetail({ id }: { id: number }) {
     const anchorIdx = anchor ? rows.findIndex((e) => e.rowid === anchor.rowid) : -1;
     rows.splice(anchorIdx >= 0 ? anchorIdx : rows.length, 0, movedRow);
     reorderPlaylist(pl.id, rows.map((e) => e.rowid));
-  });
+  }, list.length);
 
   const ROW_H = 60;
-  const windowed = list.length > 500;
   const win = useVirtualWindow(list.length, ROW_H);
 
   const isCurrentRow = (r: DetailRow) =>
@@ -306,7 +331,6 @@ export default function PlaylistDetail({ id }: { id: number }) {
           <PlaylistHeader
             pl={pl}
             listCount={list.length}
-            windowed={windowed}
             isLiquid={isLiquid}
             isSkeuo={isSkeuo}
             playlistOnlineCount={playlistOnlineCount}
@@ -384,13 +408,7 @@ export default function PlaylistDetail({ id }: { id: number }) {
               onScroll={win.onScroll}
               className="flex-1 min-h-0 overflow-y-auto px-2 pt-1.5 pb-4"
             >
-              <div
-                style={{ height: (windowed ? win.start : 0) * ROW_H }}
-                aria-hidden
-                data-drag-skip
-              />
-              {(windowed ? list.slice(win.start, win.end) : list).map((r, k) => {
-                const i = windowed ? win.start + k : k;
+              {virtualRows(list, win, pinnedIndex, (r, i) => {
                 const active = isCurrentRow(r);
                 const unavailableReason =
                   r.kind !== "track" ? unavailable[`${r.kind}:${r.id}`] : undefined;
@@ -400,56 +418,22 @@ export default function PlaylistDetail({ id }: { id: number }) {
                     row={r}
                     index={i}
                     active={active}
-                    playing={playing}
+                    playing={active && playing}
                     batchMode={batchMode}
                     isSelected={batchMode && sel.has(r.entry.rowid)}
                     isSkeuo={isSkeuo}
                     isLiquid={isLiquid}
                     unavailableReason={unavailableReason}
-                    dragProps={windowed || batchMode ? undefined : rowProps(i)}
-                    onToggleSel={() => toggleSel(r.entry.rowid)}
-                    onPlayOrToggle={() => {
-                      if (active) useStore.getState().togglePlay();
-                      else playEntries(list.map((x) => x.entry), i);
-                    }}
-                    onDoubleClickPlay={() => playEntries(list.map((x) => x.entry), i)}
-                    onContextMenu={(ev) => {
-                      if (batchMode) return;
-                      ev.preventDefault();
-                      setMenu({ x: ev.clientX, y: ev.clientY, e: r.entry });
-                    }}
+                    rowProps={rowProps}
+                    onToggleSel={toggleSel}
+                    onPlay={playRow}
+                    onMenu={setMenu}
                     onOpenDetail={openDetailPage}
-                    onToggleLike={() => {
-                      if (r.kind === "track") toggleLike(r.id);
-                      else
-                        toggleLikeOnline({
-                          kind: r.kind,
-                          id: r.id,
-                          name: r.name,
-                          artist: r.artist,
-                          album: r.album,
-                          cover: r.cover,
-                          durationMs: r.durationMs,
-                          mediaMid: r.entry.mediaMid,
-                          vip: r.entry.vip,
-                        });
-                    }}
-                    onPlayNext={() => {
-                      const item = entryToQueueItem(r.entry);
-                      if (item) playNext(item);
-                    }}
-                    onOpenMoreMenu={(ev) => {
-                      const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-                      setMenu({ x: rect.right - 215, y: rect.bottom + 4, e: r.entry });
-                    }}
+                    onToggleLike={toggleRowLike}
+                    onPlayNext={playRowNext}
                   />
                 );
               })}
-              <div
-                style={{ height: Math.max(0, (windowed ? list.length - win.end : 0)) * ROW_H }}
-                aria-hidden
-                data-drag-skip
-              />
             </div>
           </>
         )}

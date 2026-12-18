@@ -20,8 +20,8 @@ const OnlineLibraryView = lazy(() => import("./views/OnlineLibraryView"));
 const RecognizeView = lazy(() => import("./views/RecognizeView"));
 const ArtistAlbumView = lazy(() => import("./views/ArtistAlbumView"));
 const QuickSearchModal = lazy(() => import("./components/QuickSearchModal"));
-import { coverSrc } from "./api";
-import { extractColor, extractCoverPaletteCached, isRemoteCover } from "./utils";
+import { usePlaybackCover } from "./hooks/usePlaybackCover";
+import { extractColor, extractCoverPaletteCached } from "./utils";
 import { applySkin, skinSupportsFx, skinUri } from "./skins";
 import { initFx, setFxWanted } from "./fx";
 import { getShortcuts, isShortcutRecording, matchShortcut } from "./shortcuts";
@@ -49,14 +49,7 @@ function DynamicBackdrop() {
     setFxWanted(reactiveVisible, "backdrop");
     return () => setFxWanted(false, "backdrop");
   }, [skin, reactive, reactiveVisible, skinUrl]);
-  // 远程封面（含 nd-cover://）走后端取色，本地路径才走 asset 协议
-  const url = cover
-    ? isRemoteCover(cover)
-      ? cover.startsWith("http://") || cover.startsWith("https://")
-        ? cover
-        : ""
-      : coverSrc(cover)
-    : "";
+  const { coverUrl: url, paletteSource } = usePlaybackCover(cover);
 
   useEffect(() => {
     if (!cover) {
@@ -65,13 +58,14 @@ function DynamicBackdrop() {
       return;
     }
     let alive = true;
+    if (!paletteSource) return;
     const pick = async () => {
       try {
         // 统一走后端取色（支持本地封面路径与远程 HTTP(S) 链接），彻底避开 Windows asset.localhost 跨域污染
         let c: string | null = null;
-        const palette = await extractCoverPaletteCached(cover, api.extractCoverPalette);
+        const palette = await extractCoverPaletteCached(paletteSource, api.extractCoverPalette);
         c = palette[0] ?? null;
-        if (!c && url) {
+        if (alive && !c && url) {
           c = await extractColor(url);
         }
         if (alive && c) document.documentElement.style.setProperty("--glow", c);
@@ -83,10 +77,10 @@ function DynamicBackdrop() {
     return () => {
       alive = false;
     };
-  }, [cover, url]);
+  }, [cover, url, paletteSource]);
 
   return (
-    <div className="absolute inset-0 overflow-hidden pointer-events-none">
+    <div className="behind-player absolute inset-0 overflow-hidden pointer-events-none">
       {/* 底层：皮肤背景图（启用时替代默认渐变底），或主题默认氛围 */}
       {skinUrl ? (
         <>
@@ -492,7 +486,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-full relative overflow-hidden bg-[var(--bg)]">
+    <div className="app-shell h-full relative overflow-hidden bg-[var(--bg)]">
       {uiTheme === "liquid" && <LiquidGlassFilters />}
       <DynamicBackdrop />
 
@@ -507,7 +501,7 @@ export default function App() {
           </>
         )}
 
-        <div className="relative flex flex-1 min-h-0">
+        <div className="behind-player relative flex flex-1 min-h-0">
           <Sidebar />
 
           <main className="flex-1 min-w-0 min-h-0 flex flex-col relative overflow-hidden">

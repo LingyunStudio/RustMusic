@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { ChevronDown, Heart, Maximize2, Mic2, Minimize2 } from "lucide-react";
 import { formatLyricSource } from "../../i18n";
+import SyncedLyrics from "../SyncedLyrics";
 import CoverImg from "../CoverImg";
 import { getFxFrame, onFxFrame, setFxWanted } from "../../fx";
 import { useNowPlayingController } from "../../hooks/useNowPlayingController";
@@ -610,33 +611,13 @@ export default function NowPlayingSheep() {
                 )}
               </div>
             )}
-            {syncedLines.map((l, i) => {
-              const text = l.text || "···";
-              return (
-                <div
-                  key={i}
-                  ref={(el) => {
-                    lineRefs.current[i] = el;
-                  }}
-                  onClick={() => {
-                    if (l.timeMs == null) return;
-                    seek(l.timeMs);
-                    renderFrameRef.current();
-                  }}
-                  className="lyric-line lyric-fill px-4 py-[9px] text-center cursor-pointer"
-                >
-                  {text}
-                  {lyricsShowTrans && l.trans && (
-                    <div className="text-[12.5px] leading-snug mt-0.5 opacity-80">
-                      {l.trans}
-                    </div>
-                  )}
-                  <div className="lyric-fill-ov" aria-hidden>
-                    <span>{text}</span>
-                  </div>
-                </div>
-              );
-            })}
+            <SyncedLyrics
+              lines={syncedLines}
+              lineRefs={lineRefs}
+              showTrans={lyricsShowTrans}
+              seek={seek}
+              renderFrameRef={renderFrameRef}
+            />
           </div>
         </div>
       </div>

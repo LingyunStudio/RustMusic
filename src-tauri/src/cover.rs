@@ -99,14 +99,15 @@ pub fn fetch_remote_cover_bytes(
 /// - 若四条边全部为白边，说明封面本身为纯白底极简设计，不予裁剪；
 /// - 返回 `(处理后图像, 是否发生了裁剪)`，无白边时零修改原样返回。
 pub fn trim_scan_white_border(img: image::DynamicImage) -> (image::DynamicImage, bool) {
-    let rgb = img.to_rgb8();
-    let (w, h) = rgb.dimensions();
+    use image::GenericImageView;
+    let (w, h) = img.dimensions();
     if w < 64 || h < 64 {
         return (img, false);
     }
 
     let is_white_px = |x: u32, y: u32| -> bool {
-        let p = rgb.get_pixel(x, y).0;
+        // 只检查边缘采样点，避免为 3000×3000 的源图再分配整张 RGB 副本。
+        let p = img.get_pixel(x, y).0;
         p[0] >= 236 && p[1] >= 236 && p[2] >= 236
     };
 
@@ -222,6 +223,21 @@ fn maybe_evict_cover_cache(dir: &Path) {
     }
 }
 
+fn write_thumbnail(img: &image::DynamicImage, dest: &Path) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let tmp = dest.with_extension(format!("{}.{seq}.tmp", std::process::id()));
+    if img
+        .thumbnail(160, 160)
+        .into_rgb8()
+        .save_with_format(&tmp, image::ImageFormat::Jpeg)
+        .is_err()
+        || std::fs::rename(&tmp, dest).is_err()
+    {
+        let _ = std::fs::remove_file(tmp);
+    }
+}
+
 /// 拉取远程封面并落盘到 `$cache_root/cover-cache/`（裁剪白边、大图缩至 600px、生成 160px `_s.jpg` 缩略图）。
 pub fn fetch_cover_to_cache(
     cache_root: PathBuf,
@@ -245,8 +261,21 @@ pub fn fetch_cover_to_cache(
     let dir = cache_root.join("cover-cache");
     let _ = std::fs::create_dir_all(&dir);
     let dest = dir.join(format!("{stem}.{ext}"));
-    if dest.exists() && dest.metadata().map(|m| m.len() > 0).unwrap_or(false) {
-        let _ = filetime::set_file_mtime(&dest, filetime::FileTime::from_system_time(SystemTime::now()));
+    let thumb_dest = dir.join(format!("{stem}_s.jpg"));
+    if dest.metadata().is_ok_and(|m| m.len() > 0) {
+        // LRU 按文件淘汰，原图命中时同步保活小图。旧缓存缺小图就在本次
+        // 读取时补齐，避免整个歌单长期回退到 600px 解码。
+        let now = filetime::FileTime::from_system_time(SystemTime::now());
+        let _ = filetime::set_file_mtime(&dest, now);
+        if thumb_dest.metadata().is_ok_and(|m| m.len() > 0) {
+            let _ = filetime::set_file_mtime(&thumb_dest, now);
+        } else if let Ok(reader) = image::ImageReader::open(&dest)
+            .and_then(|reader| reader.with_guessed_format())
+        {
+            if let Ok(img) = reader.decode() {
+                write_thumbnail(&img, &thumb_dest);
+            }
+        }
         return Ok(dest.to_string_lossy().into_owned());
     }
 
@@ -277,39 +306,28 @@ pub fn fetch_cover_to_cache(
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let tmp = dir.join(format!("{stem}.{now_ns}.{seq}.tmp"));
-    let thumb_dest = dir.join(format!("{stem}_s.jpg"));
-    let thumb_tmp = dir.join(format!("{stem}_s.{now_ns}.{seq}.tmp"));
 
     let mut wrote_processed = false;
     if let Ok(img) = image::load_from_memory(&buf) {
         let (trimmed, changed) = trim_scan_white_border(img);
-        if !thumb_dest.exists() {
-            let small = trimmed.thumbnail(160, 160);
-            if small
-                .to_rgb8()
-                .save_with_format(&thumb_tmp, image::ImageFormat::Jpeg)
-                .is_ok()
-            {
-                if std::fs::rename(&thumb_tmp, &thumb_dest).is_err() {
-                    let _ = std::fs::remove_file(&thumb_tmp);
-                }
-            } else {
-                let _ = std::fs::remove_file(&thumb_tmp);
-            }
-        }
         let oversized = trimmed.width() > 600 || trimmed.height() > 600;
+        let final_img = if oversized {
+            let resized = trimmed.thumbnail(600, 600);
+            drop(trimmed);
+            resized
+        } else {
+            trimmed
+        };
+        if !thumb_dest.exists() {
+            write_thumbnail(&final_img, &thumb_dest);
+        }
         if changed || oversized {
-            let final_img = if oversized {
-                trimmed.thumbnail(600, 600)
-            } else {
-                trimmed
-            };
             let fmt = if ext == "png" {
                 image::ImageFormat::Png
             } else {
                 image::ImageFormat::Jpeg
             };
-            if final_img.to_rgb8().save_with_format(&tmp, fmt).is_ok() {
+            if final_img.into_rgb8().save_with_format(&tmp, fmt).is_ok() {
                 if std::fs::rename(&tmp, &dest).is_ok() || dest.exists() {
                     let _ = std::fs::remove_file(&tmp);
                     wrote_processed = true;
@@ -339,7 +357,8 @@ pub fn fetch_cover_to_cache(
 /// - 纯黑白/低饱和灰度封面保留低饱和中性调，不强行染成假红色；单色封面自动补齐邻近和谐色
 pub fn extract_palette_from_bytes(buf: &[u8]) -> Result<Vec<String>, String> {
     let img = image::load_from_memory(buf).map_err(|e| e.to_string())?;
-    let rgb = img.thumbnail(48, 48).to_rgb8();
+    let rgb = img.thumbnail(48, 48).into_rgb8();
+    drop(img);
 
     let mut buckets: BTreeMap<i64, (f64, f64, f64, f64)> = BTreeMap::new();
     let mut chrom_pixels = 0usize;
@@ -497,6 +516,48 @@ pub fn extract_palette_from_bytes(buf: &[u8]) -> Result<Vec<String>, String> {
         })
         .collect();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_cover_repairs_missing_thumbnail_without_network() {
+        let root = std::env::temp_dir().join(format!("rm-thumb-{}", std::process::id()));
+        let dir = root.join("cover-cache");
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = "https://example.invalid/art.jpg";
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        "v2:".hash(&mut h);
+        cover_cache_key(url).hash(&mut h);
+        let stem = format!("{:016x}", h.finish());
+        let full = dir.join(format!("{stem}.jpg"));
+        let small = dir.join(format!("{stem}_s.jpg"));
+        let _ = std::fs::remove_file(&small);
+        // CDN 实际格式可能与 URL 扩展名不符。
+        image::RgbImage::new(600, 450)
+            .save_with_format(&full, image::ImageFormat::Png)
+            .unwrap();
+        let hit = fetch_cover_to_cache(root.clone(), url.into(), url.into()).unwrap();
+        assert_eq!(Path::new(&hit), full);
+        assert_eq!(image::image_dimensions(&small).unwrap(), (160, 120));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn border_sampling_preserves_plain_images_and_crops_one_sided_scans() {
+        let mut img = image::RgbaImage::from_pixel(100, 100, image::Rgba([20, 80, 200, 255]));
+        assert!(!trim_scan_white_border(img.clone().into()).1);
+        for y in 0..100 {
+            for x in 0..5 {
+                img.put_pixel(x, y, image::Rgba([250, 250, 250, 255]));
+            }
+        }
+        let (trimmed, changed) = trim_scan_white_border(img.into());
+        assert!(changed);
+        assert_eq!((trimmed.width(), trimmed.height()), (94, 100));
+    }
 }
 
 /// 同步任务体：支持本地封面文件路径、远程 HTTP(S) 封面直链与逻辑 `nd-cover://`。

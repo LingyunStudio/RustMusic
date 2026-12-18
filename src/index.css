@@ -43,6 +43,16 @@
   -webkit-appearance: none !important;
 }
 
+/* 虚拟列表回滚和跨屏拖拽时，新挂载的行直接进入当前位置。 */
+.virtual-scrolled > .anim-row,
+.drag-list-active > [data-drag-index] {
+  animation: none !important;
+}
+.drag-list-active > [data-drag-index]:not(.drag-row-ghost) {
+  pointer-events: none;
+  transition: transform 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 /* ---------- 全局跑马灯动效 ---------- */
 @keyframes global-marquee {
   0% {
@@ -70,6 +80,13 @@
 
 .marquee-inner:hover {
   animation-play-state: paused !important;
+}
+
+/* 等播放页实际挂载并完成入场再停止绘制被遮住的玻璃面板与背景。
+   保留布局、滚动位置和焦点以外的组件状态，关闭立即恢复，不影响标题栏和播放条。 */
+.app-shell:has(> .anim-np) .behind-player {
+  visibility: hidden;
+  transition: visibility 0s 340ms;
 }
 
 /* 播放页全屏覆盖时暂停底层列表的均衡器与跑马灯动画（零 React 重渲染开销） */

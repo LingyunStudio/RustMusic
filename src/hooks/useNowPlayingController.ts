@@ -3,7 +3,8 @@
 //! 消除两套主题视图之间 ~350 行的重复实现。
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, coverSrc } from "../api";
+import { api } from "../api";
+import { usePlaybackCover } from "./usePlaybackCover";
 import { useI18n } from "../i18n";
 import { skinUri } from "../skins";
 import { useStore } from "../store";
@@ -13,10 +14,7 @@ import {
   clearLyricFill,
   extractCoverPaletteCached,
   extractPalette,
-  fetchRemoteCover,
   findActiveLyricIndex,
-  getCachedRemoteCover,
-  isRemoteCover,
   lyricLineProgress,
 } from "../utils";
 
@@ -67,6 +65,7 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
   const scrollRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
   const lastActiveRef = useRef(-1);
+  const fillTextRef = useRef<HTMLSpanElement | null>(null);
   const renderFrameRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -127,8 +126,12 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
   // 先重置旧行样式，再由下方播放驱动 effect 立即高亮当前行
   useEffect(() => {
     lastActiveRef.current = -1;
+    lineRefs.current.length = syncedLines.length;
+    if (!syncedLines.length) return;
+    const fillText = document.createElement("span");
+    fillTextRef.current = fillText;
     for (const r of lineRefs.current) {
-      if (!r) continue;
+      if (!r?.hasAttribute("style")) continue;
       r.classList.remove("active");
       r.style.color = "";
       r.style.fontSize = "";
@@ -136,8 +139,14 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
       r.style.opacity = "";
       r.style.filter = "";
       r.style.transform = "";
-      clearLyricFill(r);
     }
+    return () => {
+      const owner = fillText.parentElement?.parentElement;
+      if (owner) clearLyricFill(owner);
+      fillText.remove();
+      fillTextRef.current = null;
+      renderFrameRef.current = () => {};
+    };
   }, [syncedLines]);
 
   const { farOpacity, farScale, nearOpacityStep, nearScaleStep } = cfg;
@@ -175,6 +184,14 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
           clearLyricFill(prevEl);
         }
         const el = lineRefs.current[activeIdx];
+        const fillText = fillTextRef.current;
+        if (fillText) {
+          fillText.remove();
+          if (el) {
+            fillText.textContent = syncedLines[activeIdx].text || "···";
+            el.querySelector(".lyric-fill-ov")?.appendChild(fillText);
+          }
+        }
         if (el) {
           el.classList.add("active");
           el.style.color = "var(--lyric-unsung, var(--ink))";
@@ -184,15 +201,19 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
           el.style.transform = "scale(1.16)";
         }
         const total = syncedLines.length;
-        const winStart = Math.max(
-          0,
-          Math.min(activeIdx, prevActive >= 0 ? prevActive : activeIdx) - 9
-        );
-        const winEnd = Math.min(
-          total - 1,
-          Math.max(activeIdx, prevActive >= 0 ? prevActive : activeIdx) + 9
-        );
-        for (let i = winStart; i <= winEnd; i++) {
+        // 进度条大跨度跳转时只处理新旧两组邻行，不给中间几百行同时触发过渡。
+        const first = Math.max(0, activeIdx - 9);
+        const last = Math.min(total - 1, activeIdx + 9);
+        const oldEnd = prevActive < 0 ? -1 : Math.min(total - 1, prevActive + 8);
+        for (let i = Math.max(0, prevActive - 8); i <= oldEnd; i++) {
+          if (i >= first && i <= last) continue;
+          const r = lineRefs.current[i];
+          if (!r) continue;
+          r.style.opacity = String(farOpacity);
+          r.style.transform = `scale(${farScale})`;
+          r.style.color = "";
+        }
+        for (let i = first; i <= last; i++) {
           const r = lineRefs.current[i];
           if (!r || i === activeIdx) continue;
           const dist = Math.abs(i - activeIdx);
@@ -253,58 +274,21 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
     };
   }, [syncedLines, playing, farOpacity, farScale, nearOpacityStep, nearScaleStep]);
 
-  const rawCover = current?.cover ?? "";
-  const isRemote = isRemoteCover(rawCover);
-  const [remoteLocal, setRemoteLocal] = useState<string | null>(() =>
-    isRemote && rawCover ? getCachedRemoteCover(rawCover) : null
-  );
-  useEffect(() => {
-    if (!isRemote || !rawCover) {
-      setRemoteLocal(null);
-      return;
-    }
-    const cached = getCachedRemoteCover(rawCover);
-    if (cached) {
-      setRemoteLocal(cached);
-      return;
-    }
-    setRemoteLocal(null);
-    let alive = true;
-    fetchRemoteCover(rawCover, api.fetchCover).then((path) => {
-      if (alive && path) setRemoteLocal(path);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [rawCover, isRemote]);
-
-  const coverUrl = rawCover
-    ? isRemote
-      ? remoteLocal
-        ? coverSrc(remoteLocal)
-        : ""
-      : coverSrc(rawCover)
-    : "";
-
-  const paletteSource = rawCover
-    ? isRemote
-      ? remoteLocal || rawCover
-      : rawCover
-    : "";
+  const { coverUrl, paletteSource } = usePlaybackCover(current?.cover);
 
   const [palette, setPalette] = useState<string[]>([]);
   const { fallbackMinPalette, clearPaletteOnError } = cfg;
 
   useEffect(() => {
     if (!paletteSource) {
-      setPalette([]);
+      if (!current?.cover) setPalette([]);
       return;
     }
     let alive = true;
     const getPalette = async () => {
       try {
         let colors = await extractCoverPaletteCached(paletteSource, api.extractCoverPalette);
-        if (colors.length < fallbackMinPalette && coverUrl) {
+        if (alive && colors.length < fallbackMinPalette && coverUrl) {
           colors = await extractPalette(coverUrl, 4);
         }
         if (alive && (clearPaletteOnError || colors.length > 0)) {
@@ -318,7 +302,7 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
     return () => {
       alive = false;
     };
-  }, [paletteSource, coverUrl, fallbackMinPalette, clearPaletteOnError]);
+  }, [current?.cover, paletteSource, coverUrl, fallbackMinPalette, clearPaletteOnError]);
 
   const platformBadge = !current
     ? ""

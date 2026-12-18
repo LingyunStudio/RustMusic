@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 /**
@@ -14,19 +14,21 @@ import type { MouseEvent as ReactMouseEvent } from "react";
  * - ESC / 窗口失焦取消（不提交）；拖拽结束后一小段时间内的 click/dblclick
  *   吞掉（防止误触行内按钮与“双击播放”）
  *
- * 渲染完全不经过 React（全部直接写 DOM）。行必须是指针所在滚动容器的
- * 直接子元素（行序列 = container.children 顺序）。
+ * 指针跟随直接写 DOM。虚拟列表传入总行数，借助 pinnedIndex 保留被拖行，
+ * 让位和提交始终使用全局索引，跨窗口自动滚动也不会丢行。
  */
 
 const HOLD_MS = 250;
 const SLOP_PX = 6;
-const SHIFT_MS = 170; // 让位行平移过渡
 const SETTLE_MS = 150; // 松手滑入槽位 / 取消归位的过渡
 const CLICK_QUIET_MS = 400; // 拖拽结束后吞 click/dblclick 的窗口
 const EDGE = 48; // 距滚动容器上下边缘多少 px 内开始自动滚动
 const MAX_SCROLL = 14; // 自动滚动每帧最大像素
 
-export function useDragList(onSubmit: (from: number, to: number) => void) {
+export function useDragList(onSubmit: (from: number, to: number) => void, count?: number) {
+  const [pinnedIndex, setPinnedIndex] = useState(-1);
+  const countRef = useRef(count);
+  countRef.current = count;
   const submitRef = useRef(onSubmit);
   submitRef.current = onSubmit;
   /** 拖拽总开关（调用方每次渲染更新；false 时长按不进入拖拽） */
@@ -46,8 +48,8 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
     /** 自动滚动目标：行容器的最近可滚动祖先（侧边栏歌单的行容器
      *  自身不滚动，滚动的是外层 overflow-y-auto）；空 = 用 container */
     scrollEl: null as HTMLElement | null,
-    rows: [] as HTMLElement[],
-    tops: [] as number[],
+    ghost: null as HTMLElement | null,
+    total: 0,
     rowH: 48,
     holdTimer: null as ReturnType<typeof setTimeout> | null,
     settleTimer: null as ReturnType<typeof setTimeout> | null,
@@ -56,15 +58,37 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
   const dragEndAt = useRef(-1e9);
   const beginRef = useRef<() => void>(() => {});
 
+  const shiftRows = useCallback(() => {
+    if (!st.container) return;
+    for (const child of st.container.children) {
+      const r = child as HTMLElement;
+      if (r === st.ghost || r.dataset.dragIndex == null) continue;
+      const i = Number(r.dataset.dragIndex);
+      const shift = st.from < i && i <= st.to ? -st.rowH
+        : st.to <= i && i < st.from ? st.rowH : 0;
+      r.style.transform = shift ? `translateY(${shift}px)` : "";
+    }
+  }, [st]);
+
+  useLayoutEffect(() => {
+    // 窗口移动后，新挂载的行在绘制前同步让位。
+    if (st.dragging) shiftRows();
+  });
+
   useEffect(() => {
     const clearRows = () => {
       if (st.dragging) return; // 新一轮拖拽已开始，样式归它管
-      for (const r of st.rows) {
+      for (const child of st.container?.children ?? []) {
+        const r = child as HTMLElement;
+        if (r.dataset.dragIndex == null) continue;
         r.style.transform = "";
         r.style.transition = "";
         r.style.pointerEvents = "";
         r.classList.remove("drag-row-ghost");
       }
+      st.container?.classList.remove("drag-list-active");
+      st.container = st.scrollEl = st.ghost = null;
+      st.settleTimer = null;
       document.body.classList.remove("dragging-rows");
     };
 
@@ -78,7 +102,9 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
       dragEndAt.current = performance.now();
       const from = st.from;
       const to = st.to;
-      const g = st.rows[from];
+      const g = st.ghost;
+      submit = submit && enabledRef.current && g?.isConnected === true &&
+        (countRef.current == null || countRef.current === st.total);
       if (!g) {
         clearRows();
         return;
@@ -86,21 +112,24 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
       if (submit && to !== from) {
         // 滑入目标槽位
         g.style.transition = `transform ${SETTLE_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1)`;
-        g.style.transform = `translateY(${st.tops[to] - st.tops[from]}px)`;
+        g.style.transform = `translateY(${(to - from) * st.rowH}px)`;
       } else {
         // 原地松手 / ESC 取消：被拖行与让位行都归位
         g.style.transition = `transform ${SETTLE_MS}ms ease`;
         g.style.transform = "";
-        for (let i = 0; i < st.rows.length; i++) {
-          if (i !== from) st.rows[i].style.transform = "";
-        }
+        st.to = from;
+        shiftRows();
       }
       if (st.settleTimer) clearTimeout(st.settleTimer);
       st.settleTimer = setTimeout(() => {
         // 清样式 + 提交在同一任务里：onSubmit 走 store 乐观更新同步重渲染，
         // 新 DOM 顺序即视觉顺序，中间不会闪回旧顺序
         clearRows();
-        if (submit && to !== from) submitRef.current(from, to);
+        setPinnedIndex(-1);
+        if (submit && to !== from && g.isConnected && Number(g.dataset.dragIndex) === from &&
+            (countRef.current == null || countRef.current === st.total)) {
+          submitRef.current(from, to);
+        }
       }, SETTLE_MS);
     };
 
@@ -114,37 +143,32 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
       // 幽灵行的“内容坐标”位置 = 自然位置 + ghostDy，槽位按它计算
       const ghostDy =
         st.pointerY - st.startY + (c.scrollTop - st.scroll0);
-      const g = st.rows[st.from];
+      const g = st.ghost;
       if (g) g.style.transform = `translateY(${ghostDy}px)`;
-      const center = st.tops[st.from] + st.rowH / 2 + ghostDy;
-      let to = Math.floor((center - st.tops[0]) / st.rowH);
-      to = Math.max(0, Math.min(st.rows.length - 1, to));
-      st.to = to;
-      for (let i = 0; i < st.rows.length; i++) {
-        if (i === st.from) continue;
-        let shift = 0;
-        if (st.from < to && i > st.from && i <= to) shift = -st.rowH;
-        else if (to < st.from && i >= to && i < st.from) shift = st.rowH;
-        st.rows[i].style.transform = shift ? `translateY(${shift}px)` : "";
+      const to = Math.max(0, Math.min(st.total - 1, st.from + Math.round(ghostDy / st.rowH)));
+      if (to !== st.to) {
+        st.to = to;
+        shiftRows();
       }
     };
 
     const begin = () => {
       const row = st.pressedRow;
-      if (!row || st.pressedIndex < 0 || st.dragging) return;
+      if (!row?.isConnected || st.pressedIndex < 0 || st.dragging || st.settleTimer) return;
       if (!enabledRef.current) return; // 该列表未开启拖拽（非手动排序视图等）
       const container = row.parentElement;
       if (!container) return;
-      // 行 = 容器直接子元素中未标记 data-drag-skip 的部分：虚拟窗口的
-      // 上下占位 div 也是子元素，不打标记会把行索引整体顶偏（拖错行）
+      // 侧栏歌单有行间距，虚拟列表的相邻 DOM 行可能隔着占位块。
       const rows = (Array.from(container.children) as HTMLElement[]).filter(
-        (el) => !el.hasAttribute("data-drag-skip")
+        (el) => el.dataset.dragIndex != null
       );
-      const tops = rows.map((r) => r.offsetTop);
-      const rowH = tops.length > 1 ? tops[1] - tops[0] : row.offsetHeight;
-      if (rowH <= 0 || !tops.length) return;
-      st.rows = rows;
-      st.tops = tops;
+      const rowH = countRef.current == null && rows.length > 1
+        ? rows[1].offsetTop - rows[0].offsetTop : row.offsetHeight;
+      const idx = Number(row.dataset.dragIndex);
+      if (rowH <= 0 || !Number.isInteger(idx)) return;
+      st.total = countRef.current ?? rows.length;
+      st.ghost = row;
+      if (countRef.current != null) setPinnedIndex(idx);
       st.rowH = rowH;
       st.container = container;
       // 自动滚动目标：容器自身不可滚动时向上找最近的滚动祖先
@@ -160,23 +184,16 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
         sc = sc.parentElement;
       }
       st.scrollEl = sc && sc.scrollHeight > sc.clientHeight + 1 ? sc : null;
-      // pressedIndex 是按下瞬间的行序：若上一次拖拽的延迟提交（150ms）
-      // 在按下后、进入拖拽前已重排 DOM，该序号指向的是另一行——按元素
-      // 重查索引，保证幽灵样式、移动与 onSubmit 都作用在用户按下的行上
-      const idx = rows.indexOf(row);
-      if (idx < 0) return;
       st.from = idx;
       st.to = idx;
       st.scroll0 = (st.scrollEl ?? container).scrollTop;
       st.dragging = true;
       document.body.classList.add("dragging-rows");
+      container.classList.add("drag-list-active");
       for (const r of rows) {
         // 入场动画必须禁用：rowIn 的 delay 绑定 --row-idx，重排后 delay
         // 变化会让已完成的动画倒放（整列表重新入场闪一遍）
         r.style.animation = "none";
-        // 拖拽期间禁 hover（防闪烁）；被拖行恢复交互跟随指针
-        r.style.pointerEvents = "none";
-        r.style.transition = `transform ${SHIFT_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1)`;
       }
       row.style.pointerEvents = "";
       row.style.transition = "none"; // 被拖行 1:1 跟随，不平滑
@@ -258,10 +275,11 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
       st.pressedRow = null;
       clearRows();
     };
-  }, []);
+  }, [shiftRows, st]);
 
   const rowProps = useCallback(
     (index: number) => ({
+      "data-drag-index": index,
       onMouseDown: (e: ReactMouseEvent) => {
         if (e.button !== 0) return;
         if (!enabledRef.current) return;
@@ -279,5 +297,5 @@ export function useDragList(onSubmit: (from: number, to: number) => void) {
     []
   );
 
-  return { rowProps, setEnabled: (v: boolean) => (enabledRef.current = v) };
+  return { rowProps, pinnedIndex, setEnabled: (v: boolean) => (enabledRef.current = v) };
 }

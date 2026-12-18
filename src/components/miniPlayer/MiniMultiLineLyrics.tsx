@@ -124,11 +124,8 @@ export function MiniMultiLineLyrics({
 
   // 切歌或歌词重载时复位索引与逐字染色状态
   useEffect(() => {
-    for (const el of fillRefs.current) {
-      if (el) clearLyricFill(el);
-    }
-    lineRefs.current = [];
-    fillRefs.current = [];
+    lineRefs.current.length = timedLines.length;
+    fillRefs.current.length = timedLines.length;
     lastActiveRef.current = -1;
     prevMountedIdxRef.current = -1;
     userScrollUntilRef.current = 0;
@@ -142,7 +139,10 @@ export function MiniMultiLineLyrics({
 
   // 60fps 逐字染色与行切换驱动（播放中 rAF，暂停/隐藏自动休眠）
   useEffect(() => {
-    if (!timedLines.length) return;
+    if (!timedLines.length) {
+      renderFrameRef.current = () => {};
+      return;
+    }
     const tick = () => {
       const a = anchorRef.current;
       const st = useStore.getState();
@@ -219,6 +219,9 @@ export function MiniMultiLineLyrics({
       scrollToLine(activeIdx, isInitialJump);
     }
     renderFrameRef.current();
+    return () => {
+      if (curFillEl) clearLyricFill(curFillEl);
+    };
   }, [activeIdx, timedLines, scrollToLine]);
 
   // 窗口缩放、字号微调或翻译开关变化时：重新计算逐字折行遮罩并即刻居中当前行
@@ -445,9 +448,11 @@ export function MiniMultiLineLyrics({
                     }}
                   >
                     {text}
-                    <div className="lyric-fill-ov" aria-hidden="true">
-                      <span>{text}</span>
-                    </div>
+                    {isActive && (
+                      <div className="lyric-fill-ov" aria-hidden="true">
+                        <span>{text}</span>
+                      </div>
+                    )}
                   </div>
                   {trans && (
                     <div
