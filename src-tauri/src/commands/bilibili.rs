@@ -378,13 +378,14 @@ pub struct BiliPlayReq {
 /// 播放 B 站曲目（我喜欢/播放列表/最近播放入口）：元数据由前端条目提供，
 /// 后端只负责解析音频直链并记录最近播放。
 #[tauri::command]
-pub async fn bilibili_play(app: AppHandle, track: BiliPlayReq) -> Result<(), String> {
-    let task_app = app.clone();
-    super::blocking(move || bilibili_play_task(&task_app, track)).await
+pub async fn bilibili_play(app: AppHandle, request_id: u64, track: BiliPlayReq) -> Result<(), String> {
+    super::resolve_play(app, request_id, move |app| {
+        bilibili_play_task(app, request_id, track)
+    }).await
 }
 
 /// 同步任务体：音频直链解析是阻塞网络调用（经 blocking 在专用线程池执行）
-fn bilibili_play_task(app: &AppHandle, track: BiliPlayReq) -> Result<(), String> {
+fn bilibili_play_task(app: &AppHandle, request_id: u64, track: BiliPlayReq) -> Result<(), String> {
     let state = app.state::<AppState>();
     let (bvid, cid) = crate::bilibili::parse_rid(&track.rid)?;
     // 登录态取流：大会员专稿/付费音频与更高音质；未登录时 cookies 无 SESSDATA，
@@ -407,6 +408,7 @@ fn bilibili_play_task(app: &AppHandle, track: BiliPlayReq) -> Result<(), String>
         kgid: None,
         quality: Some(quality),
     };
+    engine_clone(&state).check_request(request_id)?;
     super::record_online_play(&state, &info, "", false);
-    engine_clone(&state).play_url(audio_url, info)
+    engine_clone(&state).play_url(request_id, audio_url, info)
 }

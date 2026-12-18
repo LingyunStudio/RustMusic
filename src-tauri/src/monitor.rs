@@ -155,6 +155,7 @@ pub(crate) fn monitor(app: AppHandle) {
             && !active
             && !paused
             && !eng.stopped.load(Ordering::Relaxed)
+            && !eng.has_pending_request()
             && !busy_before
             && !busy_after
         {

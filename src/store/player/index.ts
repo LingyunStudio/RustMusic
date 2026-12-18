@@ -527,7 +527,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
      *  不再连跳刷屏。 */
     const fail = (msg: string) => {
       // 用户已切到更新的曲目：忽略旧曲目的延迟失败，避免误跳新曲
-      if (myPlayGen !== playRequestGen) return;
+      if (myPlayGen !== playRequestGen || msg === "PLAY_SUPERSEDED") return;
       const needRelogin =
         /登录已过期|请重新登录|未登录|session expired|not logged in|please log in|sign in/i.test(
           msg

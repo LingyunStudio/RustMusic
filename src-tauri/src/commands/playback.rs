@@ -159,10 +159,15 @@ pub async fn engine_preload_next(
 }
 
 #[tauri::command]
-pub async fn play_track(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+pub async fn play_track(state: State<'_, AppState>, id: i64, request_id: u64) -> Result<(), String> {
+    let eng = engine_clone(&state);
+    eng.begin_request(request_id)?;
     let meta = {
         let conn = state.db.lock();
-        db::get_track(&conn, id).ok_or_else(|| crate::i18n::pick("曲目不存在", "Track not found"))?
+        db::get_track(&conn, id).ok_or_else(|| {
+            let _ = eng.finish_request(request_id);
+            crate::i18n::pick("曲目不存在", "Track not found")
+        })?
     };
     let local_quality = if meta.bit_depth >= 16 && meta.sample_rate >= 44100 {
         format!(
@@ -176,8 +181,7 @@ pub async fn play_track(state: State<'_, AppState>, id: i64) -> Result<(), Strin
         String::new()
     };
     let info = track_info_from_meta(meta, &local_quality);
-    let eng = engine_clone(&state);
-    let r = super::blocking(move || eng.play_file(info)).await;
+    let r = super::blocking(move || eng.play_requested(request_id, info)).await;
     // 开播成功才计入播放次数/最近播放：文件损坏等播放失败不计
     if r.is_ok() {
         let conn = state.db.lock();

@@ -193,18 +193,19 @@ pub async fn navidrome_all_songs(
 
 #[tauri::command]
 pub async fn navidrome_play(
-    app: AppHandle,
+    app: AppHandle, request_id: u64,
     server: String,
     username: String,
     track: NdPlayReq,
 ) -> Result<(), String> {
-    let task_app = app.clone();
-    super::blocking(move || navidrome_play_task(&task_app, server, username, track)).await
+    super::resolve_play(app, request_id, move |app| {
+        navidrome_play_task(app, request_id, server, username, track)
+    }).await
 }
 
 /// 同步任务体：stream_url 内部读凭据管理器（阻塞 IO）
 fn navidrome_play_task(
-    app: &AppHandle,
+    app: &AppHandle, request_id: u64,
     server: String,
     username: String,
     track: NdPlayReq,
@@ -234,8 +235,9 @@ fn navidrome_play_task(
         kgid: None,
         quality: None,
     };
+    engine_clone(&state).check_request(request_id)?;
     super::record_online_play(&state, &info, "", false);
-    engine_clone(&state).play_url(url, info)
+    engine_clone(&state).play_url(request_id, url, info)
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 //! 应用初始化与后端事件总线桥接（播放事件监听、挂起恢复增量同步、首屏数据加载）。
 import type { StoreApi } from "zustand";
-import { api, listenEvent, type ListenerUnbind } from "../../api";
+import { api, currentPlayRequestId, listenEvent, type ListenerUnbind } from "../../api";
 import { detectSystemLang, normalizeLanguagePref, setLanguagePref, tr } from "../../i18n";
 import { loadSkin } from "../../skins";
 import { loadAccent, loadTheme, loadUiTheme } from "../../theme";
@@ -27,7 +27,8 @@ let initPromise: Promise<void> | null = null;
 /** pos 自愈拉快照的冷却时间戳（getPlayState 持续失败时避免逐帧 IPC 放大） */
 let lastSelfHealPullAt = 0;
 /** 播放中的音频下载失败（player://download-failed）：紧随其后的 ended 不再视为自然播完 */
-let pendingDownloadFail: string | null = null;
+type DownloadFailure = { error: string; wasStreaming: boolean; requestId: number; seq: number };
+let pendingDownloadFail: DownloadFailure | null = null;
 /** 音质回退提示去重：同一曲目+同一文案 20s 内只弹一次 */
 let lastQualityToastKey = "";
 let lastQualityToastAt = 0;
@@ -88,25 +89,22 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
           return;
         }
       }
-      if (pendingDownloadFail) {
-        const msg = pendingDownloadFail;
-        pendingDownloadFail = null;
-        get().reportPlaybackFailure(msg);
+      const failure = pendingDownloadFail;
+      pendingDownloadFail = null;
+      if (failure && failure.seq === s.playSeq && failure.requestId === currentPlayRequestId()) {
+        get().reportPlaybackFailure(failure.error);
         return;
       }
       get().next(true, true);
     };
 
-    const handleDownloadFailed = (p: { error: string; wasStreaming?: boolean }) => {
-      if (p.wasStreaming) {
-        pendingDownloadFail = p.error;
-      } else {
-        pendingDownloadFail = null;
-        get().reportPlaybackFailure(p.error);
-      }
+    const handleDownloadFailed = (p: DownloadFailure) => {
+      if (p.requestId !== currentPlayRequestId() || p.seq < get().playSeq) return;
+      pendingDownloadFail = p.wasStreaming ? p : null;
+      if (!p.wasStreaming) get().reportPlaybackFailure(p.error);
     };
-
     const handleSleepEnded = () => {
+      pendingDownloadFail = null;
       if (get().sleepAt != null) {
         set({ sleepAt: null, playing: false, pos: 0 });
         get().toast(tr("定时时间到，已停止播放", "Sleep timer ended, playback stopped"), "info");
@@ -118,7 +116,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
         const queued = await api.drainWakeEvents();
         for (const [ev, payload] of queued) {
           if (ev === "player://download-failed") {
-            handleDownloadFailed(payload as { error: string; wasStreaming?: boolean });
+            handleDownloadFailed(payload as DownloadFailure);
           } else if (ev === "player://ended") {
             handlePlayerEnded();
           } else if (ev === "player://sleep-ended") {
@@ -135,7 +133,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
 
     unbinds.push(await listenEvent("player://ended", handlePlayerEnded));
     unbinds.push(
-      await listenEvent<{ error: string; wasStreaming?: boolean }>(
+      await listenEvent<DownloadFailure>(
         "player://download-failed",
         handleDownloadFailed,
       ),

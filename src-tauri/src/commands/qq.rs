@@ -52,13 +52,14 @@ pub async fn qq_search_suggest(
 }
 
 #[tauri::command]
-pub async fn qq_play(app: AppHandle, track: QqPlayReq) -> Result<(), String> {
-    let task_app = app.clone();
-    super::blocking(move || qq_play_task(&task_app, track)).await
+pub async fn qq_play(app: AppHandle, request_id: u64, track: QqPlayReq) -> Result<(), String> {
+    super::resolve_play(app, request_id, move |app| {
+        qq_play_task(app, request_id, track)
+    }).await
 }
 
 /// 同步任务体：取链是阻塞网络调用（经 blocking 在专用线程池执行）
-fn qq_play_task(app: &AppHandle, track: QqPlayReq) -> Result<(), String> {
+fn qq_play_task(app: &AppHandle, request_id: u64, track: QqPlayReq) -> Result<(), String> {
     let state = app.state::<AppState>();
     let quality_setting = {
         let conn = state.db.lock();
@@ -114,8 +115,9 @@ fn qq_play_task(app: &AppHandle, track: QqPlayReq) -> Result<(), String> {
         quality: Some(quality_label.to_string()),
     };
     // 记录到“最近播放”（在线曲目元数据轻量入库）
+    engine_clone(&state).check_request(request_id)?;
     super::record_online_play(&state, &info, &track.media_mid, track.vip);
-    engine_clone(&state).play_url(url, info)
+    engine_clone(&state).play_url(request_id, url, info)
 }
 
 #[tauri::command]

@@ -98,6 +98,44 @@ pub struct OutputDeviceInfo {
     pub is_default: bool,
 }
 
+pub(crate) const SUPERSEDED: &str = "PLAY_SUPERSEDED";
+
+#[derive(Default)]
+struct PlayIntent {
+    latest: u64,
+    active: bool,
+    pending: bool,
+    waiting: Option<String>,
+}
+
+impl PlayIntent {
+    fn begin(&mut self, id: u64) -> Result<(), String> {
+        if id <= self.latest {
+            return Err(SUPERSEDED.into());
+        }
+        *self = Self { latest: id, active: true, pending: true, waiting: None };
+        Ok(())
+    }
+
+    fn check(&self, id: u64) -> Result<(), String> {
+        if self.active && self.latest == id { Ok(()) } else { Err(SUPERSEDED.into()) }
+    }
+
+    fn cancel(&mut self) {
+        self.active = false;
+        self.pending = false;
+        self.waiting = None;
+    }
+
+    fn claim(&mut self, key: &str) -> Option<u64> {
+        if self.waiting.as_deref() != Some(key) {
+            return None;
+        }
+        self.waiting = None;
+        Some(self.latest)
+    }
+}
+
 pub struct Engine {
     /// 独占持有 `MixerDeviceSink` 的宿主线程（切设备/重建时干净 Drop 旧流，零泄漏）
     out: OutputHost,
@@ -129,7 +167,7 @@ pub struct Engine {
     /// 开启 WSOLA 保持原调时恒为 1.0（变速由 EqSource 完成）；关闭时等于 speed。
     pub(super) varispeed: Arc<AtomicU32>,
     play_seq: AtomicU64,
-    want_url: Arc<RwLock<Option<String>>>,
+    intent: Mutex<PlayIntent>,
     /// 正在后台下载的缓存键 → 共享流状态，防止并发写坏 .part，且切回正在缓存中的曲目时可立即流式接管
     downloading: RwLock<HashMap<String, Arc<crate::streaming::StreamingDownload>>>,
     downloads_dir: RwLock<PathBuf>,
@@ -220,7 +258,7 @@ impl Engine {
             speed: Arc::new(AtomicU32::new(speed.to_bits())),
             varispeed: Arc::new(AtomicU32::new(init_varispeed.to_bits())),
             play_seq: AtomicU64::new(0),
-            want_url: Arc::new(RwLock::new(None)),
+            intent: Mutex::new(PlayIntent::default()),
             downloading: RwLock::new(HashMap::new()),
             downloads_dir: RwLock::new(downloads_dir),
             cache_limit: AtomicU64::new(cache_limit),
@@ -234,9 +272,41 @@ impl Engine {
     }
     // ---------- 播放 ----------
 
+    pub fn begin_request(&self, id: u64) -> Result<(), String> {
+        self.intent.lock().begin(id)
+    }
+
+    pub fn check_request(&self, id: u64) -> Result<(), String> {
+        self.intent.lock().check(id)
+    }
+
+    pub fn finish_request(&self, id: u64) -> Result<(), String> {
+        let mut intent = self.intent.lock();
+        intent.check(id)?;
+        intent.pending = false;
+        Ok(())
+    }
+
+    pub fn has_pending_request(&self) -> bool {
+        self.intent.lock().pending
+    }
+
+    pub fn play_requested(&self, id: u64, info: TrackInfo) -> Result<(), String> {
+        let _tx = self.transition_mu.lock();
+        self.check_request(id)?;
+        let result = self.start_file_locked(info);
+        self.finish_request(id)?;
+        result
+    }
+
     pub fn play_file(&self, info: TrackInfo) -> Result<(), String> {
         let _tx = self.transition_mu.lock();
-        *self.want_url.write() = None;
+        self.intent.lock().cancel();
+        self.start_file_locked(info)
+    }
+
+    // 调用方持有 transition_mu，先校验播放意图再切换流和输出设备。
+    fn start_file_locked(&self, info: TrackInfo) -> Result<(), String> {
         // 本地/完整缓存播放：清除流式下载关联（若有）。
         // 边下边播起播也走本函数——此时流式关联正是这首，保留供读取器使用
         let keep_streaming = self
@@ -457,6 +527,8 @@ impl Engine {
     }
 
     pub fn stop(&self) {
+        self.intent.lock().cancel();
+        self.preload.write().take();
         // 先置 stopped 并取消流式阻塞读取器，确保即便 play_file 正在等待流式缓冲也能立刻退出
         self.stopped.store(true, Ordering::Relaxed);
         self.user_paused.store(false, Ordering::Relaxed);
@@ -799,5 +871,37 @@ mod tests {
         assert_eq!(subtract_output_latency(1000, 65, 1.0), 935);
         assert_eq!(subtract_output_latency(1000, 65, 2.0), 870);
         assert_eq!(subtract_output_latency(1000, 65, 0.5), 967);
+    }
+}
+
+#[cfg(test)]
+mod intent_tests {
+    use super::PlayIntent;
+
+    #[test]
+    fn stale_resolution_and_stop_cannot_claim_playback() {
+        let mut intent = PlayIntent::default();
+        intent.begin(10).unwrap();
+        intent.waiting = Some("a".into());
+        intent.begin(11).unwrap();
+        assert!(intent.check(10).is_err());
+        assert!(intent.begin(10).is_err());
+        assert_eq!(intent.claim("a"), None);
+        intent.waiting = Some("b".into());
+        intent.cancel();
+        assert_eq!(intent.claim("b"), None);
+        assert!(intent.check(11).is_err());
+        assert!(intent.begin(11).is_err());
+    }
+
+    #[test]
+    fn download_reused_by_latest_request_starts_once() {
+        let mut intent = PlayIntent::default();
+        for id in 1..=2 {
+            intent.begin(id).unwrap();
+            intent.waiting = Some("same".into());
+        }
+        assert_eq!(intent.claim("same"), Some(2));
+        assert_eq!(intent.claim("same"), None);
     }
 }

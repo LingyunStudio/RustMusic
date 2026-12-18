@@ -100,13 +100,14 @@ pub async fn kugou_album_tracks(
 }
 
 #[tauri::command]
-pub async fn kugou_play(app: AppHandle, track: KgPlayReq) -> Result<(), String> {
-    let task_app = app.clone();
-    super::blocking(move || kugou_play_task(&task_app, track)).await
+pub async fn kugou_play(app: AppHandle, request_id: u64, track: KgPlayReq) -> Result<(), String> {
+    super::resolve_play(app, request_id, move |app| {
+        kugou_play_task(app, request_id, track)
+    }).await
 }
 
 /// 同步任务体：kg_prepare（可能触发设备注册）与取链都是阻塞网络调用
-fn kugou_play_task(app: &AppHandle, track: KgPlayReq) -> Result<(), String> {
+fn kugou_play_task(app: &AppHandle, request_id: u64, track: KgPlayReq) -> Result<(), String> {
     let state = app.state::<AppState>();
     let quality = {
         let conn = state.db.lock();
@@ -193,8 +194,9 @@ fn kugou_play_task(app: &AppHandle, track: KgPlayReq) -> Result<(), String> {
     };
     // 记录到“最近播放”（在线曲目元数据轻量入库；album_audio_id 存入
     // media_mid 列，恢复播放时能带全取链接参数）
+    engine_clone(&state).check_request(request_id)?;
     super::record_online_play(&state, &info, &track.album_audio_id.to_string(), track.vip);
-    engine_clone(&state).play_url(url, info)
+    engine_clone(&state).play_url(request_id, url, info)
 }
 
 #[tauri::command]

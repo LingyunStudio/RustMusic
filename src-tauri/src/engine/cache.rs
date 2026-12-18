@@ -155,7 +155,13 @@ impl Engine {
 
     /// 播放在线音源：有缓存直接播放，否则后台下载（带进度事件）完成后自动播放。
     /// 下载完成后按缓存上限做 LRU 清理。
-    pub fn play_url(self: &Arc<Self>, url: String, info: TrackInfo) -> Result<(), String> {
+    pub fn play_url(
+        self: &Arc<Self>,
+        request_id: u64,
+        url: String,
+        info: TrackInfo,
+    ) -> Result<(), String> {
+        self.check_request(request_id)?;
         let url = url.trim().to_string();
         if !url.starts_with("http://") && !url.starts_with("https://") {
             return Err(crate::i18n::pick(
@@ -184,12 +190,15 @@ impl Engine {
             if info.duration_ms == 0 {
                 info.duration_ms = probe_duration(&cache);
             }
-            *self.want_url.write() = None;
-            return self.play_file(info);
+            return self.play_requested(request_id, info);
         }
         // 用稳定缓存键 key 登记“用户正在等待播放的目标”：重切回正在下载的同一首歌时
         // 即使服务端签发了新的临时签名直链 url_2 != url_1，仍能准确匹配并触发起播
-        *self.want_url.write() = Some(key.clone());
+        {
+            let mut intent = self.intent.lock();
+            intent.check(request_id)?;
+            intent.waiting = Some(key.clone());
+        }
         let is_bili = info.kind == "bilibili";
         let prebuffer_bytes: u64 = if ext == "flac" || ext == "wav" {
             256 * 1024
@@ -201,282 +210,130 @@ impl Engine {
         let app = self.app.clone();
 
         // 在同一把写锁内完成"检查是否已有下载 → 复用或登记新下载"，消除读写锁间隙竞态
-        let (existing_shared, new_shared) = {
+        let (shared, existing) = {
             let mut dl = self.downloading.write();
-            if let Some(s) = dl.get(&key).cloned() {
-                (Some(s), None)
+            if let Some(shared) = dl.get(&key) {
+                (Arc::clone(shared), true)
             } else {
-                let s = crate::streaming::StreamingDownload::new(
+                let shared = crate::streaming::StreamingDownload::new(
                     cache.with_extension("part"),
                     cache.clone(),
                 );
-                dl.insert(key.clone(), Arc::clone(&s));
-                (None, Some(s))
+                dl.insert(key.clone(), Arc::clone(&shared));
+                (shared, false)
             }
         };
 
-        if let Some(shared) = existing_shared {
-            let engine = Arc::clone(&engine);
-            let want_key = key.clone();
-            let cache = cache.clone();
-            let url = url.clone();
-            let info = info.clone();
-            std::thread::spawn(move || loop {
-                let (_ready, done, failed) = shared.wait_prebuffer(prebuffer_bytes);
-                if failed || done {
-                    break;
-                }
-                if engine.want_url.read().as_deref() != Some(want_key.as_str()) {
-                    break;
-                }
-                if let Ok(mut f) = std::fs::File::open(&shared.part) {
-                    let mut head = [0u8; 8];
-                    use std::io::Read as _;
-                    if f.read(&mut head).unwrap_or(0) == 8 && head[4..8] == *b"ftyp" {
-                        shared.set_mp4(true);
-                    }
-                } else {
-                    break;
-                }
-                {
-                    let mut want = engine.want_url.write();
-                    if want.as_deref() != Some(want_key.as_str()) {
-                        break;
-                    }
-                    *want = None;
-                }
-                let mut i = info.clone();
-                let target_path = cache.to_string_lossy().into_owned();
-                i.path = target_path.clone();
-                if let Some((old_p, old_s)) =
-                    engine.active_streaming.write().replace((target_path.clone(), Arc::clone(&shared)))
-                {
-                    if old_p != target_path {
-                        old_s.cancel_readers();
-                    }
-                }
-                if let Err(e) = engine.play_file(i) {
-                    {
-                        let mut act = engine.active_streaming.write();
-                        if act.as_ref().is_some_and(|(p, _)| *p == target_path) {
-                            *act = None;
-                        }
-                    }
-                    let mut want = engine.want_url.write();
-                    if want.is_none() {
-                        *want = Some(want_key.clone());
-                    }
-                    let _ = engine.app.emit(
-                        "download://progress",
-                        serde_json::json!({
-                            "url": url, "done": true, "stream": true,
-                            "error": crate::i18n::pick(
-                                format!("播放失败：{e}"),
-                                format!("Playback failed: {e}"),
-                            )
-                        }),
-                    );
-                } else {
-                    let _ = engine.app.emit(
-                        "download://progress",
-                        serde_json::json!({ "url": url, "done": true, "stream": true }),
-                    );
-                }
-                break;
-            });
-            return Ok(());
-        }
-
-        // 边下边播：下载照常落盘 .part，预缓冲达标（或整段完成）即起播，
-        // 播放端读取器越过下载前沿时阻塞等待新数据，无需等整段下完。
-        let shared = new_shared.expect("new_shared present when existing_shared is None");
-        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-
-        // 监视线程：预缓冲达标后以流式源起播（仅当用户仍在等这首）。
-        // 与下载线程的"完成后播放"通过 started 原子交换保证只有一方起播。
+        // 每次点播只等待一次。切回同一首时复用下载，不让旧监视线程反复轮询。
         {
             let engine = Arc::clone(&engine);
             let shared = Arc::clone(&shared);
-            let started = Arc::clone(&started);
             let url = url.clone();
-            let want_key = key.clone();
-            let info = info.clone();
-            let cache = cache.clone();
-            std::thread::spawn(move || loop {
-                let (_ready, done, failed) = shared.wait_prebuffer(prebuffer_bytes);
-                if failed || done || started.load(Ordering::Relaxed) {
-                    // 整段完成 → 由下载线程负责最终播放；失败 → 其已回报错误
-                    break;
+            let key = key.clone();
+            let mut info = info.clone();
+            info.path = cache.to_string_lossy().into_owned();
+            std::thread::spawn(move || {
+                let (_, done, failed) = shared.wait_prebuffer(prebuffer_bytes);
+                if failed || done || engine.check_request(request_id).is_err() {
+                    return;
                 }
-                let armed = engine.want_url.read().as_deref() == Some(want_key.as_str());
-                if !armed {
-                    // 用户暂已切走：继续等下载完成（重新点播可在完成前再入本分支）。
-                    // ready >= total 时不再调用 wait_prebuffer(ready+1) 避免立即返回空转
-                    let (cur_ready, cur_total, _, _) = shared.snapshot();
-                    if cur_total > 0 && cur_ready >= cur_total {
-                        std::thread::sleep(Duration::from_millis(50));
-                    } else {
-                        shared.wait_prebuffer(cur_ready + 1);
-                    }
-                    continue;
-                }
-                // 预缓冲达标：嗅探容器（此时文件头必然已落盘）
-                if let Ok(mut f) = std::fs::File::open(&shared.part) {
+                if let Ok(mut file) = File::open(&shared.part) {
                     let mut head = [0u8; 8];
-                    use std::io::Read as _;
-                    if f.read(&mut head).unwrap_or(0) == 8 && head[4..8] == *b"ftyp" {
+                    if file.read_exact(&mut head).is_ok() && head[4..8] == *b"ftyp" {
                         shared.set_mp4(true);
                     }
                 } else {
-                    break;
+                    return;
                 }
-                // 文件嗅探后再次在写锁下原子核对 want_url，防止用户中途切歌被旧下载劫持
+                // 完整文件和预缓冲争用同一把切歌锁。锁内认领，失败时交还给完整文件。
+                let _tx = engine.transition_mu.lock();
                 {
-                    let mut want = engine.want_url.write();
-                    if want.as_deref() != Some(want_key.as_str()) {
-                        continue;
-                    }
-                    *want = None;
-                }
-                let mut i = info.clone();
-                let target_path = cache.to_string_lossy().into_owned();
-                i.path = target_path.clone();
-                if let Some((old_p, old_s)) =
-                    engine.active_streaming.write().replace((target_path.clone(), Arc::clone(&shared)))
-                {
-                    if old_p != target_path {
-                        old_s.cancel_readers();
+                    let mut intent = engine.intent.lock();
+                    if intent.latest != request_id || intent.claim(&key).is_none() {
+                        return;
                     }
                 }
-                started.store(true, Ordering::SeqCst);
-                if let Err(e) = engine.play_file(i) {
-                    // 流式起播失败：回滚标记并恢复等待意图（若用户未切走），
-                    // 允许下载完成后的兜底分支按完整缓存接管播放
-                    {
-                        let mut act = engine.active_streaming.write();
-                        if act.as_ref().is_some_and(|(p, _)| *p == target_path) {
-                            *act = None;
-                        }
+                if let Some((_, old)) = engine.active_streaming.write().replace((info.path.clone(), shared)) {
+                    old.cancel_readers();
+                }
+                let result = engine.start_file_locked(info);
+                let mut intent = engine.intent.lock();
+                if result.is_err() {
+                    engine.active_streaming.write().take();
+                    if intent.check(request_id).is_ok() {
+                        intent.waiting = Some(key);
+                        intent.pending = true;
                     }
-                    started.store(false, Ordering::SeqCst);
-                    {
-                        let mut want = engine.want_url.write();
-                        if want.is_none() {
-                            *want = Some(want_key.clone());
-                        }
-                    }
-                    let _ = engine.app.emit(
-                        "download://progress",
-                        serde_json::json!({
-                            "url": url, "done": true, "stream": true,
-                            "error": crate::i18n::pick(
-                                format!("播放失败：{e}"),
-                                format!("Playback failed: {e}"),
-                            )
-                        }),
-                    );
-                } else {
-                    // 已开始边下边播：立刻收起前端缓冲条，剩余部分后台静默缓存
+                } else if intent.check(request_id).is_ok() {
+                    intent.pending = false;
+                    drop(intent);
                     let _ = engine.app.emit(
                         "download://progress",
                         serde_json::json!({ "url": url, "done": true, "stream": true }),
                     );
                 }
-                break;
             });
+        }
+        if existing {
+            return Ok(());
         }
 
         std::thread::spawn(move || {
             let result = download_to(&app, &engine, &key, &url, &cache, is_bili, Some(&shared));
+            if result.is_err() {
+                // 取流或创建缓存文件提前失败也必须唤醒预缓冲线程。
+                shared.finish(false, 0);
+            }
             engine.downloading.write().remove(&key);
-            match result {
-                Err(e) => {
-                    let _ = app.emit(
-                        "download://progress",
-                        serde_json::json!({ "url": url, "done": true, "stream": true, "error": e }),
-                    );
-                    // 仅当用户仍在等待或正在流式播放这首时才上报 download-failed，
-                    // 避免已切到其他曲目后旧下载失败误触发连跳熔断
-                    let part_str = cache.to_string_lossy().into_owned();
-                    let was_waiting = engine.want_url.read().as_deref() == Some(key.as_str());
-                    let was_streaming = engine
-                        .active_streaming
-                        .read()
-                        .as_ref()
-                        .is_some_and(|(p, _)| *p == part_str);
-                    if was_waiting || was_streaming {
-                        let _ = app.emit(
-                            "player://download-failed",
-                            serde_json::json!({ "error": e, "wasStreaming": was_streaming }),
-                        );
+            let _tx = engine.transition_mu.lock();
+            let waiting = engine.intent.lock().claim(&key);
+            let (id, was_streaming, error) = match result {
+                Err(error) => {
+                    let streaming = engine.active_streaming.read().as_ref()
+                        .is_some_and(|(_, active)| Arc::ptr_eq(active, &shared));
+                    let intent = engine.intent.lock();
+                    if waiting.is_none() && (!streaming || !intent.active || intent.pending) {
+                        return;
                     }
-                    // 用户仍在等这首时原子清除意图，便于下次点击重新发起下载
-                    {
-                        let mut want = engine.want_url.write();
-                        if want.as_deref() == Some(key.as_str()) {
-                            *want = None;
-                        }
-                    }
+                    (waiting.unwrap_or(intent.latest), waiting.is_none(), error)
                 }
                 Ok(()) => {
-                    // 流式源仍在播这首 → 不重复起播；否则（小文件整段下完 /
-                    // 总长未知 / 流式起播失败 / 跳歌后重播）在此播放完整缓存
-                    let part_str = cache.to_string_lossy().into_owned();
-                    let streaming_active = started.load(Ordering::SeqCst)
-                        && engine
-                            .active_streaming
-                            .read()
-                            .as_ref()
-                            .map_or(false, |(p, _)| *p == part_str);
-                    if !streaming_active {
-                        // 在写锁下原子检查并消费 want_url，消除与切歌的 TOCTOU 竞态
-                        let still_wanted = {
-                            let mut want = engine.want_url.write();
-                            if want.as_deref() == Some(key.as_str()) {
-                                *want = None;
-                                true
-                            } else {
-                                false
-                            }
+                    let failure = waiting.and_then(|id| {
+                        let part = cache.with_extension("part");
+                        let path = if !cache.exists() && part.exists()
+                            && std::fs::rename(&part, &cache).is_err() {
+                            part
+                        } else {
+                            cache.clone()
                         };
-                        if still_wanted {
-                            // 若 .part 因 Windows 句柄延迟释放暂未改名，补试一次 rename，否则直接从 .part 播放
-                            let play_path = if cache.exists() {
-                                cache.clone()
-                            } else {
-                                let part = cache.with_extension("part");
-                                if part.exists() && std::fs::rename(&part, &cache).is_ok() {
-                                    cache.clone()
-                                } else if part.exists() {
-                                    part
-                                } else {
-                                    cache.clone()
-                                }
-                            };
-                            let mut info = info;
-                            info.path = play_path.to_string_lossy().into_owned();
-                            if info.duration_ms == 0 {
-                                info.duration_ms = probe_duration(&play_path);
-                            }
-                            // 播放失败必须回报：此前静默吞噬，前端停在"播放中"
-                            // 却没有任何声音，用户无从得知原因
-                            if let Err(e) = engine.play_file(info) {
-                                let _ = app.emit(
-                                    "download://progress",
-                                    serde_json::json!({
-                                        "url": url, "done": true, "stream": true,
-                                        "error": crate::i18n::pick(
-                                            format!("播放失败：{e}"),
-                                            format!("Playback failed: {e}"),
-                                        )
-                                    }),
-                                );
-                            }
+                        let mut info = info;
+                        info.path = path.to_string_lossy().into_owned();
+                        if info.duration_ms == 0 {
+                            info.duration_ms = probe_duration(&path);
                         }
-                    }
-                    // 下载成功后按上限清理（跳过正在播放/下载中的文件）
+                        engine.check_request(id).ok()?;
+                        let result = engine.start_file_locked(info);
+                        engine.finish_request(id).ok()?;
+                        result.err().map(|error| (id, false, error))
+                    });
+                    drop(_tx);
                     engine.evict_cache();
+                    let Some(failure) = failure else { return };
+                    failure
                 }
+            };
+            if engine.finish_request(id).is_ok() {
+                let _ = app.emit(
+                    "download://progress",
+                    serde_json::json!({ "url": url, "done": true, "stream": true, "error": error }),
+                );
+                let _ = app.emit(
+                    "player://download-failed",
+                    serde_json::json!({
+                        "error": error, "wasStreaming": was_streaming, "requestId": id,
+                        "seq": engine.play_seq.load(Ordering::Relaxed)
+                    }),
+                );
             }
         });
         Ok(())
@@ -740,7 +597,7 @@ fn download_inner(
                     .unwrap_or(false);
                 // 仅在用户仍在等待本曲开播（尚未流式起播、也未切走）时推送缓冲条，
                 // 避免已开播后的后台缓存或已切走的旧下载干扰前端进度条
-                let still_waiting = engine.want_url.read().as_deref() == Some(key);
+                let still_waiting = engine.intent.lock().waiting.as_deref() == Some(key);
                 if !suspended && still_waiting {
                     last_emit = std::time::Instant::now();
                     let pct = if total > 0 {
@@ -791,7 +648,7 @@ fn download_inner(
     if !renamed {
         eprintln!("[engine] .part 暂无法重命名（播放中仍持有），由读取器收尾");
     }
-    if engine.want_url.read().as_deref() == Some(key) {
+    if engine.intent.lock().waiting.as_deref() == Some(key) {
         let _ = app.emit(
             "download://progress",
             serde_json::json!({ "url": url, "received": received, "total": if total == 0 { received } else { total }, "pct": 100, "done": true, "stream": true }),

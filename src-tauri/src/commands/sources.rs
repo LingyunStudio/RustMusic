@@ -51,13 +51,14 @@ pub async fn delete_source(state: State<'_, AppState>, id: i64) -> Result<(), St
     Ok(())
 }
 #[tauri::command]
-pub async fn play_source(app: AppHandle, id: i64) -> Result<(), String> {
-    let task_app = app.clone();
-    super::blocking(move || play_source_task(&task_app, id)).await
+pub async fn play_source(app: AppHandle, request_id: u64, id: i64) -> Result<(), String> {
+    super::resolve_play(app, request_id, move |app| {
+        play_source_task(app, request_id, id)
+    }).await
 }
 
 /// 同步任务体：B 站源解析音频直链是阻塞网络调用
-fn play_source_task(app: &AppHandle, id: i64) -> Result<(), String> {
+fn play_source_task(app: &AppHandle, request_id: u64, id: i64) -> Result<(), String> {
     let state = app.state::<AppState>();
     // B 站视频源（bili:// 存储链接 / 原始视频链接）：解析音频直链后走在线缓存播放
     let bili_input = {
@@ -94,7 +95,7 @@ fn play_source_task(app: &AppHandle, id: i64) -> Result<(), String> {
             state
                 .recent_rev
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return engine_clone(&state).play_url(audio_url, info);
+            return engine_clone(&state).play_url(request_id, audio_url, info);
         }
     }
     let item = {
@@ -123,5 +124,5 @@ fn play_source_task(app: &AppHandle, id: i64) -> Result<(), String> {
         kgid: None,
         quality: None,
     };
-    engine_clone(&state).play_url(item.url, info)
+    engine_clone(&state).play_url(request_id, item.url, info)
 }

@@ -98,13 +98,14 @@ pub async fn netease_playlist_tracks(
 }
 
 #[tauri::command]
-pub async fn netease_play(app: AppHandle, track: NeteasePlayReq) -> Result<(), String> {
-    let task_app = app.clone();
-    super::blocking(move || netease_play_task(&task_app, track)).await
+pub async fn netease_play(app: AppHandle, request_id: u64, track: NeteasePlayReq) -> Result<(), String> {
+    super::resolve_play(app, request_id, move |app| {
+        netease_play_task(app, request_id, track)
+    }).await
 }
 
 /// 同步任务体：取链是阻塞网络调用（经 blocking 在专用线程池执行）
-fn netease_play_task(app: &AppHandle, track: NeteasePlayReq) -> Result<(), String> {
+fn netease_play_task(app: &AppHandle, request_id: u64, track: NeteasePlayReq) -> Result<(), String> {
     let state = app.state::<AppState>();
     let music_u = netease_cookie(&state);
     let quality = {
@@ -159,8 +160,9 @@ fn netease_play_task(app: &AppHandle, track: NeteasePlayReq) -> Result<(), Strin
         quality: Some(quality_label.to_string()),
     };
     let _ = app; // 事件由引擎发出
+    engine_clone(&state).check_request(request_id)?;
     super::record_online_play(&state, &info, "", false);
-    engine_clone(&state).play_url(url, info)
+    engine_clone(&state).play_url(request_id, url, info)
 }
 
 #[tauri::command]

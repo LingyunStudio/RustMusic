@@ -17,6 +17,13 @@ import type {
   BiliSpaceItem,
 } from "./types";
 
+// 请求号在发出 IPC 前分配，慢请求和乱序到达的命令均不能抢占后一次点击。
+let playRequestId = Math.floor(performance.timeOrigin * 1000);
+export const currentPlayRequestId = () => playRequestId;
+function invokePlay(command: string, args: Record<string, unknown>) {
+  return invoke<void>(command, { ...args, requestId: ++playRequestId });
+}
+
 export const api = {
   listTracks: () => invoke<TrackMeta[]>("list_tracks"),
   listFolders: () => invoke<Folder[]>("list_folders"),
@@ -105,7 +112,7 @@ export const api = {
     album: string;
     cover: string;
     durationMs: number;
-  }) => invoke<void>("bilibili_play", { track }),
+  }) => invokePlay("bilibili_play", { track }),
   biliQrCreate: () => invoke<{ key: string; qr: string }>("bilibili_qr_create"),
   biliQrCheck: (key: string) =>
     invoke<{ status: string; nickname?: string }>("bilibili_qr_check", { key }),
@@ -194,7 +201,7 @@ export const api = {
     album: string;
     cover: string;
     durationMs: number;
-  }) => invoke<void>("netease_play", { track }),
+  }) => invokePlay("netease_play", { track }),
   neteaseStatus: () => invoke<{ loggedIn: boolean; nickname: string }>("netease_status"),
   neteaseQrCreate: () => invoke<{ key: string; qr: string }>("netease_qr_create"),
   neteaseQrCheck: (key: string) =>
@@ -247,7 +254,7 @@ export const api = {
     mediaMid: string;
     durationMs: number;
     vip: boolean;
-  }) => invoke<void>("qq_play", { track }),
+  }) => invokePlay("qq_play", { track }),
   qqLyric: (songmid: string) => invoke<LyricsPayload>("qq_lyric", { songmid }),
   kugouSearch: (keyword: string, page: number) =>
     invoke<{ songs: import("./types").KgSong[] }>("kugou_search", { keyword, page }),
@@ -288,7 +295,7 @@ export const api = {
     hqHash?: string;
     sqHash?: string;
     superHash?: string;
-  }) => invoke<void>("kugou_play", { track }),
+  }) => invokePlay("kugou_play", { track }),
   kugouLyric: (hash: string) => invoke<LyricsPayload>("kugou_lyric", { hash }),
   kugouQrCreate: () => invoke<{ key: string; qr: string }>("kugou_qr_create"),
   kugouQrCheck: (key: string) =>
@@ -512,13 +519,13 @@ export const api = {
       cover: string;
       durationMs: number;
     }
-  ) => invoke<void>("navidrome_play", { server, username, track }),
+  ) => invokePlay("navidrome_play", { server, username, track }),
   navidromeForget: (server: string, username: string) =>
     invoke<void>("navidrome_forget", { server, username }),
   navidromeLyric: (id: string) =>
     invoke<import("./types").LyricsPayload>("navidrome_lyric", { id }),
-  playTrack: (id: number) => invoke<void>("play_track", { id }),
-  playSource: (id: number) => invoke<void>("play_source", { id }),
+  playTrack: (id: number) => invokePlay("play_track", { id }),
+  playSource: (id: number) => invokePlay("play_source", { id }),
   playPause: () => invoke<void>("play_pause"),
   getPlayState: () => invoke<PlayStateSnapshot | null>("get_play_state"),
   pause: () => invoke<void>("pause"),

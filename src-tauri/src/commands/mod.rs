@@ -56,6 +56,24 @@ pub(crate) fn engine_clone(state: &State<AppState>) -> std::sync::Arc<crate::eng
     state.engine.clone()
 }
 
+/// 先登记点播，再交给阻塞线程取链。定时停止或后续点播也会使迟到的错误失效。
+async fn resolve_play(
+    app: tauri::AppHandle,
+    request_id: u64,
+    task: impl FnOnce(&tauri::AppHandle) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let engine = engine_clone(&app.state::<AppState>());
+    engine.begin_request(request_id)?;
+    let result = blocking(move || task(&app)).await;
+    if result.is_err() {
+        engine.finish_request(request_id)?;
+    } else {
+        engine.check_request(request_id)?;
+    }
+    result
+}
+
 /// 在线曲目"最近播放"入库（起播成功后调用）：rid 按 kind 从 TrackInfo 推导。
 pub(crate) fn record_online_play(
     state: &State<AppState>,
