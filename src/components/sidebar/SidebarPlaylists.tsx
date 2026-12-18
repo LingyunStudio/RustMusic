@@ -242,13 +242,13 @@ export function SidebarPlaylists({
                     }}
                     className={
                       sidebarCollapsed
-                        ? `nav-item h-9 w-full rounded-xl flex items-center justify-center cursor-pointer ${
+                        ? `nav-item h-9 w-full rounded-xl flex items-center justify-center transition-all cursor-pointer ${
                             active
                               ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                               : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                           }`
                         : isSkeuo
-                          ? `nav-item h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] cursor-pointer ${
+                          ? `nav-item h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] transition-all cursor-pointer ${
                               checked
                                 ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                                 : active
@@ -256,14 +256,14 @@ export function SidebarPlaylists({
                                   : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                             }`
                           : isLiquid
-                            ? `nav-item h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-[13px] cursor-pointer ${
+                            ? `nav-item h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
                                 checked
                                   ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                                   : active
                                     ? "bg-[var(--shade-strong)] text-[var(--ink)] font-medium"
                                     : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                               }`
-                            : `nav-item h-10 pl-3 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] cursor-pointer ${
+                            : `nav-item h-10 pl-3 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
                                 checked
                                   ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                                   : active
@@ -288,7 +288,7 @@ export function SidebarPlaylists({
                   >
                     {batchMode ? (
                       <span
-                        className={`w-[17px] h-[17px] rounded-[5px] border flex items-center justify-center shrink-0 transition-colors ${
+                        className={`selection-box w-[17px] h-[17px] rounded-[5px] border flex items-center justify-center shrink-0 transition-colors ${
                           checked
                             ? "bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-on)]"
                             : "border-[var(--line)]"
@@ -374,13 +374,13 @@ export function SidebarPlaylists({
                   }}
                   className={
                     sidebarCollapsed
-                      ? `nav-item relative h-9 w-full rounded-xl flex items-center justify-center cursor-pointer ${
+                      ? `nav-item relative h-9 w-full rounded-xl flex items-center justify-center transition-all cursor-pointer ${
                           active
                             ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                             : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                         }`
                       : isSkeuo
-                        ? `nav-item relative h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] cursor-pointer ${
+                        ? `nav-item relative h-9 pl-2.5 pr-2 rounded-lg flex items-center gap-2 text-[12.5px] transition-all cursor-pointer ${
                             batchMode ? "opacity-45 pointer-events-none" : ""
                           } ${
                             active
@@ -388,14 +388,14 @@ export function SidebarPlaylists({
                               : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                           }`
                         : isLiquid
-                          ? `nav-item relative h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-[13px] cursor-pointer ${
+                          ? `nav-item relative h-9 pl-3 pr-2.5 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
                               batchMode ? "opacity-45 pointer-events-none" : ""
                             } ${
                               active
                                 ? "bg-[var(--shade-strong)] text-[var(--ink)] font-medium"
                                 : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                             }`
-                          : `nav-item relative h-10 pl-3 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] cursor-pointer ${
+                          : `nav-item relative h-10 pl-3 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] transition-all cursor-pointer ${
                               batchMode ? "opacity-45 pointer-events-none" : ""
                             } ${
                               active

@@ -44,6 +44,7 @@ export default function Sidebar() {
   const isSheep = uiTheme === "sheep";
 
   const view = useStore((s) => s.view);
+  const navIndex = NAV.findIndex((item) => item.key === view);
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useStore((s) => s.setSidebarCollapsed);
   const setView = useStore((s) => s.setView);
@@ -215,7 +216,17 @@ export default function Sidebar() {
           )}
         </button>
 
-        <nav className="flex flex-col gap-1.5">
+        <nav className={`primary-nav relative flex flex-col ${isSkeuo || sidebarCollapsed ? "compact" : ""}`}>
+          {/* 指示条跟着选中项滑动，行高和间距与按钮共用，无需读取布局。 */}
+          {navIndex >= 0 && (
+            <span
+              aria-hidden="true"
+              className="nav-cursor"
+              style={{ transform: `translateY(calc(${navIndex} * (100% + var(--nav-gap))))` }}
+            >
+              <span key={view} />
+            </span>
+          )}
           {NAV.map(({ key, zh, en, icon: Icon }) => {
             const label = tr(zh, en);
             const active = view === key;
@@ -239,24 +250,24 @@ export default function Sidebar() {
                 }}
                 className={
                   sidebarCollapsed
-                    ? `nav-item relative h-10 w-full rounded-xl flex items-center justify-center ${
+                    ? `nav-item relative w-full rounded-xl flex items-center justify-center ${
                         active
                           ? "text-[var(--ink)] font-semibold"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                       }`
                     : isSkeuo
-                      ? `nav-item relative h-10 pl-3.5 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] ${
+                      ? `nav-item relative pl-3.5 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] ${
                           active
                             ? "text-[var(--ink)] font-semibold"
                             : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                         }`
                       : isLiquid
-                        ? `nav-item relative h-11 pl-4 pr-3 rounded-2xl flex items-center gap-3 text-[13.5px] ${
+                        ? `nav-item relative pl-4 pr-3 rounded-2xl flex items-center gap-3 text-[13.5px] ${
                             active
                               ? "text-[var(--ink)] font-semibold"
                               : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                           }`
-                        : `nav-item relative h-11 pl-4 pr-3 rounded-xl flex items-center gap-3.5 text-[13.5px] ${
+                        : `nav-item relative pl-4 pr-3 rounded-xl flex items-center gap-3.5 text-[13.5px] ${
                             active
                               ? "text-[var(--ink)] font-semibold"
                               : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
@@ -288,34 +299,6 @@ export default function Sidebar() {
                             : { border: "1px solid transparent" }
                 }
               >
-                {isSkeuo && active && (
-                  <span
-                    className="nav-indicator absolute left-1.5 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full"
-                    style={{
-                      background: "var(--accent)",
-                      boxShadow: "0 0 8px var(--accent-soft)",
-                    }}
-                  />
-                )}
-                {active && !isSkeuo && (
-                  <span
-                    className={
-                      isLiquid
-                        ? "nav-indicator absolute left-1.5 top-1/2 -translate-y-1/2 w-1.5 h-4 rounded-full"
-                        : isSheep
-                          ? "nav-indicator absolute left-1.5 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-full"
-                          : "nav-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full"
-                    }
-                    style={
-                      isSheep
-                        ? {
-                            background: "var(--sheep-eq-grad)",
-                            boxShadow: "0 0 10px var(--sheep-gold-soft)",
-                          }
-                        : { background: "var(--accent)" }
-                    }
-                  />
-                )}
                 <Icon
                   size={isSkeuo ? 16 : 17}
                   strokeWidth={isSkeuo || isLiquid ? 2 : 1.9}
@@ -415,7 +398,7 @@ export default function Sidebar() {
             title={sidebarCollapsed ? tr("设置", "Settings") : undefined}
             className={
               sidebarCollapsed
-                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center ${
+                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center transition-all ${
                     view === "settings"
                       ? "bg-[var(--shade-strong)] text-[var(--accent-strong)]"
                       : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
@@ -425,12 +408,12 @@ export default function Sidebar() {
                       view === "settings" ? "!text-[var(--accent-strong)] font-semibold" : ""
                     }`
                   : isLiquid
-                    ? `nav-item flex-1 min-w-0 h-10 px-3.5 rounded-xl flex items-center gap-3 text-[13px] ${
+                    ? `nav-item flex-1 min-w-0 h-10 px-3.5 rounded-xl flex items-center gap-3 text-[13px] transition-all ${
                         view === "settings"
                           ? "bg-[var(--shade-strong)] text-[var(--ink)] font-medium"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                       }`
-                    : `nav-item flex-1 min-w-0 h-11 px-4 rounded-xl flex items-center gap-3.5 text-[13.5px] ${
+                    : `nav-item flex-1 min-w-0 h-11 px-4 rounded-xl flex items-center gap-3.5 text-[13.5px] transition-all ${
                         view === "settings"
                           ? "bg-[var(--shade-strong)] text-[var(--ink)]"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
@@ -457,7 +440,7 @@ export default function Sidebar() {
             title={tr("皮肤", "Skins")}
             className={
               sidebarCollapsed
-                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center ${
+                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center transition-all ${
                     skinOpen
                       ? "bg-[var(--shade-strong)] text-[var(--accent-strong)]"
                       : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
@@ -467,12 +450,12 @@ export default function Sidebar() {
                       skinOpen ? "!text-[var(--accent-strong)] font-semibold" : ""
                     }`
                   : isLiquid
-                    ? `nav-item h-10 px-3 rounded-xl flex items-center gap-2 text-[13px] shrink-0 ${
+                    ? `nav-item h-10 px-3 rounded-xl flex items-center gap-2 text-[13px] shrink-0 transition-all ${
                         skinOpen
                           ? "bg-[var(--shade-strong)] text-[var(--ink)] font-medium"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                       }`
-                    : `nav-item h-11 px-3.5 rounded-xl flex items-center gap-2 text-[13.5px] shrink-0 ${
+                    : `nav-item h-11 px-3.5 rounded-xl flex items-center gap-2 text-[13.5px] shrink-0 transition-all ${
                         skinOpen
                           ? "bg-[var(--shade-strong)] text-[var(--ink)]"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"

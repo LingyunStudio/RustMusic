@@ -24,7 +24,7 @@ export function Select<T extends string | number>({
 }) {
   const [open, setOpen] = useState(false);
   const { listRef: popRef, indexRef, highlight, onMouseMove } = useListHighlight(open, options);
-  const [pos, setPos] = useState({ left: 0, top: 0, width: 0 });
+  const [pos, setPos] = useState({ left: 0, top: 0, width: 0, above: false });
   const btnRef = useRef<HTMLButtonElement>(null);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
@@ -43,7 +43,7 @@ export function Select<T extends string | number>({
     const estH = Math.min(options.length * 32 + 12, 260);
     const placeAbove = r.bottom + 4 + estH > window.innerHeight && r.top - 4 - estH > 0;
     const top = placeAbove ? r.top - 4 - estH : r.bottom + 4;
-    setPos({ left, top, width: w });
+    setPos({ left, top, width: w, above: placeAbove });
   };
 
   const toggle = () => {
@@ -132,7 +132,10 @@ export function Select<T extends string | number>({
             className={`fixed z-[75] glass-strong p-1.5 shadow-2xl anim-menu overflow-y-auto ${
               isLiquid ? "!rounded-2xl" : "rounded-xl"
             }`}
-            style={{ left: pos.left, top: pos.top, width: pos.width, maxHeight: 260 }}
+            style={{
+              left: pos.left, top: pos.top, width: pos.width, maxHeight: 260,
+              transformOrigin: pos.above ? "bottom center" : "top center",
+            }}
             onMouseDown={(e) => e.stopPropagation()}
           >
             {options.map((o, idx) => {

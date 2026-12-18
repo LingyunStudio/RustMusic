@@ -295,10 +295,26 @@ html[data-ui="skeuo"][data-theme="light"] .glass-strong {
     inset 0 -1px 0 rgba(36, 30, 22, 0.07);
 }
 
+/* 图标按钮微弹跳反馈 */
+html[data-ui="skeuo"] button:active > svg {
+  transform: scale(0.9);
+  transition: transform 0.1s ease;
+}
+html[data-ui="skeuo"] button:not(:active) > svg {
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html[data-ui="skeuo"] .btn-ghost:active > svg {
+  animation: sk-heartPop 0.34s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 /* ---------- 动画 ---------- */
 @keyframes sk-fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+@keyframes sk-riseIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 @keyframes sk-npIn {
   from { opacity: 0; transform: scale(0.975); }
@@ -308,10 +324,30 @@ html[data-ui="skeuo"][data-theme="light"] .glass-strong {
   from { opacity: 0; transform: translateY(10px) scale(0.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+@keyframes sk-menuIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
 @keyframes sk-eqBar {
   0%, 100% { transform: scaleY(0.3); }
   50% { transform: scaleY(1); }
 }
+@keyframes sk-viewIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+html[data-ui="skeuo"] .anim-view {
+  animation: sk-viewIn 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes sk-rowIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+html[data-ui="skeuo"] .anim-row {
+  animation: sk-rowIn 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: calc(var(--row-idx, 0) * 20ms);
+}
+
 /* 主按钮微妙光泽扫过 */
 html[data-ui="skeuo"] .btn-primary {
   position: relative;
@@ -337,6 +373,13 @@ html[data-ui="skeuo"] .btn-primary:hover::after {
 @keyframes sk-shineSweep {
   from { transform: translateX(-120%); }
   to { transform: translateX(120%); }
+}
+
+@keyframes sk-heartPop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.28); }
+  70% { transform: scale(0.94); }
+  100% { transform: scale(1); }
 }
 
 @keyframes sk-barIn {
@@ -488,9 +531,25 @@ html[data-ui="skeuo"][data-skin="on"][data-custom-text="dark"] {
 }
 
 /* ---------- 侧栏导航项（精密机架轻触键） ---------- */
+@keyframes sk-indicatorIn {
+  from { transform: translateY(-50%) scaleY(0); opacity: 0; }
+  to { transform: translateY(-50%) scaleY(1); opacity: 1; }
+}
+html[data-ui="skeuo"] .anim-indicator {
+  animation: sk-indicatorIn 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
 html[data-ui="skeuo"] .nav-item {
+  position: relative;
+  overflow: hidden;
   border-radius: 10px;
   border: 1px solid transparent;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.12s ease,
+    box-shadow 0.16s ease,
+    border-color 0.16s ease;
 }
 html[data-ui="skeuo"] .nav-item:hover {
   background: rgba(255, 248, 236, 0.045);
@@ -501,6 +560,16 @@ html[data-ui="skeuo"][data-theme="light"] .nav-item:hover {
   border-color: rgba(36, 30, 22, 0.08);
   box-shadow: 0 1px 3px rgba(42, 35, 24, 0.06), inset 0 1px 0 #ffffff;
 }
+html[data-ui="skeuo"] .nav-item:active {
+  transform: translateY(0.5px);
+}
+html[data-ui="skeuo"] .nav-item > svg {
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-ui="skeuo"] .nav-item:hover > svg {
+  transform: scale(1.06);
+}
+
 /* ---------- 歌词行 ---------- */
 html[data-ui="skeuo"] .lyric-line {
   transform-origin: center;
@@ -587,8 +656,10 @@ html[data-ui="skeuo"] .dynamic-gradient-layer {
 }
 
 html[data-ui="skeuo"] .anim-fade { animation: sk-fadeIn 0.22s ease both; }
+html[data-ui="skeuo"] .anim-rise { animation: sk-riseIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 html[data-ui="skeuo"] .anim-np { animation: sk-npIn 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 html[data-ui="skeuo"] .anim-toast { animation: sk-toastIn 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html[data-ui="skeuo"] .anim-menu { animation: sk-menuIn 0.13s ease both; }
 
 /* 播放中均衡柱 */
 html[data-ui="skeuo"] .eq-bars {
@@ -1260,6 +1331,24 @@ html[data-ui="skeuo"] .skeuo-row.active {
 html[data-ui="skeuo"] .skeuo-row.checked {
   background: var(--accent-weak) !important;
   border-color: color-mix(in srgb, var(--accent-strong) 38%, transparent) !important;
+}
+
+/* ---------- 全局按钮动效兜底 ---------- */
+html[data-ui="skeuo"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.titlebar-btn):hover {
+  filter: brightness(1.08);
+  transition: filter 0.15s ease, transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html[data-ui="skeuo"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.titlebar-btn):not(:hover) {
+  transition: filter 0.22s ease, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html[data-ui="skeuo"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.select-trigger):not(.select-option):active {
+  transform: scale(0.95);
+  filter: brightness(0.94);
+}
+html[data-ui="skeuo"] .btn-secondary:active,
+html[data-ui="skeuo"] .chip:active {
+  transform: scale(0.97);
+  filter: brightness(0.96);
 }
 
 /* 标题栏窗口按钮（低调精致的阳极小键） */

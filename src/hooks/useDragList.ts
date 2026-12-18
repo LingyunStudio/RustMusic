@@ -190,6 +190,11 @@ export function useDragList(onSubmit: (from: number, to: number) => void, count?
       st.dragging = true;
       document.body.classList.add("dragging-rows");
       container.classList.add("drag-list-active");
+      for (const r of rows) {
+        // 入场动画必须禁用：rowIn 的 delay 绑定 --row-idx，重排后 delay
+        // 变化会让已完成的动画倒放（整列表重新入场闪一遍）
+        r.style.animation = "none";
+      }
       row.style.pointerEvents = "";
       row.style.transition = "none"; // 被拖行 1:1 跟随，不平滑
       row.classList.add("drag-row-ghost");

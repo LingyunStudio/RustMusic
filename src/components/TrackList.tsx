@@ -248,6 +248,7 @@ export default function TrackList({
           key={`local-${t.id}`}
           track={t}
           idxNum={r.idxNum}
+          animateIn={r.idxNum < win.introRows}
           active={active}
           playing={playing}
           checked={!!selection?.active && selection.keys.has(selKey)}
@@ -297,6 +298,7 @@ export default function TrackList({
         key={`online-${e.kind}-${e.onlineId}`}
         entry={e}
         idxNum={r.idxNum}
+        animateIn={r.idxNum < win.introRows}
         active={active}
         playing={playing}
         checked={!!selection?.active && selection.keys.has(failKey)}

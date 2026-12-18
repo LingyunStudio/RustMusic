@@ -1,0 +1,140 @@
+/* 主导航共用一条游标。文字和底色立即响应，游标可在连点时从当前位置改向。 */
+.primary-nav {
+  --nav-gap: 0.375rem;
+  --nav-height: 2.75rem;
+  gap: var(--nav-gap);
+}
+.primary-nav.compact {
+  --nav-height: 2.5rem;
+}
+.primary-nav > .nav-item,
+.nav-cursor {
+  height: var(--nav-height);
+}
+.nav-cursor {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  transition: transform 310ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+.nav-cursor > span {
+  width: 3px;
+  height: 20px;
+  border-radius: 99px;
+  background: var(--accent);
+  animation: cursorSettle 350ms ease-out;
+}
+@keyframes cursorSettle {
+  0%   { transform: scaleY(0.62); }
+  46%  { transform: scaleY(1.32); }
+  78%  { transform: scaleY(0.94); }
+  100% { transform: scaleY(1); }
+}
+html[data-ui="standard"] .nav-cursor { left: 3px; }
+html[data-ui="liquid"] .nav-cursor > span {
+  width: 6px;
+  height: 16px;
+}
+html[data-ui="skeuo"] .nav-cursor > span {
+  height: 16px;
+  box-shadow: 0 0 8px var(--accent-soft);
+}
+html[data-ui="sheep"] .nav-cursor > span {
+  width: 3.5px;
+  background: var(--sheep-eq-grad);
+  box-shadow: 0 0 10px var(--sheep-gold-soft);
+}
+html[data-ui="sheep"][data-theme="light"] .nav-cursor > span {
+  background: linear-gradient(#fff0bb, #eac176);
+}
+
+/* 掠光走完后在透明状态归位。快速划过多项时，离开的高光就地淡出。 */
+html[data-ui] .nav-item::before {
+  opacity: 0;
+  transition: opacity 95ms ease-out, transform 0s linear 95ms;
+}
+html[data-ui] .nav-item:hover::before {
+  opacity: 1;
+  transition: opacity 85ms ease-out, transform 415ms cubic-bezier(0.22, 0.65, 0.32, 1);
+}
+html[data-ui] .nav-item > svg {
+  transition: transform 240ms cubic-bezier(0.2, 1.45, 0.38, 1);
+}
+html[data-ui] .nav-item:active > svg {
+  transform: scale(0.92);
+  transition-duration: 65ms;
+}
+
+/* 松开按钮时外框回弹，按住期间保留各主题的图标弹跳。 */
+html[data-ui] .btn-ghost:not(:active) {
+  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out,
+    transform 280ms cubic-bezier(0.18, 1.8, 0.42, 1);
+}
+html[data-ui] .btn-ghost:active,
+html[data-ui] .btn-primary:active {
+  transition-duration: 55ms;
+}
+
+/* 歌曲序号淡出时，播放键从原点显现。只在当前行上运行。 */
+@keyframes playReveal {
+  from { opacity: 0; translate: 0 3px; scale: 0.76; }
+  68%  { opacity: 1; translate: 0 0; scale: 1.045; }
+}
+.group:hover .track-play {
+  animation: playReveal 195ms ease-out;
+}
+
+/* 勾选反馈只作用于当前框，批量全选和滚动重挂载时不逐个播放。 */
+.selection-box {
+  transition: scale 230ms cubic-bezier(0.2, 1.6, 0.4, 1),
+    background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.selection-box:active {
+  scale: 0.88;
+  transition-duration: 60ms;
+}
+@starting-style {
+  :is(.group, .nav-item):hover .selection-box > svg {
+    scale: 0.35;
+    opacity: 0;
+  }
+}
+.selection-box > svg {
+  transition: scale 260ms cubic-bezier(0.18, 1.65, 0.4, 1), opacity 110ms ease-out;
+}
+
+/* 先呈现页面与标题，再让首屏歌曲依次落位。后排间隔缩短，避免等待叠加。
+   沿用主题的关键帧和 virtual-scrolled / drag-list-active 的滚动、拖拽保护。 */
+html[data-ui] .anim-view {
+  animation-timing-function: cubic-bezier(0.2, 0.82, 0.24, 1);
+}
+html[data-ui] .anim-rise {
+  animation-duration: 300ms;
+  animation-timing-function: cubic-bezier(0.16, 0.9, 0.28, 1);
+}
+html[data-ui] .anim-row {
+  animation-duration: 280ms;
+  animation-delay: calc(32ms + min(var(--row-idx, 0) * 25ms, 76ms + var(--row-idx, 0) * 10ms));
+  animation-timing-function: cubic-bezier(0.18, 0.86, 0.32, 1);
+}
+html[data-ui] .anim-menu {
+  animation-duration: 165ms;
+  animation-timing-function: cubic-bezier(0.2, 0.94, 0.3, 1.14);
+  animation-fill-mode: backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-cursor {
+    transition-duration: 185ms;
+  }
+  .nav-cursor > span {
+    animation-duration: 220ms;
+  }
+  html[data-ui] .anim-row {
+    animation-duration: 240ms;
+  }
+}

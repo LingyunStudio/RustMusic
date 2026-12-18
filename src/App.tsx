@@ -590,11 +590,23 @@ export default function App() {
 
 /** 全屏播放时的唤起式播放条：贴底热区 hover 浮现，移开收回 */
 function FullscreenPlayerBar() {
+  const [show, setShow] = useState(false);
   return (
-    <div className="fullscreen-player absolute bottom-0 left-0 right-0 z-50">
+    <div
+      className="absolute bottom-0 left-0 right-0 z-50"
+      onMouseEnter={() => setShow(true)}
+      onMouseLeave={() => setShow(false)}
+    >
       {/* 贴底唤起热区（常驻可交互，24px 高） */}
       <div className="h-6" />
-      <div className="fullscreen-controls px-6 pb-4 pt-1">
+      <div
+        className="px-6 pb-4 pt-1 transition-all duration-300 ease-out"
+        style={{
+          opacity: show ? 1 : 0,
+          transform: show ? "translateY(0)" : "translateY(24px)",
+          pointerEvents: show ? "auto" : "none",
+        }}
+      >
         <PlayerBar centered />
       </div>
     </div>

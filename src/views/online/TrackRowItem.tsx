@@ -12,6 +12,7 @@ import type { OnlineRow } from "../../utils/online";
 function TrackRowItemInner({
   row: t,
   index: i,
+  animateIn,
   batchMode,
   checked,
   onToggleSel,
@@ -24,6 +25,7 @@ function TrackRowItemInner({
 }: {
   row: OnlineRow;
   index: number;
+  animateIn: boolean;
   batchMode: boolean;
   checked: boolean;
   onToggleSel: () => void;
@@ -59,11 +61,11 @@ function TrackRowItemInner({
   const isSheep = uiTheme === "sheep";
 
   const rowClass = isSkeuo
-    ? `track-row skeuo-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
+    ? `${animateIn ? "anim-row" : ""} skeuo-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
         batchMode ? (checked ? "checked" : "") : active ? "active" : ""
       }`
     : isLiquid
-      ? `track-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
+      ? `${animateIn ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
           batchMode
             ? checked
               ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm"
@@ -73,10 +75,10 @@ function TrackRowItemInner({
               : "hover:bg-[var(--shade-hover)] border border-transparent"
         }`
       : isSheep
-        ? `track-row sheep-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] cursor-default ${
+        ? `${animateIn ? "anim-row" : ""} sheep-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] cursor-default ${
             batchMode ? (checked ? "checked" : "") : active ? "active" : ""
           }`
-        : `track-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
+        : `${animateIn ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
             batchMode
               ? checked
                 ? "bg-[var(--accent-weak)]"
@@ -89,6 +91,7 @@ function TrackRowItemInner({
   return (
     <div
       key={`${t.kind}-${t.id}`}
+      style={{ ["--row-idx" as string]: Math.min(i, 12) }}
       className={rowClass}
       onClick={batchMode ? (ev) => { ev.stopPropagation(); onToggleSel(); } : undefined}
       onDoubleClick={() => !batchMode && onPlay()}
@@ -97,7 +100,7 @@ function TrackRowItemInner({
       <div className="relative h-11 flex items-center justify-center">
         {batchMode ? (
           <span
-            className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
+            className={`selection-box w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
               checked
                 ? "bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-on)]"
                 : "border-[var(--line)] group-hover:border-[var(--accent)]"
@@ -115,7 +118,7 @@ function TrackRowItemInner({
               {String(i + 1).padStart(2, "0")}
             </span>
             <button
-              className={`absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 row-play ${
+              className={`absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center track-play opacity-0 group-hover:opacity-100 hover:scale-105 ${
                 active
                   ? "bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.2)]"
                   : "bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.18)]"

@@ -6,6 +6,7 @@ import { fmtTime, trackArtist, trackTitle } from "../../utils";
 import CoverImg from "../CoverImg";
 
 interface SharedRowProps {
+  animateIn: boolean;
   idxNum: number;
   active: boolean;
   playing: boolean;
@@ -30,6 +31,7 @@ interface SharedRowProps {
 export function LocalTrackRow({
   track: t,
   idxNum,
+  animateIn,
   active,
   playing,
   checked,
@@ -52,12 +54,13 @@ export function LocalTrackRow({
   onPlayNext: () => void;
 }) {
   const { tr } = useI18n();
+  const animCls = animateIn ? "anim-row" : "";
   const rowClass = isSkeuo
-    ? `track-row skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[12px] cursor-default ${
+    ? `${animCls} skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[12px] cursor-default ${
         checked ? "checked" : active ? "active" : ""
       }`
     : isLiquid
-      ? `track-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-5 rounded-xl transition-colors duration-150 cursor-default ${
+      ? `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-5 rounded-xl transition-colors duration-150 cursor-default ${
           checked
             ? "bg-[var(--accent-weak)] border border-[var(--accent-soft)]"
             : active
@@ -65,16 +68,17 @@ export function LocalTrackRow({
               : "hover:bg-[var(--shade-hover)] border border-transparent"
         }`
       : isSheep
-        ? `track-row sheep-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] cursor-default ${
+        ? `${animCls} sheep-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] cursor-default ${
             checked ? "checked" : active ? "active" : ""
           }`
-        : `track-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] transition-colors duration-150 cursor-default ${
+        : `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] transition-colors duration-150 cursor-default ${
             checked || active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
           }`;
 
   return (
     <div
       {...dragProps}
+      style={{ ["--row-idx" as string]: Math.min(idxNum, 12) }}
       className={rowClass}
       onClick={
         selectionActive
@@ -91,7 +95,7 @@ export function LocalTrackRow({
       <div className="relative h-12 flex items-center justify-center">
         {selectionActive ? (
           <span
-            className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
+            className={`selection-box w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
               checked
                 ? "bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-on)]"
                 : "border-[var(--line)] group-hover:border-[var(--accent)]"
@@ -109,7 +113,7 @@ export function LocalTrackRow({
               {String(idxNum + 1).padStart(2, "0")}
             </span>
             <button
-              className={`absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 row-play ${
+              className={`absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center track-play opacity-0 group-hover:opacity-100 hover:scale-105 ${
                 active
                   ? "bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.2)]"
                   : "bg-[var(--play-btn-bg)] text-[var(--play-btn-on)] shadow-[0_2px_10px_rgba(0,0,0,0.18)]"
@@ -305,6 +309,7 @@ export function LocalTrackRow({
 export function OnlineTrackRow({
   entry: e,
   idxNum,
+  animateIn,
   active,
   playing,
   checked,
@@ -332,12 +337,13 @@ export function OnlineTrackRow({
 }) {
   const { tr } = useI18n();
   const dead = unavailableReason != null;
+  const animCls = animateIn ? "anim-row" : "";
   const rowClass = isSkeuo
-    ? `track-row skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[12px] cursor-default ${
+    ? `${animCls} skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[12px] cursor-default ${
         checked ? "checked" : active ? "active" : ""
       } ${dead ? "opacity-45" : ""}`
     : isLiquid
-      ? `track-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-5 rounded-xl transition-colors duration-150 cursor-default ${
+      ? `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-5 rounded-xl transition-colors duration-150 cursor-default ${
           checked
             ? "bg-[var(--accent-weak)] border border-[var(--accent-soft)]"
             : active
@@ -345,10 +351,10 @@ export function OnlineTrackRow({
               : "hover:bg-[var(--shade-hover)] border border-transparent"
         } ${dead ? "opacity-45" : ""}`
       : isSheep
-        ? `track-row sheep-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] cursor-default ${
+        ? `${animCls} sheep-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] cursor-default ${
             checked ? "checked" : active ? "active" : ""
           } ${dead ? "opacity-45" : ""}`
-        : `track-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] transition-colors duration-150 cursor-default ${
+        : `${animCls} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[64px] px-4 rounded-[13px] transition-colors duration-150 cursor-default ${
             checked || active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
           } ${dead ? "opacity-45" : ""}`;
 
@@ -358,6 +364,7 @@ export function OnlineTrackRow({
   return (
     <div
       {...dragProps}
+      style={{ ["--row-idx" as string]: Math.min(idxNum, 12) }}
       title={dead ? tr(`无法播放：${unavailableReason}`, `Unplayable: ${unavailableReason}`) : undefined}
       className={rowClass}
       onClick={
@@ -374,7 +381,7 @@ export function OnlineTrackRow({
       <div className="relative h-12 flex items-center justify-center">
         {selectionActive ? (
           <span
-            className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
+            className={`selection-box w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
               checked
                 ? "bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-on)]"
                 : "border-[var(--line)] group-hover:border-[var(--accent)]"
@@ -392,7 +399,7 @@ export function OnlineTrackRow({
               {String(idxNum + 1).padStart(2, "0")}
             </span>
             <button
-              className="absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 row-play bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.2)]"
+              className="absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center track-play opacity-0 group-hover:opacity-100 hover:scale-105 bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.2)]"
               onClick={(ev) => {
                 ev.stopPropagation();
                 onPlayOrToggle();

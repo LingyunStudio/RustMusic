@@ -303,7 +303,7 @@ export function SearchSuggestDropdown({
                 data-option-index={idx}
                 onMouseMove={onMouseMove}
                 onClick={() => onSelectKeyword(h)}
-                className="group flex items-center justify-between gap-2 px-3.5 py-2 text-[12.5px] cursor-pointer text-[var(--ink-2)] data-highlighted:bg-[var(--shade-hover)] data-highlighted:text-[var(--ink)]"
+                className="group flex items-center justify-between gap-2 px-3.5 py-2 text-[12.5px] cursor-pointer transition-colors text-[var(--ink-2)] data-highlighted:bg-[var(--shade-hover)] data-highlighted:text-[var(--ink)]"
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <History size={13} className="shrink-0 text-[var(--ink-3)]" />
@@ -343,7 +343,7 @@ export function SearchSuggestDropdown({
                   data-option-index={idx}
                   onMouseMove={onMouseMove}
                   onClick={() => onSelectItem(item)}
-                  className="w-full text-left flex items-center gap-2.5 px-3.5 py-2 text-[12.5px] cursor-pointer text-[var(--ink-2)] data-highlighted:bg-[var(--shade-hover)] data-highlighted:text-[var(--ink)]"
+                  className="w-full text-left flex items-center gap-2.5 px-3.5 py-2 text-[12.5px] cursor-pointer transition-colors text-[var(--ink-2)] data-highlighted:bg-[var(--shade-hover)] data-highlighted:text-[var(--ink)]"
                 >
                   {item.cover ? (
                     <CoverImg

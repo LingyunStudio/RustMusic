@@ -87,6 +87,7 @@ export function OnlineResultsBody({
     onScroll: () => void;
     start: number;
     end: number;
+    introRows: number;
   };
   onToggleSel: (row: OnlineRow) => void;
   onPlayRow: (idx: number) => void;
@@ -190,6 +191,7 @@ export function OnlineResultsBody({
                   key={`${t.kind}-${t.id}`}
                   row={t}
                   index={i}
+                  animateIn={i < win.introRows}
                   batchMode={batchMode}
                   checked={checked}
                   onToggleSel={() => onToggleSel(t)}

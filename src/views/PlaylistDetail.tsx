@@ -407,6 +407,7 @@ export default function PlaylistDetail({ id }: { id: number }) {
                     key={r.entry.rowid}
                     row={r}
                     index={i}
+                    animateIn={i < win.introRows}
                     active={active}
                     playing={active && playing}
                     batchMode={batchMode}

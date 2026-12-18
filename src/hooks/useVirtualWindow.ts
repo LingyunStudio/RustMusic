@@ -13,7 +13,7 @@ import { createElement, useCallback, useLayoutEffect, useRef, useState, type Rea
  */
 export function useVirtualWindow(count: number, rowHeight: number, overscan = 8) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [range, setRange] = useState({ start: 0, end: 0 });
+  const [range, setRange] = useState({ start: 0, end: 0, introRows: 0 });
   const rangeRef = useRef(range);
   const countRef = useRef(count);
   countRef.current = count;
@@ -27,8 +27,8 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
       // 清空列表必须归零：保留旧 range 会留下 start×rowHeight 的空白
       // spacer，把空态提示顶出可视区（count=0 后不再有滚动事件可自愈）
       if (rangeRef.current.start !== 0 || rangeRef.current.end !== 0) {
-        rangeRef.current = { start: 0, end: 0 };
-        setRange({ start: 0, end: 0 });
+        rangeRef.current = { start: 0, end: 0, introRows: 0 };
+        setRange(rangeRef.current);
       }
       return;
     }
@@ -37,10 +37,12 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
     const step = Math.max(1, Math.floor(overscan / 2));
     const first = Math.floor(Math.max(0, el.scrollTop) / rowHeight / step) * step;
     const start = Math.max(0, first - overscan);
-    const end = Math.min(total, first + Math.ceil(el.clientHeight / rowHeight) + step + overscan);
+    const visibleRows = Math.ceil(el.clientHeight / rowHeight);
+    const end = Math.min(total, first + visibleRows + step + overscan);
     const cur = rangeRef.current;
     if (cur.start !== start || cur.end !== end) {
-      const next = { start, end };
+      // 预渲染的屏外行无需入场动画。复用本次测量，不额外读布局。
+      const next = { start, end, introRows: Math.min(visibleRows, 24) };
       rangeRef.current = next;
       setRange(next);
     }
@@ -48,6 +50,9 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
 
   // 滚动重算 rAF 节流：一帧至多一次 setState
   const onScroll = useCallback(() => {
+    // 回滚时重新挂载的头几行不再重复播放入场动画。
+    const el = containerRef.current;
+    if (el && !el.classList.contains("virtual-scrolled")) el.classList.add("virtual-scrolled");
     if (rafRef.current) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = 0;
@@ -87,7 +92,7 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
   }, [count, measure]);
 
   return {
-    containerRef, rowHeight, onScroll, scrollToIndex,
+    containerRef, rowHeight, onScroll, scrollToIndex, introRows: range.introRows,
     start: Math.min(range.start, count),
     end: Math.min(range.end, count),
   };

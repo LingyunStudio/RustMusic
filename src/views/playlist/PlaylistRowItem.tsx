@@ -44,6 +44,7 @@ export type DetailRow =
 export const PlaylistRowItem = memo(function PlaylistRowItem({
   row: r,
   index: i,
+  animateIn,
   active,
   playing,
   batchMode,
@@ -61,6 +62,7 @@ export const PlaylistRowItem = memo(function PlaylistRowItem({
 }: {
   row: DetailRow;
   index: number;
+  animateIn: boolean;
   active: boolean;
   playing: boolean;
   batchMode: boolean;
@@ -88,20 +90,21 @@ export const PlaylistRowItem = memo(function PlaylistRowItem({
   return (
     <div
       {...(batchMode ? undefined : rowProps(i))}
+      style={{ ["--row-idx" as string]: Math.min(i, 12) }}
       className={
         isSkeuo
-          ? `track-row skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
+          ? `${animateIn ? "anim-row" : ""} skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
               isSelected ? "checked" : active ? "active" : ""
             } ${dead ? "opacity-45" : ""}`
           : isLiquid
-            ? `track-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
+            ? `${animateIn ? "anim-row" : ""} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
                 isSelected
                   ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm"
                   : active
                     ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm font-medium"
                     : "hover:bg-[var(--shade-hover)] border border-transparent"
               } ${dead ? "opacity-45" : ""}`
-            : `track-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
+            : `${animateIn ? "anim-row" : ""} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
                 isSelected
                   ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                   : active
@@ -126,7 +129,7 @@ export const PlaylistRowItem = memo(function PlaylistRowItem({
         {batchMode ? (
           <button
             type="button"
-            className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center shrink-0 transition-colors ${
+            className={`selection-box w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center shrink-0 transition-colors ${
               isSelected
                 ? "bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-on)]"
                 : "border-[var(--line)] hover:border-[var(--accent)]"
@@ -148,7 +151,7 @@ export const PlaylistRowItem = memo(function PlaylistRowItem({
               {String(i + 1).padStart(2, "0")}
             </span>
             <button
-              className="absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 row-play bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.2)]"
+              className="absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center track-play opacity-0 group-hover:opacity-100 hover:scale-105 bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.2)]"
               onClick={(ev) => {
                 ev.stopPropagation();
                 onPlay(i, active);

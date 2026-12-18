@@ -1,5 +1,7 @@
 
 
+
+
 /* ---------- 主题变量 ----------
    :root 为暗色（默认）；html[data-theme="light"] 为浅色。
    --accent 系列由 JS 按用户选择的强调色写入。
@@ -552,11 +554,29 @@ html[data-ui="liquid"] .liquid-input:focus {
     0 6px 18px -6px var(--accent-soft);
 }
 
+/* ---------- 全局统一交互反馈：任何图标按钮按下都弹跳 ---------- */
+html[data-ui="liquid"] button:active > svg {
+  transform: scale(0.88);
+  transition: transform 0.1s ease;
+}
+html[data-ui="liquid"] button:not(:active) > svg {
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+/* 爱心按钮保留更明显的弹跳动画（优先级更高） */
+html[data-ui="liquid"] .btn-ghost:active > svg {
+  animation: lg-heartPop 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 /* ---------- 动画 ---------- */
 
 @keyframes lg-fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+
+@keyframes lg-riseIn {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes lg-npIn {
@@ -569,9 +589,33 @@ html[data-ui="liquid"] .liquid-input:focus {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+@keyframes lg-menuIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
 @keyframes lg-eqBar {
   0%, 100% { transform: scaleY(0.3); }
   50% { transform: scaleY(1); }
+}
+
+/* ---------- 高级动效 ---------- */
+
+/* 视图切换：内容上浮 + 淡入（使用 backwards 避免动画结束后残留 transform 破坏子元素 backdrop-filter 采样） */
+@keyframes lg-viewIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.995); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+html[data-ui="liquid"] .anim-view{ animation: lg-viewIn 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+
+/* 列表行 stagger 入场：第 n 行延迟 n*24ms，前 12 行有入场编排 */
+@keyframes lg-rowIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+html[data-ui="liquid"] .anim-row {
+  animation: lg-rowIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: calc(var(--row-idx, 0) * 24ms);
 }
 
 /* 主按钮光泽扫过（hover 时高光从左到右掠过） */
@@ -599,6 +643,18 @@ html[data-ui="liquid"] .btn-primary:hover::after {
 @keyframes lg-shineSweep {
   from { transform: translateX(-120%); }
   to { transform: translateX(120%); }
+}
+
+/* 收藏爱心弹出反馈 */
+@keyframes lg-heartPop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.35); }
+  70% { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
+/* 点击爱心类按钮时图标弹跳（:active 瞬时触发，无需 JS state） */
+html[data-ui="liquid"] .btn-ghost:active > svg {
+  animation: lg-heartPop 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 /* 播放条滑入（必须用 backwards：若用 both 会永久保留 transform: translateY(0) 形成 Backdrop Root，
@@ -717,6 +773,56 @@ html[data-ui="liquid"][data-skin="on"][data-custom-text="dark"] {
   --ink: #1a202c;
   --ink-2: rgba(26, 32, 44, 0.86);
   --ink-3: rgba(26, 32, 44, 0.66);
+}
+
+/* 强调色光标跟随侧栏按钮（选中指示条弹性进入） */
+@keyframes lg-indicatorIn {
+  from { transform: translateY(-50%) scaleY(0); opacity: 0; }
+  to { transform: translateY(-50%) scaleY(1); opacity: 1; }
+}
+html[data-ui="liquid"] .anim-indicator {
+  animation: lg-indicatorIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* 侧栏项 hover：左侧滑入高光 + 文字滑移（所有侧栏按钮统一） */
+html[data-ui="liquid"] .nav-item {
+  position: relative;
+  overflow: hidden;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-ui="liquid"] .nav-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    var(--shade-hover) 35%,
+    var(--shade-strong) 50%,
+    var(--shade-hover) 65%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
+}
+html[data-ui="liquid"] .nav-item:hover::before {
+  transform: translateX(100%);
+}
+html[data-ui="liquid"] .nav-item:hover {
+  transform: translateX(2px);
+}
+html[data-ui="liquid"] .nav-item:active {
+  transform: translateX(2px) scale(0.985);
+}
+html[data-ui="liquid"] .nav-item > svg {
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-ui="liquid"] .nav-item:hover > svg {
+  transform: scale(1.12);
 }
 
 /* Apple Music 式歌词行：切换行时的字号/字重/透明/缩放平滑过渡；
@@ -867,8 +973,10 @@ html[data-ui="liquid"] .anim-liquid-caustics {
 }
 
 html[data-ui="liquid"] .anim-fade{ animation: lg-fadeIn 0.25s ease both; }
+html[data-ui="liquid"] .anim-rise{ animation: lg-riseIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 html[data-ui="liquid"] .anim-np{ animation: lg-npIn 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 html[data-ui="liquid"] .anim-toast{ animation: lg-toastIn 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+html[data-ui="liquid"] .anim-menu{ animation: lg-menuIn 0.13s ease both; }
 
 /* 播放中的曲目动效 */
 html[data-ui="liquid"] .eq-bars {
@@ -1129,6 +1237,41 @@ html[data-ui="liquid"] input[type="range"]:hover::-webkit-slider-thumb {
 }
 html[data-ui="liquid"] input[type="range"]:active::-webkit-slider-thumb {
   transform: scale(0.95);
+}
+
+/* ---------- 全局按钮动效兜底 ----------
+   原则：任何按钮 hover 有反馈、active 有弹性回缩。
+   · 前面的 button:active > svg 规则已给图标按钮提供弹跳；
+   · btn-* / nav-item 自带动效，且都在本块之前定义，specificity 相同
+     时后写的会覆盖，因此这里仅用「无冲突的补充」：亮度 + filter + 弹性 scale。
+   · 已有 :active transform 的类（btn-ghost 等）不受影响：本块选择器更靠后，
+     但那些类规则带同等 specificity 且更早 —— 为避免覆盖，用 :not() 排除。 */
+
+/* 1) 所有按钮：hover 轻微提亮 + 光标就绪反馈 */
+html[data-ui="liquid"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.play-btn):hover {
+  filter: brightness(1.12);
+  transition: filter 0.15s ease, transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html[data-ui="liquid"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.play-btn):not(:hover) {
+  transition: filter 0.25s ease, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* 2) 所有按钮：active 弹性回缩（排除已定义专属动效的类与宽下拉按钮，避免点击右侧箭头时按钮左缩脱靶） */
+html[data-ui="liquid"] button:not(.btn-primary):not(.btn-ghost):not(.nav-item):not(.play-btn):not(.select-trigger):not(.select-option):active {
+  transform: scale(0.94);
+  filter: brightness(0.92);
+}
+
+/* 3) btn-secondary / chip 按下反馈 */
+html[data-ui="liquid"] .btn-secondary:active,
+html[data-ui="liquid"] .chip:active {
+  transform: scale(0.96);
+  filter: brightness(0.95);
+}
+
+/* 4) 标题栏窗口按钮：专属动效（背景 hover 已有，补按下缩放） */
+html[data-ui="liquid"] .titlebar-btn:active {
+  transform: scale(0.88);
 }
 
 /* ---------- 自动更新：release notes（markdown）渲染样式 ---------- */
