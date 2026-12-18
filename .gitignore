@@ -11,6 +11,9 @@ src-tauri/gen/schemas/
 # Installer build output
 installer/output/
 
+# Local promo videos and covers
+/宣传片/
+
 # Icon tool transient previews
 scripts/icon-tool/preview-*.png
 
