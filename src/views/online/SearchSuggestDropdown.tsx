@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../../api";
+import { useListHighlight } from "../../hooks/useListHighlight";
 import { useI18n } from "../../i18n";
 import { useStore } from "../../store";
 import type { OnlineSource, OnlineSuggestItem } from "../../types";
@@ -98,13 +99,18 @@ export function SearchSuggestDropdown({
   const isLiquid = uiTheme === "liquid";
   const [items, setItems] = useState<OnlineSuggestItem[]>([]);
   const [loading, setLoading] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(-1);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const genRef = useRef(0);
-  const panelRef = useRef<HTMLDivElement | null>(null);
 
   const trimmed = keyword.trim();
   const isHistoryMode = trimmed.length === 0;
+  const choices = isHistoryMode ? history : items;
+  const { listRef: panelRef, indexRef, highlight, onMouseMove } = useListHighlight(open, choices, -1);
+
+  useLayoutEffect(() => {
+    // 新联想词不预选，直接回车仍然搜索输入的原文。
+    highlight(-1);
+  }, [open, trimmed, items, highlight]);
 
   // 同步面板位置到输入框正下方（Portal 到 document.body，避免被 ViewShell overflow-hidden 裁剪）
   useLayoutEffect(() => {
@@ -122,7 +128,8 @@ export function SearchSuggestDropdown({
       const top = Math.min(r.bottom + 6, window.innerHeight - 80);
       setPos({ top, left, width });
     };
-    const onMove = () => {
+    const onMove = (e: Event) => {
+      if (e.target instanceof Node && panelRef.current?.contains(e.target)) return;
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(sync);
     };
@@ -134,7 +141,7 @@ export function SearchSuggestDropdown({
       window.removeEventListener("resize", onMove);
       window.removeEventListener("scroll", onMove, true);
     };
-  }, [open, anchorRef]);
+  }, [open, anchorRef, panelRef]);
 
   // 点击面板与输入框外部时关闭
   useEffect(() => {
@@ -148,7 +155,7 @@ export function SearchSuggestDropdown({
     };
     window.addEventListener("mousedown", onDown, true);
     return () => window.removeEventListener("mousedown", onDown, true);
-  }, [open, anchorRef, onClose]);
+  }, [open, anchorRef, onClose, panelRef]);
 
   // 防抖拉取三源联想词（220ms，IME 组词期间跳过，单调代次号防乱序覆盖）
   useEffect(() => {
@@ -157,7 +164,6 @@ export function SearchSuggestDropdown({
       genRef.current += 1;
       setItems([]);
       setLoading(false);
-      setActiveIdx(-1);
       return;
     }
     const cacheKey = `${source}:${trimmed.toLowerCase()}`;
@@ -165,7 +171,6 @@ export function SearchSuggestDropdown({
     if (cached) {
       setItems(cached);
       setLoading(false);
-      setActiveIdx(-1);
       return;
     }
     const myGen = ++genRef.current;
@@ -183,7 +188,6 @@ export function SearchSuggestDropdown({
           const list = Array.isArray(res?.items) ? res.items : [];
           setCachedSuggest(cacheKey, list);
           setItems(list);
-          setActiveIdx(-1);
         })
         .catch(() => {
           if (myGen === genRef.current) setItems([]);
@@ -197,17 +201,14 @@ export function SearchSuggestDropdown({
     };
   }, [source, trimmed, open, composing]);
 
-  const navigableCount = isHistoryMode ? history.length : items.length;
-
-  useEffect(() => {
-    if (activeIdx >= navigableCount) setActiveIdx(-1);
-  }, [activeIdx, navigableCount]);
+  const navigableCount = choices.length;
 
   // 暴露给输入框的键盘导航钩子
   handleRef.current = useMemo<SearchSuggestHandle>(
     () => ({
       handleKeyDown(e) {
         if (!open) return false;
+        const activeIdx = indexRef.current;
         if (e.key === "Escape") {
           e.preventDefault();
           onClose();
@@ -216,13 +217,13 @@ export function SearchSuggestDropdown({
         if (e.key === "ArrowDown") {
           if (navigableCount <= 0) return false;
           e.preventDefault();
-          setActiveIdx((i) => (i + 1) % navigableCount);
+          highlight((activeIdx + 1) % navigableCount, true);
           return true;
         }
         if (e.key === "ArrowUp") {
           if (navigableCount <= 0) return false;
           e.preventDefault();
-          setActiveIdx((i) => (i <= 0 ? navigableCount - 1 : i - 1));
+          highlight(activeIdx <= 0 ? navigableCount - 1 : activeIdx - 1, true);
           return true;
         }
         if (e.key === "Enter" && activeIdx >= 0 && activeIdx < navigableCount) {
@@ -237,7 +238,7 @@ export function SearchSuggestDropdown({
         return false;
       },
     }),
-    [open, navigableCount, activeIdx, isHistoryMode, history, items, onClose, onSelectKeyword, onSelectItem]
+    [open, navigableCount, indexRef, highlight, isHistoryMode, history, items, onClose, onSelectKeyword, onSelectItem]
   );
 
   if (!open || !pos) return null;
@@ -298,14 +299,11 @@ export function SearchSuggestDropdown({
               <div
                 key={h}
                 role="option"
-                aria-selected={activeIdx === idx}
-                onMouseEnter={() => setActiveIdx(idx)}
+                aria-selected={false}
+                data-option-index={idx}
+                onMouseMove={onMouseMove}
                 onClick={() => onSelectKeyword(h)}
-                className={`group flex items-center justify-between gap-2 px-3.5 py-2 text-[12.5px] cursor-pointer transition-colors ${
-                  activeIdx === idx
-                    ? "bg-[var(--shade-hover)] text-[var(--ink)]"
-                    : "text-[var(--ink-2)] hover:bg-[var(--shade-hover)] hover:text-[var(--ink)]"
-                }`}
+                className="group flex items-center justify-between gap-2 px-3.5 py-2 text-[12.5px] cursor-pointer text-[var(--ink-2)] data-highlighted:bg-[var(--shade-hover)] data-highlighted:text-[var(--ink)]"
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <History size={13} className="shrink-0 text-[var(--ink-3)]" />
@@ -341,14 +339,11 @@ export function SearchSuggestDropdown({
                   key={`${item.kind}-${item.id || item.text}-${idx}`}
                   type="button"
                   role="option"
-                  aria-selected={activeIdx === idx}
-                  onMouseEnter={() => setActiveIdx(idx)}
+                  aria-selected={false}
+                  data-option-index={idx}
+                  onMouseMove={onMouseMove}
                   onClick={() => onSelectItem(item)}
-                  className={`w-full text-left flex items-center gap-2.5 px-3.5 py-2 text-[12.5px] cursor-pointer transition-colors ${
-                    activeIdx === idx
-                      ? "bg-[var(--shade-hover)] text-[var(--ink)]"
-                      : "text-[var(--ink-2)] hover:bg-[var(--shade-hover)] hover:text-[var(--ink)]"
-                  }`}
+                  className="w-full text-left flex items-center gap-2.5 px-3.5 py-2 text-[12.5px] cursor-pointer text-[var(--ink-2)] data-highlighted:bg-[var(--shade-hover)] data-highlighted:text-[var(--ink)]"
                 >
                   {item.cover ? (
                     <CoverImg

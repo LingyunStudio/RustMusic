@@ -48,9 +48,6 @@ export function useVirtualWindow(count: number, rowHeight: number, overscan = 8)
 
   // 滚动重算 rAF 节流：一帧至多一次 setState
   const onScroll = useCallback(() => {
-    // 回滚时重新挂载的头几行不再重复播放入场动画。
-    const el = containerRef.current;
-    if (el && !el.classList.contains("virtual-scrolled")) el.classList.add("virtual-scrolled");
     if (rafRef.current) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = 0;

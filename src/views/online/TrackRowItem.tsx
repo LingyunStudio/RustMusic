@@ -59,11 +59,11 @@ function TrackRowItemInner({
   const isSheep = uiTheme === "sheep";
 
   const rowClass = isSkeuo
-    ? `${i < 24 ? "anim-row" : ""} skeuo-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
+    ? `track-row skeuo-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
         batchMode ? (checked ? "checked" : "") : active ? "active" : ""
       }`
     : isLiquid
-      ? `${i < 24 ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
+      ? `track-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
           batchMode
             ? checked
               ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm"
@@ -73,10 +73,10 @@ function TrackRowItemInner({
               : "hover:bg-[var(--shade-hover)] border border-transparent"
         }`
       : isSheep
-        ? `${i < 24 ? "anim-row" : ""} sheep-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] cursor-default ${
+        ? `track-row sheep-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] cursor-default ${
             batchMode ? (checked ? "checked" : "") : active ? "active" : ""
           }`
-        : `${i < 24 ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
+        : `track-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
             batchMode
               ? checked
                 ? "bg-[var(--accent-weak)]"
@@ -89,7 +89,6 @@ function TrackRowItemInner({
   return (
     <div
       key={`${t.kind}-${t.id}`}
-      style={{ ["--row-idx" as string]: Math.min(i, 12) }}
       className={rowClass}
       onClick={batchMode ? (ev) => { ev.stopPropagation(); onToggleSel(); } : undefined}
       onDoubleClick={() => !batchMode && onPlay()}
@@ -116,7 +115,7 @@ function TrackRowItemInner({
               {String(i + 1).padStart(2, "0")}
             </span>
             <button
-              className={`absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all hover:scale-105 ${
+              className={`absolute inset-0 m-auto w-9 h-9 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 row-play ${
                 active
                   ? "bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.2)]"
                   : "bg-[var(--accent)] text-[var(--accent-on)] shadow-[0_2px_10px_rgba(0,0,0,0.18)]"

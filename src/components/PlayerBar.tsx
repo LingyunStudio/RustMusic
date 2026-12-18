@@ -141,18 +141,18 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
       <div
         className={
           isSkeuo
-            ? `skeuo-player-bar h-[72px] rounded-[16px] flex items-center px-3.5 gap-3 transition-opacity duration-300 ${
+            ? `skeuo-player-bar h-[72px] rounded-[16px] flex items-center px-3.5 gap-3 transition-opacity duration-150 ${
                 nowPlayingOpen ? "opacity-85 hover:opacity-100" : ""
               }`
             : isLiquid
-              ? `h-[68px] rounded-[26px] flex items-center pl-5 pr-5 gap-5 transition-all duration-300 liquid-dock relative z-10 ${
+              ? `h-[68px] rounded-[26px] flex items-center pl-5 pr-5 gap-5 transition-opacity duration-150 liquid-dock relative z-10 ${
                   nowPlayingOpen ? "opacity-92 hover:opacity-100" : ""
                 }`
               : isSheep
-                ? `sheep-player-bar h-[68px] rounded-[20px] flex items-center pl-5 pr-5 gap-5 transition-all duration-300 relative z-10 ${
+                ? `sheep-player-bar h-[68px] rounded-[20px] flex items-center pl-5 pr-5 gap-5 transition-opacity duration-150 relative z-10 ${
                     nowPlayingOpen ? "opacity-90 hover:opacity-100" : ""
                   }`
-                : `std-player-bar h-[64px] rounded-[18px] flex items-center pl-5 pr-6 gap-5 transition-opacity duration-300 ${
+                : `std-player-bar h-[64px] rounded-[18px] flex items-center pl-5 pr-6 gap-5 transition-opacity duration-150 ${
                     nowPlayingOpen ? "opacity-80 hover:opacity-100" : ""
                   }`
         }

@@ -239,24 +239,24 @@ export default function Sidebar() {
                 }}
                 className={
                   sidebarCollapsed
-                    ? `nav-item relative h-10 w-full rounded-xl flex items-center justify-center transition-all duration-150 ${
+                    ? `nav-item relative h-10 w-full rounded-xl flex items-center justify-center ${
                         active
                           ? "text-[var(--ink)] font-semibold"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                       }`
                     : isSkeuo
-                      ? `nav-item relative h-10 pl-3.5 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] transition-all duration-150 ${
+                      ? `nav-item relative h-10 pl-3.5 pr-3 rounded-xl flex items-center gap-2.5 text-[13px] ${
                           active
                             ? "text-[var(--ink)] font-semibold"
                             : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                         }`
                       : isLiquid
-                        ? `nav-item relative h-11 pl-4 pr-3 rounded-2xl flex items-center gap-3 text-[13.5px] transition-all duration-200 ${
+                        ? `nav-item relative h-11 pl-4 pr-3 rounded-2xl flex items-center gap-3 text-[13.5px] ${
                             active
                               ? "text-[var(--ink)] font-semibold"
                               : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                           }`
-                        : `nav-item relative h-11 pl-4 pr-3 rounded-xl flex items-center gap-3.5 text-[13.5px] transition-all duration-200 ${
+                        : `nav-item relative h-11 pl-4 pr-3 rounded-xl flex items-center gap-3.5 text-[13.5px] ${
                             active
                               ? "text-[var(--ink)] font-semibold"
                               : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
@@ -290,7 +290,7 @@ export default function Sidebar() {
               >
                 {isSkeuo && active && (
                   <span
-                    className="absolute left-1.5 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full"
+                    className="nav-indicator absolute left-1.5 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full"
                     style={{
                       background: "var(--accent)",
                       boxShadow: "0 0 8px var(--accent-soft)",
@@ -301,10 +301,10 @@ export default function Sidebar() {
                   <span
                     className={
                       isLiquid
-                        ? "absolute left-1.5 top-1/2 -translate-y-1/2 w-1.5 h-4 rounded-full"
+                        ? "nav-indicator absolute left-1.5 top-1/2 -translate-y-1/2 w-1.5 h-4 rounded-full"
                         : isSheep
-                          ? "absolute left-1.5 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-full"
-                          : "absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full"
+                          ? "nav-indicator absolute left-1.5 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-full"
+                          : "nav-indicator absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full"
                     }
                     style={
                       isSheep
@@ -415,7 +415,7 @@ export default function Sidebar() {
             title={sidebarCollapsed ? tr("设置", "Settings") : undefined}
             className={
               sidebarCollapsed
-                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center transition-all ${
+                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center ${
                     view === "settings"
                       ? "bg-[var(--shade-strong)] text-[var(--accent-strong)]"
                       : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
@@ -425,12 +425,12 @@ export default function Sidebar() {
                       view === "settings" ? "!text-[var(--accent-strong)] font-semibold" : ""
                     }`
                   : isLiquid
-                    ? `nav-item flex-1 min-w-0 h-10 px-3.5 rounded-xl flex items-center gap-3 text-[13px] transition-all ${
+                    ? `nav-item flex-1 min-w-0 h-10 px-3.5 rounded-xl flex items-center gap-3 text-[13px] ${
                         view === "settings"
                           ? "bg-[var(--shade-strong)] text-[var(--ink)] font-medium"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                       }`
-                    : `nav-item flex-1 min-w-0 h-11 px-4 rounded-xl flex items-center gap-3.5 text-[13.5px] transition-all ${
+                    : `nav-item flex-1 min-w-0 h-11 px-4 rounded-xl flex items-center gap-3.5 text-[13.5px] ${
                         view === "settings"
                           ? "bg-[var(--shade-strong)] text-[var(--ink)]"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
@@ -457,7 +457,7 @@ export default function Sidebar() {
             title={tr("皮肤", "Skins")}
             className={
               sidebarCollapsed
-                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center transition-all ${
+                ? `nav-item w-full h-10 rounded-xl flex items-center justify-center ${
                     skinOpen
                       ? "bg-[var(--shade-strong)] text-[var(--accent-strong)]"
                       : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
@@ -467,12 +467,12 @@ export default function Sidebar() {
                       skinOpen ? "!text-[var(--accent-strong)] font-semibold" : ""
                     }`
                   : isLiquid
-                    ? `nav-item h-10 px-3 rounded-xl flex items-center gap-2 text-[13px] shrink-0 transition-all ${
+                    ? `nav-item h-10 px-3 rounded-xl flex items-center gap-2 text-[13px] shrink-0 ${
                         skinOpen
                           ? "bg-[var(--shade-strong)] text-[var(--ink)] font-medium"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
                       }`
-                    : `nav-item h-11 px-3.5 rounded-xl flex items-center gap-2 text-[13.5px] shrink-0 transition-all ${
+                    : `nav-item h-11 px-3.5 rounded-xl flex items-center gap-2 text-[13.5px] shrink-0 ${
                         skinOpen
                           ? "bg-[var(--shade-strong)] text-[var(--ink)]"
                           : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"

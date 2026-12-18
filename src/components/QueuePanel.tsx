@@ -308,14 +308,14 @@ export default function QueuePanel() {
             const isUpNext = upNextCount > 0 && i > qIndex && i <= qIndex + upNextCount;
             const dead = unavailable[`${item.kind}:${item.id}`] != null;
             const rowClass = isSkeuo
-              ? `${i < 24 ? "anim-row" : ""} skeuo-row group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none ${
+              ? `track-row skeuo-row group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none ${
                   active ? "active" : ""
                 } ${dead ? "opacity-45" : ""}`
               : isLiquid
-                ? `${i < 24 ? "anim-row" : ""} group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none transition-colors ${
+                ? `track-row group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none transition-colors ${
                     active ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm" : "hover:bg-[var(--shade-hover)] border border-transparent"
                   } ${dead ? "opacity-45" : ""}`
-                : `${i < 24 ? "anim-row" : ""} group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none transition-colors ${
+                : `track-row group flex items-center gap-2.5 h-12 px-2 rounded-xl cursor-pointer select-none transition-colors ${
                     active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
                   } ${dead ? "opacity-45" : ""}`;
 
@@ -323,7 +323,6 @@ export default function QueuePanel() {
               <div
                 key={keySeq[i]}
                 {...rowProps(i)}
-                style={{ ["--row-idx" as string]: Math.min(i, 12) }}
                 className={rowClass}
                 title={dead ? tr(`无法播放：${unavailable[`${item.kind}:${item.id}`]}`, `Unplayable: ${unavailable[`${item.kind}:${item.id}`]}`) : tr("点击播放 · 长按拖动调整顺序", "Click to play · Hold and drag to reorder")}
                 onClick={() => jumpTo(i)}

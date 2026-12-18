@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useListHighlight } from "../hooks/useListHighlight";
 import {
   CornerDownLeft,
   ListMusic,
@@ -41,7 +42,6 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
 
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<TabKey>("all");
-  const [activeIdx, setActiveIdx] = useState(0);
   const [loadingOnline, setLoadingOnline] = useState(false);
   const [onlineRes, setOnlineRes] = useState<{
     netease: NeteaseTrack[];
@@ -51,12 +51,10 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
   }>({ netease: [], qq: [], kugou: [], bilibili: [] });
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
   const reqGenRef = useRef(0);
 
   useEffect(() => {
     if (!open) return;
-    setActiveIdx(0);
     const raf = requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -228,15 +226,10 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
     ];
   }, [tab, localMatches, playlistMatches, neteaseItems, qqItems, kugouItems, biliItems]);
 
-  useEffect(() => {
-    setActiveIdx(0);
-  }, [tab, query]);
-
-  // 键盘上下移动时保持高亮行在视口内
-  useEffect(() => {
-    const el = listRef.current?.querySelector(`[data-qidx="${activeIdx}"]`) as HTMLElement | null;
-    el?.scrollIntoView({ block: "nearest" });
-  }, [activeIdx]);
+  const { listRef, indexRef, highlight, onMouseMove } = useListHighlight(open, visibleItems);
+  useLayoutEffect(() => {
+    if (open) highlight(0, true);
+  }, [open, tab, query, highlight]);
 
   const executeItem = (item: QuickItem, queueNext = false) => {
     const st = useStore.getState();
@@ -362,17 +355,14 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
           e.preventDefault();
           e.stopPropagation();
           onClose();
-        } else if (e.key === "ArrowDown") {
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
-          setActiveIdx((i) => (visibleItems.length ? (i + 1) % visibleItems.length : 0));
-        } else if (e.key === "ArrowUp") {
-          e.preventDefault();
-          setActiveIdx((i) =>
-            visibleItems.length ? (i - 1 + visibleItems.length) % visibleItems.length : 0
-          );
+          const count = visibleItems.length;
+          const step = e.key === "ArrowDown" ? 1 : -1;
+          if (count) highlight((indexRef.current + count + step) % count, true);
         } else if (e.key === "Enter") {
           e.preventDefault();
-          const hit = visibleItems[activeIdx];
+          const hit = visibleItems[indexRef.current];
           if (hit) executeItem(hit, e.shiftKey);
         }
       }}
@@ -456,16 +446,13 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
             </div>
           ) : (
             visibleItems.map((item, idx) => {
-              const active = idx === activeIdx;
               return (
                 <div
                   key={item.key}
-                  data-qidx={idx}
-                  onMouseEnter={() => setActiveIdx(idx)}
+                  data-option-index={idx}
+                  onMouseMove={onMouseMove}
                   onClick={() => executeItem(item, false)}
-                  className={`group flex items-center gap-3 px-2.5 h-12 rounded-xl cursor-pointer transition-colors ${
-                    active ? "bg-[var(--accent-weak)]" : "hover:bg-[var(--shade-hover)]"
-                  }`}
+                  className="group flex items-center gap-3 px-2.5 h-12 rounded-xl cursor-pointer transition-colors data-highlighted:bg-[var(--accent-weak)]"
                 >
                   <div className="relative w-9 h-9 rounded-lg overflow-hidden shrink-0">
                     {item.kind === "playlist" && !item.cover ? (
@@ -481,11 +468,7 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={`text-[13px] truncate ${
-                          active ? "text-[var(--accent-strong)] font-semibold" : "text-[var(--ink)]"
-                        }`}
-                      >
+                      <span className="text-[13px] truncate text-[var(--ink)] group-data-highlighted:text-[var(--accent-strong)] group-data-highlighted:font-semibold">
                         {item.title}
                       </span>
                       <span className="shrink-0 text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--shade-strong)] text-[var(--ink-3)] font-medium">

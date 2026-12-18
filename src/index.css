@@ -43,11 +43,124 @@
   -webkit-appearance: none !important;
 }
 
-/* 虚拟列表回滚和跨屏拖拽时，新挂载的行直接进入当前位置。 */
-.virtual-scrolled > .anim-row,
-.drag-list-active > [data-drag-index] {
-  animation: none !important;
+/* 交互时长四个主题共用。切页只动外层，避免虚拟列表每行各自创建动画。
+   入场结束释放 transform，保留玻璃背景采样和弹层定位。 */
+@keyframes viewIn {
+  from { opacity: 0; transform: translateY(5px); }
 }
+@keyframes menuIn {
+  from { opacity: 0; scale: 0.985; }
+}
+@keyframes indicatorIn {
+  from { opacity: 0.25; transform: scaleY(0.35); }
+}
+.anim-view, .anim-rise {
+  animation: viewIn 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.anim-view .anim-rise {
+  animation: none;
+}
+/* 设置卡片保留轻微错峰，底部选项也能立即操作。 */
+.anim-row {
+  animation: fadeIn 140ms ease-out backwards;
+  animation-delay: min(48ms, calc(var(--row-idx, 0) * 8ms));
+}
+.anim-menu {
+  animation: menuIn 120ms ease-out backwards;
+}
+.app-shell {
+  --player-enter: 210ms;
+}
+html .app-shell > .anim-np {
+  animation: viewIn var(--player-enter) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.nav-indicator {
+  animation: indicatorIn 160ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+/* 行本身不随鼠标位移，避免在边缘反复触发 hover，拖拽独占行的 transform。 */
+.nav-item {
+  position: relative;
+  overflow: hidden;
+  transition: background-color 110ms ease-out, color 110ms ease-out, border-color 110ms ease-out;
+}
+.nav-item > svg {
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.nav-item:hover > svg {
+  transform: scale(1.08);
+}
+.nav-item:active > svg {
+  transform: scale(0.94);
+  transition-duration: 65ms;
+}
+html[data-ui] .track-row {
+  transition: background-color 100ms ease-out, border-color 100ms ease-out, color 100ms ease-out;
+}
+.track-row :is(.transition-opacity, .transition-colors) {
+  transition-duration: 100ms;
+}
+.track-row .row-play {
+  transition: opacity 100ms ease-out, transform 120ms ease-out;
+}
+.row-play:hover {
+  transform: scale(1.05);
+}
+.track-row .row-play:active {
+  transform: scale(0.94);
+}
+
+/* 按下快、松开稍慢。只压一次按钮，图标不再叠加弹跳或整块亮度滤镜。 */
+html[data-ui] .btn-ghost {
+  transition: background-color 110ms ease-out, color 110ms ease-out, border-color 110ms ease-out,
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-ui] .btn-primary {
+  transition: filter 110ms ease-out, transform 140ms ease-out;
+}
+html[data-ui] :is(.btn-secondary, .chip, .titlebar-btn) {
+  transition: background-color 110ms ease-out, color 110ms ease-out, border-color 110ms ease-out,
+    transform 140ms ease-out, scale 140ms ease-out;
+}
+html:is([data-ui="standard"], [data-ui="sheep"]) :is(.btn-secondary, .chip):enabled:active {
+  transform: scale(0.97);
+}
+html[data-ui] :is(.btn-ghost, .btn-primary, .btn-secondary, .chip, .titlebar-btn, .row-play):active {
+  transition-duration: 65ms;
+}
+
+/* 普通图标按钮只缩放图标，避免影响点击范围或覆盖按钮自身的定位。 */
+:where(button:not(.btn-ghost, .btn-primary, .btn-secondary, .nav-item, .chip, .titlebar-btn,
+  .row-play, .play-btn, .sheep-play-btn, .skeuo-play-btn, .select-trigger, .select-option)) {
+  & > svg:only-child {
+    transition: scale 120ms ease-out;
+  }
+  &:enabled:active > svg:only-child {
+    scale: 0.93;
+    transition-duration: 65ms;
+  }
+}
+
+[data-option-index] {
+  transition: background-color 85ms ease-out, color 85ms ease-out;
+}
+.fullscreen-controls {
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+  transition: opacity 150ms ease-out, transform 180ms ease-out;
+}
+html .fullscreen-controls .anim-bar {
+  animation: none;
+}
+.fullscreen-player:hover .fullscreen-controls,
+.fullscreen-player:has(:focus-visible) .fullscreen-controls {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+/* 拖拽时只平移让位的行。 */
 .drag-list-active > [data-drag-index]:not(.drag-row-ghost) {
   pointer-events: none;
   transition: transform 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -86,7 +199,7 @@
    保留布局、滚动位置和焦点以外的组件状态，关闭立即恢复，不影响标题栏和播放条。 */
 .app-shell:has(> .anim-np) .behind-player {
   visibility: hidden;
-  transition: visibility 0s 340ms;
+  transition: visibility 0s var(--player-enter);
 }
 
 /* 播放页全屏覆盖时暂停底层列表的均衡器与跑马灯动画（零 React 重渲染开销） */
@@ -98,6 +211,24 @@ html[data-np-open="on"] .sheep-ambient-anim {
 
 /* 尊重系统“减弱动画”偏好：关闭大面积背景/装饰动画，保留正在播放曲目 .eq-bars 状态指示 */
 @media (prefers-reduced-motion: reduce) {
+  .app-shell {
+    --player-enter: 100ms;
+  }
+  html .app-shell > .anim-np {
+    animation-name: fadeIn;
+  }
+  .anim-view, .anim-rise, .anim-menu, .nav-indicator {
+    animation: fadeIn 100ms ease-out backwards;
+  }
+  .anim-row {
+    animation: none;
+  }
+  .fullscreen-controls {
+    transform: translateY(0);
+  }
+  .nav-item:hover > svg, .row-play:hover {
+    transform: none;
+  }
   .dynamic-gradient-layer,
   .np-ambient-blob,
   .glass-sheen,
