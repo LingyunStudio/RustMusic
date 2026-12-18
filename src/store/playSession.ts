@@ -84,10 +84,46 @@ export function buildShuffleOrder(
   return order;
 }
 
+const PROGRESS_KEY = "rustmusic.playProgress.v1";
+const MAX_SAVED_QUEUE = 1500;
+// 只弱引用上次保存的对象，避免会话记录阻止旧队列和各平台缓存被回收。
+let snapshot: { revision: string; start: number; refs: WeakRef<object>[] } | null = null;
+let revision = 0;
+
+export function readPlaySession() {
+  const raw = localStorage.getItem(PLAY_SESSION_STORAGE_KEY);
+  if (!raw) return null;
+  const saved = JSON.parse(raw);
+  if (saved?.v !== 1 || !saved.revision) return saved;
+  try {
+    const progress = JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? "null");
+    if (progress?.revision === saved.revision && Number.isInteger(progress.qIndex)
+        && saved.queue?.[progress.qIndex]) {
+      const { qIndex, repeat, shuffle, upNextCount, current, pos, dur } = progress;
+      return { ...saved, qIndex, repeat, shuffle, upNextCount, current, pos, dur };
+    }
+  } catch { /* 进度损坏时保留最后一份完整快照 */ }
+  return saved;
+}
+
 /** 持久化当前播放会话（循环/随机模式、队列、当前曲目及播放进度、队列引用的在线元数据） */
 export function persistPlaySession(st: Store) {
   try {
-    const MAX_SAVED_QUEUE = 1500;
+    const refs = [st.queue, st.neteaseCache, st.qqCache, st.kugouCache, st.biliCache, st.ndCache];
+    const previous = snapshot;
+    if (previous && previous.refs.every((ref, i) => ref.deref() === refs[i])) {
+      const qIndex = st.qIndex - previous.start;
+      const size = Math.min(st.queue.length, MAX_SAVED_QUEUE);
+      if (qIndex >= 0 && qIndex < size) {
+        localStorage.setItem(PROGRESS_KEY, JSON.stringify({
+          revision: previous.revision, qIndex,
+          upNextCount: Math.min(st.upNextCount, size - 1 - qIndex),
+          current: st.current, repeat: st.repeat, shuffle: st.shuffle,
+          pos: Math.max(0, Math.round(st.pos)), dur: Math.max(0, Math.round(st.dur)),
+        }));
+        return;
+      }
+    }
     let queueSlice = st.queue;
     let savedQIndex = st.qIndex;
     if (queueSlice.length > MAX_SAVED_QUEUE) {
@@ -127,6 +163,7 @@ export function persistPlaySession(st: Store) {
     }
     const payload = {
       v: 1,
+      revision: String(performance.timeOrigin) + "-" + (++revision),
       repeat: st.repeat,
       shuffle: st.shuffle,
       queue: queueSlice,
@@ -138,6 +175,10 @@ export function persistPlaySession(st: Store) {
       caches: { netease, qq, kugou, bili, nd },
     };
     localStorage.setItem(PLAY_SESSION_STORAGE_KEY, JSON.stringify(payload));
+    snapshot = {
+      revision: payload.revision, start: st.qIndex - savedQIndex,
+      refs: refs.map(obj => new WeakRef(obj)),
+    };
   } catch {
     // localStorage 满额或隐私模式不可用时静默忽略
   }

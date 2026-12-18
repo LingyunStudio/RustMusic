@@ -8,6 +8,7 @@ import type { PlayState, ScanState } from "../../types";
 import type { Store } from "../contract";
 import { initMenubarLyrics } from "../menubar";
 import { persistPlaySession } from "../playSession";
+import { trimPlaylistEntries } from "../playlistCache";
 import { initTaskbarLyrics } from "../taskbar";
 import { pushDesktopLyrics, resetDesktopLyricsFrame } from "../util";
 import {
@@ -47,6 +48,11 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
     }
 
     unbinds.push(setupEnginePreload(get, store));
+    unbinds.push(store.subscribe((s, prev) => {
+      if (prev.view !== "playlist" || (s.view === "playlist" && s.viewParam === prev.viewParam)) return;
+      const playlists = trimPlaylistEntries(s.playlists, s.view === "playlist" ? s.viewParam : null);
+      if (playlists !== s.playlists) set({ playlists });
+    }));
 
     unbinds.push(
       await listenEvent<PlayState>("player://state", (p) => applyPlayState(set, get, p)),
@@ -179,7 +185,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
     );
 
     const syncDesktopLyricsOpen = () => {
-      api
+      return api
         .desktopLyricsIsOpen()
         .then((open) => {
           const cur = get().desktopLyricsOn;
@@ -193,6 +199,18 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
     };
     syncDesktopLyricsOpen();
 
+    // 可见性变化和挂起恢复可能在同一次显示中先后触发，合并尚未完成的 IPC。
+    let wakeSync: Promise<void> | null = null;
+    const syncOnWake = () => {
+      if (wakeSync) return wakeSync;
+      const request = pullPlayState(set, get);
+      wakeSync = request;
+      void syncDesktopLyricsOpen();
+      void request.finally(() => {
+        if (wakeSync === request) wakeSync = null;
+      });
+      return request;
+    };
     let paintReadyRaf1 = 0;
     let paintReadyRaf2 = 0;
     const cancelPaintReady = () => {
@@ -203,8 +221,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
     };
     const onDocVis = () => {
       if (!document.hidden) {
-        pullPlayState(set, get);
-        syncDesktopLyricsOpen();
+        void syncOnWake();
         cancelPaintReady();
         paintReadyRaf1 = requestAnimationFrame(() => {
           paintReadyRaf1 = 0;
@@ -214,6 +231,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
           });
         });
       } else {
+        wakeSync = null;
         if (get().ready) persistPlaySession(get());
         cancelPaintReady();
         if (resumeDeferredTimer) {
@@ -264,10 +282,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
         if (get().sleepAt != null && Date.now() >= get().sleepAt!) {
           set({ sleepAt: null });
         }
-        void pullPlayState(set, get).finally(() => {
-          void replayWakeEvents();
-        });
-        syncDesktopLyricsOpen();
+        void syncOnWake().then(replayWakeEvents);
         if (!visible) return;
         const s = get();
         const libRev = payload?.libraryRev;

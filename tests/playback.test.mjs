@@ -68,3 +68,41 @@ test("移除当前项时切到后继，暂停状态不会自动开始播放", ()
     if (!playing) assert.equal(get().current, null);
   }
 });
+
+test("1500 首队列进度更新只写小记录，切歌和跨窗口后仍能恢复", () => {
+  const items = new Map();
+  const writes = [];
+  globalThis.localStorage = {
+    getItem: key => items.get(key) ?? null,
+    setItem: (key, value) => { items.set(key, value); writes.push([key, value.length]); },
+  };
+  try {
+    const st = {
+      ...fixture().get(),
+      queue: Array.from({ length: 2000 }, (_, id) => ({ kind: "track", id })),
+      neteaseCache: {}, qqCache: {}, kugouCache: {}, biliCache: {}, ndCache: {},
+      qIndex: 0, current: { id: 0 }, pos: 100, dur: 120000,
+    };
+    session.persistPlaySession(st);
+    st.pos = 8100;
+    session.persistPlaySession(st);
+    assert.equal(session.readPlaySession().pos, 8100);
+    assert.ok(writes[1][1] < 512);
+    assert.notEqual(writes[0][0], writes[1][0]);
+    st.qIndex = 10;
+    st.current = { id: 10 };
+    session.persistPlaySession(st);
+    assert.equal(session.readPlaySession().qIndex, 10);
+    st.qIndex = 1999;
+    st.current = { id: 1999 };
+    session.persistPlaySession(st);
+    const saved = session.readPlaySession();
+    assert.equal(saved.queue[saved.qIndex].id, 1999);
+    assert.equal(saved.current.id, 1999);
+    assert.equal(writes[3][0], writes[0][0]);
+    items.set(session.PLAY_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, pos: 42 }));
+    assert.equal(session.readPlaySession().pos, 42);
+  } finally {
+    delete globalThis.localStorage;
+  }
+});

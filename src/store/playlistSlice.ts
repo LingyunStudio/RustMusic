@@ -6,6 +6,7 @@ import type { ListSortPref, PinnedFolder, SortableList, SortKey } from "../types
 import { dirBaseName, isTrackInFolder, normalizeDirPath } from "../utils/libraryFolders";
 import type { Store } from "./contract";
 import { jsonEq } from "./util";
+import { trimPlaylistEntries, touchEntries } from "./playlistCache";
 
 const LIST_SORT_STORAGE_KEY = "rustmusic.listSort";
 const PINNED_FOLDERS_STORAGE_KEY = "rustmusic.pinnedFolders";
@@ -233,23 +234,34 @@ export const createPlaylistSlice: StateCreator<Store, [], [], Fields> = (set, ge
         }
         return p;
       });
-      if (!jsonEq(playlists, get().playlists)) set({ playlists });
+      const current = get();
+      const keep = current.view === "playlist" ? current.viewParam : null;
+      const trimmed = trimPlaylistEntries(playlists, keep);
+      if (!jsonEq(trimmed, current.playlists)) set({ playlists: trimmed });
     } catch {}
   },
 
   async ensurePlaylistEntries(pid) {
     const cur = get().playlists.find((p) => p.id === pid);
     if (!cur) return [];
-    if (cur.entriesLoaded) return cur.entries;
+    if (cur.entriesLoaded) {
+      touchEntries(cur.entries);
+      const st = get();
+      const trimmed = trimPlaylistEntries(st.playlists, st.view === "playlist" ? st.viewParam : null);
+      if (trimmed !== st.playlists) set({ playlists: trimmed });
+      return cur.entries;
+    }
     try {
       const entries = await api.getPlaylistEntries(pid);
-      set((s) => ({
-        playlists: s.playlists.map((p) =>
-          p.id === pid
+      touchEntries(entries);
+      set((s) => {
+        const updated = s.playlists.map((p) =>
+          p.id === pid && !p.entriesLoaded
             ? { ...p, entries, entryCount: entries.length, entriesLoaded: true }
             : p
-        ),
-      }));
+        );
+        return { playlists: trimPlaylistEntries(updated, s.view === "playlist" ? s.viewParam : null) };
+      });
       return entries;
     } catch {
       return cur.entries;

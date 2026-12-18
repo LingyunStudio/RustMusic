@@ -1,3 +1,4 @@
+import { touchEntries, trimPlaylistEntries } from "../src/store/playlistCache.ts";
 // Node 22.18+ 运行 node --test tests/memory.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -65,4 +66,20 @@ test("清空缓存后迟到的旧请求不能覆盖新路径，失败可以重�
   await Promise.resolve();
   assert.equal(getCachedRemoteCover("same"), "new.jpg");
   clearRemoteCoverCache();
+});
+
+test("歌单缓存限制非活跃条目数量，保留当前页和最近访问明细", () => {
+  const lists = [200, 200, 200, 200, 200, 2500, 5000].map((n, id) => ({
+    id, entries: Array(n).fill({}), entriesLoaded: true, entryCount: n,
+  }));
+  lists.forEach(p => touchEntries(p.entries));
+  touchEntries(lists[0].entries);
+  const kept = trimPlaylistEntries(lists, 6);
+  assert.deepEqual(kept.map(p => p.entries.length), [200, 0, 200, 200, 200, 0, 5000]);
+  assert.equal(kept[1].entriesLoaded, false);
+  assert.equal(kept[1].entryCount, 200);
+  assert.equal(kept[6], lists[6]);
+  const many = [0, 1, 2].map(id => ({ id, entriesLoaded: true, entries: Array(900).fill({}) }));
+  many.forEach(p => touchEntries(p.entries));
+  assert.deepEqual(trimPlaylistEntries(many, null).map(p => p.entries.length), [0, 900, 900]);
 });

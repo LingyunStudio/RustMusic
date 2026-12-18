@@ -120,9 +120,13 @@ export function applyPlayState(
 
 /** 主动拉取后端播放状态快照（挂起恢复 / 引擎静默看门狗共用） */
 export function pullPlayState(set: SetFn, get: GetFn): Promise<void> {
+  const { playSeq, playing } = get();
   return api
     .getPlayState()
     .then((p) => {
+      // 查询期间若已经收到更近的播放或暂停事件，优先保留事件状态。
+      const now = get();
+      if ((now.playSeq !== playSeq || now.playing !== playing) && (p?.seq ?? 0) <= now.playSeq) return;
       if (p) applyPlayState(set, get, p, p.pos);
       else set({ playing: false });
     })

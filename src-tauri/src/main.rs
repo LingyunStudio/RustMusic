@@ -75,7 +75,7 @@ pub struct AppState {
     pub sleep_deadline_ms: AtomicU64,
     /// 桌面歌词托管状态（歌词行/标题/颜色/偏移），由 Rust 持有并在主窗挂起期间持续驱动桌面歌词
     pub dlyrics_state: Mutex<serde_json::Value>,
-    /// 后台曲库变更版本号（扫描结束/下载入库/预载续播记账时自增），主窗恢复按需刷新曲库
+    /// 后台曲库变更版本号（扫描结束/下载入库时自增），主窗恢复按需刷新曲库
     pub library_rev: AtomicU64,
     /// 在线“最近播放”版本号（在线起播入库时自增），主窗恢复按需刷新
     pub recent_rev: AtomicU64,

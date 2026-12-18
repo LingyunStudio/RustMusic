@@ -7,7 +7,7 @@ import {
   buildShuffleOrder,
   markColdRestoredSession,
   persistPlaySession,
-  PLAY_SESSION_STORAGE_KEY,
+  readPlaySession,
 } from "../playSession";
 import { lyricKeyOf, type GetFn, type SetFn } from "./playStateSync";
 
@@ -19,9 +19,7 @@ export function restoreColdPlaySession(
   sources: SourceItem[],
 ): void {
   try {
-    const rawSession = localStorage.getItem(PLAY_SESSION_STORAGE_KEY);
-    if (!rawSession) return;
-    const saved = JSON.parse(rawSession);
+    const saved = readPlaySession();
     if (!saved || saved.v !== 1) return;
 
     const savedRepeat: RepeatMode =
@@ -211,7 +209,7 @@ export function setupSessionPersistence(
         persistPlaySession(get());
         lastPosPersistAt = Date.now();
       }, 600);
-    } else if (st.pos !== prev.pos && Date.now() - lastPosPersistAt >= 8000) {
+    } else if (!sessionDebounceTimer && st.pos !== prev.pos && Date.now() - lastPosPersistAt >= 8000) {
       lastPosPersistAt = Date.now();
       persistPlaySession(st);
     }

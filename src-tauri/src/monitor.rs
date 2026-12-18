@@ -184,7 +184,7 @@ pub(crate) fn monitor(app: AppHandle) {
                             let st = app.state::<AppState>();
                             let conn = st.db.lock();
                             crate::db::record_play(&conn, tid);
-                            st.library_rev.fetch_add(1, Ordering::Relaxed);
+                            // 播放统计由前端按开播 seq 增量更新，避免恢复时重拉整库和目录。
                             crate::lyrics::load_local_lyrics_sync(&conn, tid, &preload_path)
                         } else if let Some(ref rid) = preload_online_rid {
                             let st = app.state::<AppState>();

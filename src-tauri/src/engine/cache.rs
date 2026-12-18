@@ -11,6 +11,36 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::{Engine, TrackInfo};
 
+// 仅保存文件名，按前缀查找候选后再验证其大小。不会把音频内容常驻内存。
+#[derive(Default)]
+pub(super) struct AudioIndex(std::collections::BTreeSet<String>);
+
+impl AudioIndex {
+    fn scan(dir: &Path) -> std::io::Result<Self> {
+        let mut index = Self::default();
+        for entry in std::fs::read_dir(dir)?.flatten() {
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let Some((_, ext)) = name.rsplit_once('.') else { continue };
+            if !ext.eq_ignore_ascii_case("part") && !ext.eq_ignore_ascii_case("rm_migrating") {
+                index.0.insert(name);
+            }
+        }
+        Ok(index)
+    }
+
+    fn best(&self, dir: &Path, prefix: String) -> Option<PathBuf> {
+        self.0.range(prefix.clone()..)
+            .take_while(|name| name.starts_with(&prefix))
+            .filter_map(|name| {
+                let path = dir.join(name);
+                let meta = path.metadata().ok()?;
+                (meta.is_file() && meta.len() > 0).then(|| (meta.len(), path))
+            })
+            .max_by_key(|(size, _)| *size)
+            .map(|(_, path)| path)
+    }
+}
+
 impl Engine {
     // ---------- 在线音源 ----------
 
@@ -122,35 +152,35 @@ impl Engine {
             return None;
         }
         let prefix = format!("{prefix_tag}-{clean_id}-");
-        let dir = self.downloads_dir.read().clone();
-        let rd = std::fs::read_dir(&dir).ok()?;
-        let mut best: Option<(u64, PathBuf)> = None;
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_file() {
-                continue;
-            }
-            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if ext.eq_ignore_ascii_case("part") || ext.eq_ignore_ascii_case("rm_migrating") {
-                continue;
-            }
-            let fname = entry.file_name().to_string_lossy().into_owned();
-            if fname.starts_with(&prefix) {
-                if let Ok(md) = entry.metadata() {
-                    let len = md.len();
-                    if len > 0 && best.as_ref().map_or(true, |(b_len, _)| len > *b_len) {
-                        best = Some((len, p));
-                    }
-                }
+        let dir = self.downloads_dir.read();
+        let mut index = self.cache_index.lock();
+        if index.is_none() {
+            *index = Some(AudioIndex::scan(&dir).ok()?);
+        }
+        index.as_ref()?.best(&dir, prefix)
+    }
+
+    fn update_index(&self, path: &Path, add: bool) {
+        let dir = self.downloads_dir.read();
+        if path.parent() != Some(dir.as_path()) {
+            return;
+        }
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else { return };
+        if let Some(index) = self.cache_index.lock().as_mut() {
+            if add {
+                index.0.insert(name.to_owned());
+            } else {
+                index.0.remove(name);
             }
         }
-        best.map(|(_, p)| p)
     }
 
     /// 运行时热切换音频缓存目录（迁移完成后调用，无需重启）
     pub fn set_downloads_dir(&self, dir: PathBuf) {
         let _ = std::fs::create_dir_all(&dir);
-        *self.downloads_dir.write() = dir;
+        let mut current = self.downloads_dir.write();
+        *current = dir;
+        *self.cache_index.lock() = None;
     }
 
     /// 播放在线音源：有缓存直接播放，否则后台下载（带进度事件）完成后自动播放。
@@ -266,6 +296,7 @@ impl Engine {
                     }
                 } else if intent.check(request_id).is_ok() {
                     intent.pending = false;
+                    intent.streaming = true;
                     drop(intent);
                     let _ = engine.app.emit(
                         "download://progress",
@@ -292,10 +323,13 @@ impl Engine {
                     let streaming = engine.active_streaming.read().as_ref()
                         .is_some_and(|(_, active)| Arc::ptr_eq(active, &shared));
                     let intent = engine.intent.lock();
-                    if waiting.is_none() && (!streaming || !intent.active || intent.pending) {
+                    if waiting.is_none() && (!streaming || !intent.streaming) {
                         return;
                     }
-                    (waiting.unwrap_or(intent.latest), waiting.is_none(), error)
+                    let id = waiting.unwrap_or(intent.latest);
+                    drop(intent);
+                    drop(_tx);
+                    (id, waiting.is_none(), error)
                 }
                 Ok(()) => {
                     let failure = waiting.and_then(|id| {
@@ -317,6 +351,7 @@ impl Engine {
                         result.err().map(|error| (id, false, error))
                     });
                     drop(_tx);
+                    engine.update_index(&cache, true);
                     engine.evict_cache();
                     let Some(failure) = failure else { return };
                     failure
@@ -327,12 +362,14 @@ impl Engine {
                     "download://progress",
                     serde_json::json!({ "url": url, "done": true, "stream": true, "error": error }),
                 );
-                let _ = app.emit(
+                crate::webview_suspend::emit_to_frontend(
+                    &app,
                     "player://download-failed",
                     serde_json::json!({
                         "error": error, "wasStreaming": was_streaming, "requestId": id,
                         "seq": engine.play_seq.load(Ordering::Relaxed)
                     }),
+                    true,
                 );
             }
         });
@@ -341,25 +378,22 @@ impl Engine {
 
     // ---------- 缓存管理 ----------
 
-    /// 缓存目录内所有完整缓存文件（含大小与最后访问时间），按新旧降序
+    /// 缓存目录内所有完整缓存文件（含大小与最后访问时间），仅超限时再排序
     fn cache_entries(&self) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
         let mut out = Vec::new();
         let dir = self.downloads_dir.read().clone();
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
                 let p = e.path();
-                if !p.is_file() {
-                    continue;
-                }
                 if p.extension().and_then(|x| x.to_str()) == Some("part") {
                     continue;
                 }
                 let Ok(meta) = e.metadata() else { continue };
+                if !meta.is_file() { continue; }
                 let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
                 out.push((p, meta.len(), mtime));
             }
         }
-        out.sort_by(|a, b| b.2.cmp(&a.2)); // 新 -> 旧
         out
     }
 
@@ -403,6 +437,7 @@ impl Engine {
                 continue;
             }
             if std::fs::remove_file(&p).is_ok() {
+                self.update_index(&p, false);
                 n += 1;
             }
         }
@@ -449,7 +484,7 @@ impl Engine {
             .as_ref()
             .map(|c| c.path.clone())
             .unwrap_or_default();
-        let entries = self.cache_entries();
+        let mut entries = self.cache_entries();
         let mut total = 0u64;
         for (_, len, _) in &entries {
             total += len;
@@ -457,7 +492,8 @@ impl Engine {
         if total <= limit {
             return;
         }
-        for (p, len, _) in entries.iter().rev() {
+        entries.sort_unstable_by_key(|entry| entry.2);
+        for (p, len, _) in &entries {
             if total <= limit {
                 break;
             }
@@ -465,6 +501,7 @@ impl Engine {
                 continue;
             }
             if std::fs::remove_file(p).is_ok() {
+                self.update_index(p, false);
                 total = total.saturating_sub(*len);
             }
         }
@@ -673,4 +710,22 @@ fn db_lookup_source(conn: &rusqlite::Connection, url: &str) -> Option<(i64, Stri
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .ok()
+}
+
+#[test]
+fn index_ignores_partial_and_missing_files_and_prefers_largest() {
+    let dir = std::env::temp_dir().join(format!("rustmusic-index-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, size) in [
+        ("net-1-d.part", 8), ("net-1-x.rm_migrating", 9), ("net-1-d.mp3", 1),
+        ("net-1-flac.flac", 3), ("net-10-d.mp3", 7), ("net-1-q.bin", 0),
+    ] {
+        std::fs::write(dir.join(name), vec![0; size]).unwrap();
+    }
+    let index = AudioIndex::scan(&dir).unwrap();
+    let best = || index.best(&dir, "net-1-".into());
+    assert_eq!(best(), Some(dir.join("net-1-flac.flac")));
+    std::fs::remove_file(dir.join("net-1-flac.flac")).unwrap();
+    assert_eq!(best(), Some(dir.join("net-1-d.mp3")));
+    std::fs::remove_dir_all(dir).unwrap();
 }

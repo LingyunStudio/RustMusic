@@ -107,6 +107,7 @@ struct PlayIntent {
     latest: u64,
     active: bool,
     pending: bool,
+    streaming: bool,
     waiting: Option<String>,
 }
 
@@ -115,18 +116,25 @@ impl PlayIntent {
         if id <= self.latest {
             return Err(SUPERSEDED.into());
         }
-        *self = Self { latest: id, active: true, pending: true, waiting: None };
+        *self = Self {
+            latest: id,
+            active: true,
+            pending: true,
+            ..Self::default()
+        };
         Ok(())
     }
 
     fn check(&self, id: u64) -> Result<(), String> {
-        if self.active && self.latest == id { Ok(()) } else { Err(SUPERSEDED.into()) }
+        if self.active && self.latest == id {
+            Ok(())
+        } else {
+            Err(SUPERSEDED.into())
+        }
     }
 
     fn cancel(&mut self) {
-        self.active = false;
-        self.pending = false;
-        self.waiting = None;
+        *self = Self { latest: self.latest, ..Self::default() };
     }
 
     fn claim(&mut self, key: &str) -> Option<u64> {
@@ -180,6 +188,7 @@ pub struct Engine {
     /// 正在后台下载的缓存键 → 共享流状态，防止并发写坏 .part，且切回正在缓存中的曲目时可立即流式接管
     downloading: RwLock<HashMap<String, Arc<crate::streaming::StreamingDownload>>>,
     downloads_dir: RwLock<PathBuf>,
+    cache_index: Mutex<Option<cache::AudioIndex>>,
     /// 缓存上限（字节），0 = 不限制；下载完成后超限即 LRU 清理
     cache_limit: AtomicU64,
     smtc: Sender<SmtcMsg>,
@@ -269,6 +278,7 @@ impl Engine {
             play_seq: AtomicU64::new(0),
             intent: Mutex::new(PlayIntent::default()),
             downloading: RwLock::new(HashMap::new()),
+            cache_index: Mutex::new(None),
             downloads_dir: RwLock::new(downloads_dir),
             cache_limit: AtomicU64::new(cache_limit),
             smtc,
@@ -912,7 +922,9 @@ mod intent_tests {
         let mut intent = PlayIntent::default();
         intent.begin(10).unwrap();
         intent.waiting = Some("a".into());
+        intent.streaming = true;
         intent.begin(11).unwrap();
+        assert!(!intent.streaming);
         assert!(intent.check(10).is_err());
         assert!(intent.begin(10).is_err());
         assert_eq!(intent.claim("a"), None);
