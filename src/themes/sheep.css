@@ -680,8 +680,47 @@ html[data-ui="sheep"] .sheep-stage-ram {
   position: absolute;
   top: 12px;
   left: 50%;
-  transform: translateX(-50%);
+  translate: -50% 0;
   width: min(31vw, 36vh, 410px);
+  z-index: 1;
+  animation: sheepGlide 5.6s ease-in-out infinite;
+}
+
+@keyframes sheepGlide {
+  0%, 100% { transform: translate(2%, 3%) rotate(1deg); }
+  42% { transform: translate(-2%, -5%) rotate(-2deg); }
+  70% { transform: translate(-1%, 1%) rotate(0deg); }
+}
+
+html[data-ui="sheep"] .sheep-glint {
+  position: absolute;
+  width: 6%;
+  aspect-ratio: 1;
+  left: 43%;
+  top: 7%;
+  background: radial-gradient(closest-side, #fff 18%, #fff3b8 50%, #ffc363);
+  clip-path: polygon(50% 0, 58% 40%, 100% 50%, 58% 59%, 50% 100%, 42% 59%, 0 50%, 42% 40%);
+  animation: sheepGlint 3.8s ease-in-out infinite;
+}
+html[data-ui="sheep"] .sheep-glint:nth-of-type(2) {
+  left: 22%;
+  top: 71%;
+  animation-delay: -1.2s;
+}
+html[data-ui="sheep"] .sheep-glint:nth-of-type(3) {
+  left: 74%;
+  top: 22%;
+  animation-delay: -2.6s;
+}
+
+@keyframes sheepGlint {
+  0%, 55%, 100% { opacity: 0; transform: scale(.2) rotate(0); }
+  72% { opacity: 1; transform: scale(1.1) rotate(70deg); }
+  89% { opacity: 0; transform: scale(.25) rotate(120deg); }
+}
+
+html[data-ui="sheep"] [data-stage-motion="paused"] :is(.sheep-stage-ram, .sheep-glint, .sheep-orbit-spin) {
+  animation-play-state: paused;
 }
 
 html[data-ui="sheep"] .sheep-stage-landscape {
@@ -845,7 +884,8 @@ html[data-ui="sheep"] .sheep-player-bar {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-ui="sheep"] :is(.sheep-orbit-spin, .sheep-disc-spin, .sheep-slider-shimmer),
+  html[data-ui="sheep"] .sheep-glint { display: none; }
+  html[data-ui="sheep"] :is(.sheep-stage-ram, .sheep-orbit-spin, .sheep-disc-spin, .sheep-slider-shimmer),
   html[data-ui="sheep"] .sheep-play-btn.playing::before,
   html[data-ui="sheep"] .sheep-play-btn.playing::after {
     animation: none;

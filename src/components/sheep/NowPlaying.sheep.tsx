@@ -1,150 +1,17 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense } from "react";
 import { ChevronDown, Heart, Maximize2, Mic2, Minimize2 } from "lucide-react";
 import { formatLyricSource } from "../../i18n";
 import SyncedLyrics from "../SyncedLyrics";
 import CoverImg from "../CoverImg";
-import { getFxFrame, onFxFrame, setFxWanted } from "../../fx";
+import SheepHalo, { useStageMotion } from "./SheepHalo";
 import { useNowPlayingController } from "../../hooks/useNowPlayingController";
 import { lyricAdaptiveColors } from "../../utils";
 import { PlumFlower, SheepLogo, SheepNowPlayingStageArt, SheepPlumBranch, SheepRuyiDivider } from "./SheepArt";
-import SheepBackdrop from "./SheepBackdrop";
+import SheepBackdrop, { SheepParticles } from "./SheepBackdrop";
 
 const LyricMatchModal = lazy(() => import("../LyricMatchModal"));
 
 const BRANCHES = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
-
-/**
- * 实时音频律动星仪日冕环（外圈 60 道流金/青玉音韵光束）：
- * 接入 Rust 后端 30Hz FFT（fx.ts），围绕十二地支星仪外缘实时起伏；
- * 暂停或无实时音频帧时呈现优雅的缓动谐波星芒。
- */
-function CelestialAudioHalo({
-  playing,
-  isLight,
-}: {
-  playing: boolean;
-  isLight: boolean;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const reduceMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-    const size = 410;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = size * dpr;
-    canvas.height = size * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const bars = 60;
-    const smoothed = new Float32Array(bars);
-    let raf = 0;
-    let last = 0;
-
-    const render = (now: number) => {
-      ctx.clearRect(0, 0, size, size);
-      const cx = size / 2;
-      const cy = size / 2;
-      const innerR = 165;
-
-      const { frame, age } = getFxFrame();
-      const live = playing && age < 600 && frame.bands.length > 0;
-      const t = now * 0.0014;
-
-      for (let i = 0; i < bars; i++) {
-        let target = 0.1;
-        if (live) {
-          const bIdx = Math.floor((i / bars) * frame.bands.length);
-          const raw = frame.bands[bIdx] ?? 0;
-          target = Math.min(1, 0.12 + raw * 1.18 + (frame.beat ? 0.14 : 0));
-        } else if (playing && !reduceMotion) {
-          const wave =
-            0.5 +
-            0.32 * Math.sin(t * 2.1 + i * 0.42) +
-            0.18 * Math.cos(t * 1.4 - i * 0.28);
-          target = 0.16 + wave * 0.36;
-        }
-        smoothed[i] += (target - smoothed[i]) * (live ? 0.32 : 0.15);
-
-        const angle = (i / bars) * Math.PI * 2 - Math.PI / 2;
-        const len = 6 + smoothed[i] * 28;
-        const x1 = cx + Math.cos(angle) * innerR;
-        const y1 = cy + Math.sin(angle) * innerR;
-        const x2 = cx + Math.cos(angle) * (innerR + len);
-        const y2 = cy + Math.sin(angle) * (innerR + len);
-
-        const mix = (Math.sin(angle * 2 + t * 0.45) + 1) * 0.5;
-        const alpha = (0.34 + smoothed[i] * 0.58).toFixed(3);
-        const color = isLight
-          ? mix > 0.46
-            ? `rgba(196, 134, 42, ${alpha})`
-            : `rgba(184, 48, 38, ${alpha})`
-          : mix > 0.46
-            ? `rgba(238, 202, 128, ${alpha})`
-            : `rgba(88, 208, 182, ${alpha})`;
-
-        ctx.strokeStyle = color;
-        ctx.lineWidth = i % 5 === 0 ? 2.5 : 1.75;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-
-        // 主刻度星尘光点
-        if (i % 5 === 0) {
-          ctx.fillStyle = color;
-          ctx.beginPath();
-          ctx.arc(
-            cx + Math.cos(angle) * (innerR + len + 4),
-            cy + Math.sin(angle) * (innerR + len + 4),
-            1.4,
-            0,
-            Math.PI * 2
-          );
-          ctx.fill();
-        }
-      }
-    };
-
-    if (!playing || reduceMotion) {
-      render(performance.now());
-      return;
-    }
-
-    const loop = (now: number) => {
-      if (!document.hidden && now - last >= 30) {
-        last = now;
-        render(now);
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    const unsub = onFxFrame(() => {
-      if (!raf) raf = requestAnimationFrame(loop);
-    });
-    raf = requestAnimationFrame(loop);
-
-    return () => {
-      unsub();
-      cancelAnimationFrame(raf);
-    };
-  }, [playing, isLight]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className="pointer-events-none absolute -inset-[10.3%] w-[120.6%] h-[120.6%]"
-      aria-hidden="true"
-    />
-  );
-}
 
 /** 丁未祥羊专属全屏播放页：未宫星仪玉盘 + 实时音频日冕环 + 流金逐字歌词 */
 export default function NowPlayingSheep() {
@@ -180,11 +47,7 @@ export default function NowPlayingSheep() {
     platformBadge,
   } = useNowPlayingController();
 
-  useEffect(() => {
-    setFxWanted(playing, "sheep-np");
-    return () => setFxWanted(false, "sheep-np");
-  }, [playing]);
-
+  const { clock, running } = useStageMotion(playing && !!current);
   const isLight = theme === "light";
   const adaptive = palette.length >= 1 ? lyricAdaptiveColors(palette, theme) : null;
   const lyricVars = (adaptive?.vars ?? {}) as React.CSSProperties;
@@ -197,6 +60,7 @@ export default function NowPlayingSheep() {
 
   return (
     <div
+      data-stage-motion={running ? "running" : "paused"}
       className="absolute inset-0 z-40 anim-np overflow-hidden select-none flex flex-col transition-colors duration-700"
       style={{
         background: hasDynamicBg ? adaptive.baseBg : "var(--bg)",
@@ -221,7 +85,7 @@ export default function NowPlayingSheep() {
             <div className="absolute inset-0" style={{ background: "var(--np-skin-veil)" }} />
           </>
         ) : (
-          <SheepBackdrop stage subtle={hasDynamicBg} />
+          <SheepBackdrop stage />
         )}
 
         {hasDynamicBg && (
@@ -232,8 +96,8 @@ export default function NowPlayingSheep() {
                 background: `radial-gradient(circle at 26% 36%, ${meshColors[0]} 0%, transparent 56%), radial-gradient(circle at 74% 28%, ${meshColors[1]} 0%, transparent 58%), radial-gradient(circle at 56% 78%, ${meshColors[2] ?? meshColors[0]} 0%, transparent 60%)`,
                 opacity: isLight ? 0.56 : 0.68,
                 animation: "slowSpin 52s linear infinite",
-                animationPlayState: playing ? "running" : "paused",
-                willChange: playing ? "transform" : "auto",
+                animationPlayState: running ? "running" : "paused",
+                willChange: running ? "transform" : "auto",
               }}
             />
             <div
@@ -248,6 +112,7 @@ export default function NowPlayingSheep() {
         )}
 
         <SheepNowPlayingStageArt />
+        <SheepParticles stage={clock} />
       </div>
 
       {/* 顶栏 */}
@@ -307,7 +172,7 @@ export default function NowPlayingSheep() {
         <div className="w-[43%] max-w-[470px] flex flex-col items-center justify-center gap-6 shrink-0">
           <div className="relative w-[min(40vh,340px)] aspect-square shrink-0 flex items-center justify-center">
             {/* 实时音频 FFT 60 道流金/青玉外环日冕 */}
-            <CelestialAudioHalo playing={playing} isLight={isLight} />
+            <SheepHalo clock={clock} isLight={isLight} />
 
             {/* 顶部 12 点静态星仪金针（悬于星环外缘上方，绝不与「未」字重叠） */}
             <svg
@@ -331,7 +196,7 @@ export default function NowPlayingSheep() {
               viewBox="0 0 340 340"
               fill="none"
               className={`absolute inset-0 w-full h-full pointer-events-none sheep-orbit-spin ${
-                playing ? "" : "paused"
+                running ? "" : "paused"
               }`}
               aria-hidden="true"
             >
@@ -422,7 +287,7 @@ export default function NowPlayingSheep() {
             >
               <div
                 className={`relative w-full h-full rounded-full overflow-hidden ${current.cover ? "sheep-disc-spin" : ""} ${
-                  playing ? "is-playing" : ""
+                  running ? "is-playing" : ""
                 }`}
               >
                 {current.cover ? (
@@ -464,7 +329,7 @@ export default function NowPlayingSheep() {
                         : "radial-gradient(circle at 38% 32%, #172f40 0%, #0b1824 62%, #060d14 100%)",
                     }}
                   >
-                    <SheepLogo size="90%" theme={theme} />
+                    <SheepLogo size="90%" theme={theme} playing />
                   </div>
                 )}
                 {/* 柔和玉盘光泽边环 */}

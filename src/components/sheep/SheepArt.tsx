@@ -155,7 +155,12 @@ export function SheepNowPlayingStageArt() {
   return (
     <>
       <div className="sheep-stage-landscape" aria-hidden="true" />
-      <SheepHeaderScenic className="sheep-stage-ram" />
+      <div className="sheep-stage-ram" aria-hidden="true">
+        <SheepHeaderScenic className="block w-full" />
+        <i className="sheep-glint" />
+        <i className="sheep-glint" />
+        <i className="sheep-glint" />
+      </div>
     </>
   );
 }

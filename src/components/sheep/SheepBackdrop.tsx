@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useStore } from "../../store";
+import type { StageClock } from "./stageMotion";
+import { drawCranes } from "./cranes";
 
 interface Particle {
   x: number;
@@ -46,15 +48,12 @@ function makeParticles(w: number, h: number, isLight: boolean): Particle[] {
   return list;
 }
 
-/** 曲库与播放页共用的锦纹底色和落梅、金屑。播放页另有独立山水层。 */
-export default function SheepBackdrop({
+export function SheepParticles({
   paused = false,
-  subtle = false,
-  stage = false,
+  stage,
 }: {
   paused?: boolean;
-  subtle?: boolean;
-  stage?: boolean;
+  stage?: StageClock;
 }) {
   const theme = useStore((s) => s.theme);
   const playing = useStore((s) => s.playing);
@@ -80,41 +79,54 @@ export default function SheepBackdrop({
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-    let width = Math.max(1, canvas.clientWidth || window.innerWidth);
-    let height = Math.max(1, canvas.clientHeight || window.innerHeight);
-    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    let particles = makeParticles(width, height, isLight);
+    let width = 0;
+    let height = 0;
+    // 播放页的远景粒子和飞鹤共用一张画布，大屏限制像素数。
+    let time = 0;
+    let energy = 0;
+    let pulse = 0;
+    let particles: Particle[] = [];
 
     const resize = () => {
       const nextW = Math.max(1, canvas.clientWidth || window.innerWidth);
       const nextH = Math.max(1, canvas.clientHeight || window.innerHeight);
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5,
+        stage ? Math.sqrt(2_100_000 / (nextW * nextH)) : Infinity);
       const pixelW = Math.round(nextW * dpr);
       const pixelH = Math.round(nextH * dpr);
-      if (canvas.width === pixelW && canvas.height === pixelH) return;
+      if (canvas.width === pixelW && canvas.height === pixelH && width === nextW && height === nextH) return;
       canvas.width = pixelW;
       canvas.height = pixelH;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (Math.abs(nextW - width) > 80 || Math.abs(nextH - height) > 80) {
+      if (!particles.length || Math.abs(nextW - width) > 80 || Math.abs(nextH - height) > 80) {
         particles = makeParticles(nextW, nextH, isLight);
       }
       width = nextW;
       height = nextH;
+      drawFrame(0);
     };
-    resize();
 
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
-    ro?.observe(canvas);
-
-    const drawFrame = (step: boolean) => {
+    // 相同色系的光点共享渐变，避免每帧逐粒分配渐变及颜色字符串。
+    const glow = (color: string) => {
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, color);
+      g.addColorStop(0.42, color + "65");
+      g.addColorStop(1, color + "00");
+      return g;
+    };
+    const gold = isLight ? "#ce9230" : "#f8da96";
+    const jade = "#76e8ce";
+    const goldGlow = glow(gold);
+    const jadeGlow = glow(jade);
+    const drawFrame = (step: number) => {
       ctx.clearRect(0, 0, width, height);
-      const tempo = playingRef.current ? 1 : 0.42;
-      const opacityScale = subtle ? 0.68 : 1;
+      const tempo = step * (stage ? 1.35 + energy * 1.4 : playingRef.current ? 1 : 0.42);
+      if (stage) drawCranes(ctx, width, height, time);
 
       for (const p of particles) {
         if (step) {
           p.phase += p.phaseSpeed * tempo;
-          p.x += (p.vx + Math.sin(p.phase) * 0.16) * tempo;
+          p.x += (p.vx + Math.sin(p.phase) * (stage ? 0.46 : 0.16)) * tempo;
           p.y += p.vy * tempo;
           p.rot += p.rotSpeed * tempo;
 
@@ -125,45 +137,44 @@ export default function SheepBackdrop({
         }
 
         const twinkle = 0.62 + 0.38 * Math.sin(p.phase);
-        const a = p.alpha * twinkle * opacityScale;
+        // 背景装饰在歌词中心收淡。
+        const fade = stage ? Math.max(0, Math.min(1, (p.x / width - 0.48) * 12,
+          (0.98 - p.x / width) * 14, (p.y / height - 0.13) * 10, (0.89 - p.y / height) * 10)) : 0;
+        const a = Math.min(1, p.alpha * twinkle * (1 + pulse * 0.45) * (1 - fade * 0.8));
 
         if (p.kind === "petal") {
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
+          if (stage) ctx.scale(1, 0.32 + 0.68 * Math.abs(Math.cos(p.phase)));
           // 柔和梅瓣双叶轮廓
-          ctx.fillStyle = `rgba(202, 74, 62, ${(a * 0.44).toFixed(3)})`;
+          ctx.globalAlpha = a;
+          ctx.fillStyle = "rgba(202, 74, 62, 0.44)";
           ctx.beginPath();
           ctx.ellipse(-p.size * 0.25, 0, p.size * 1.05, p.size * 0.56, -0.22, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = `rgba(228, 126, 102, ${(a * 0.34).toFixed(3)})`;
+          ctx.fillStyle = "rgba(228, 126, 102, 0.34)";
           ctx.beginPath();
           ctx.ellipse(p.size * 0.28, -p.size * 0.12, p.size * 0.72, p.size * 0.42, 0.35, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = `rgba(248, 214, 144, ${(a * 0.52).toFixed(3)})`;
+          ctx.fillStyle = "rgba(248, 214, 144, 0.52)";
           ctx.beginPath();
           ctx.arc(0, 0, p.size * 0.22, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         } else {
-          const rgb =
-            p.kind === "jade"
-              ? "118, 232, 206"
-              : isLight
-                ? "206, 146, 48"
-                : "248, 218, 150";
           const r = p.size * 2.8;
-          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-          grad.addColorStop(0, `rgba(${rgb}, ${(a * 0.96).toFixed(3)})`);
-          grad.addColorStop(0.42, `rgba(${rgb}, ${(a * 0.38).toFixed(3)})`);
-          grad.addColorStop(1, `rgba(${rgb}, 0)`);
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.scale(r, r);
+          ctx.globalAlpha = a;
+          ctx.fillStyle = p.kind === "jade" ? jadeGlow : goldGlow;
+          ctx.fillRect(-1, -1, 2, 2);
+          ctx.restore();
 
           if (p.size > 2.1) {
-            ctx.strokeStyle = `rgba(${rgb}, ${(a * 0.65).toFixed(3)})`;
+            ctx.globalAlpha = a * 0.65;
+            ctx.strokeStyle = p.kind === "jade" ? jade : gold;
             ctx.lineWidth = 0.75;
             const s = p.size * 1.65;
             ctx.beginPath();
@@ -172,14 +183,29 @@ export default function SheepBackdrop({
             ctx.moveTo(p.x, p.y - s);
             ctx.lineTo(p.x, p.y + s);
             ctx.stroke();
+            ctx.globalAlpha = 1;
           }
         }
       }
     };
 
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
+    if (stage) {
+      const off = stage.subscribe(frame => {
+        time = frame.time;
+        energy = frame.energy;
+        pulse = frame.pulse;
+        drawFrame(frame.dt * 30);
+      });
+      return () => {
+        off();
+        ro.disconnect();
+      };
+    }
     if (reduceMotion) {
-      drawFrame(false);
-      return () => ro?.disconnect();
+      return () => ro.disconnect();
     }
 
     let raf = 0;
@@ -189,7 +215,7 @@ export default function SheepBackdrop({
       if (document.hidden) return;
       if (t - last >= 33) {
         last = t;
-        drawFrame(true);
+        drawFrame(1);
       }
       raf = requestAnimationFrame(tick);
     };
@@ -202,9 +228,16 @@ export default function SheepBackdrop({
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", resume);
-      ro?.disconnect();
+      ro.disconnect();
     };
-  }, [isLight, paused, subtle]);
+  }, [isLight, paused, stage]);
+
+  return <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true" />;
+}
+
+/** 曲库与播放页共用底色，播放页把粒子画在山水和取色层之上。 */
+export default function SheepBackdrop({ paused = false, stage = false }: { paused?: boolean; stage?: boolean }) {
+  const isLight = useStore((s) => s.theme === "light");
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
@@ -222,7 +255,7 @@ export default function SheepBackdrop({
       {!stage && <div className="sheep-horizon absolute inset-x-0 bottom-0" />}
 
       {/* 动态粒子画布（星屑金萤 / 落梅流金） */}
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
+      {!stage && <SheepParticles paused={paused} />}
     </div>
   );
 }
