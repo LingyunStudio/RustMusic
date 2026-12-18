@@ -7,7 +7,6 @@ use rodio::Source;
 use tauri::Emitter;
 
 use super::{BusyGuard, Engine, PlayState, TrackInfo};
-use crate::eq::EqSource;
 use crate::wasapi_out;
 
 impl Engine {
@@ -40,9 +39,7 @@ impl Engine {
             // 其余格式 rodio 解码 + skip_duration
             let src = self.open_current_source(&info.path, skip_ms)?;
             let src_dur = src.total_duration().map(|d| d.as_millis() as u64).unwrap_or(0);
-            let wrapped =
-                EqSource::with_base(src, self.eq.clone(), self.pos_ms.clone(), skip_ms as f64)
-                    .with_fx(self.fx.clone());
+            let wrapped = self.wrap_source(src, info, skip_ms);
             let params = wasapi_out::ExclusiveParams {
                 device_pref: self.device_pref.read().clone(),
                 channels: wrapped.channels().get() as usize,
@@ -164,9 +161,7 @@ impl Engine {
                     return Ok(());
                 }
                 let src = self.open_current_source(&info.path, pos)?;
-                let wrapped =
-                    EqSource::with_base(src, self.eq.clone(), self.pos_ms.clone(), pos as f64)
-                        .with_fx(self.fx.clone());
+                let wrapped = self.wrap_source(src, info, pos);
                 {
                     let sink = self.sink.read();
                     sink.clear();

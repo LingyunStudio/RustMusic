@@ -173,7 +173,8 @@ export function PlaybackSection({
             </button>
             <button
               onClick={() => setReplayGain(!replayGain)}
-              title={tr("自动读取本地/缓存曲目 ReplayGain / R128 标签平衡不同专辑响度", "Normalize volume across tracks using ReplayGain / R128 loudness tags")}
+              aria-pressed={replayGain}
+              aria-describedby="loudness-help"
               className={
                 isSkeuo
                   ? `skeuo-pill ${replayGain ? "active" : ""}`
@@ -184,9 +185,15 @@ export function PlaybackSection({
                     }`
               }
             >
-              {tr("响度均衡 (ReplayGain)", "ReplayGain")}
+              {tr("响度均衡", "Loudness leveling")}
             </button>
           </div>
+          <p id="loudness-help" className="mt-2 text-[12px] leading-relaxed text-[var(--ink-2)]">
+            {tr(
+              "B 站视频播放时自动调节音量，无需等待缓存。其他音源按曲目的 ReplayGain 或 R128 标签调节。",
+              "Bilibili audio is leveled as it plays, even on the first listen. Other sources use ReplayGain or R128 tags when available."
+            )}
+          </p>
         </section>
   );
 }

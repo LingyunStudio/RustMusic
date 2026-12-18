@@ -341,7 +341,7 @@ pub async fn set_eq(
     Ok(())
 }
 
-/// 音频 DSP 高级开关：ReplayGain 响度均衡与倍速保持原调（WSOLA）
+/// 音频 DSP 高级开关：响度均衡（B 站实时分析 / ReplayGain）与倍速保持原调（WSOLA）
 #[tauri::command]
 pub async fn set_audio_dsp(
     state: State<'_, AppState>,

@@ -339,8 +339,8 @@ impl Engine {
                 old.cancel_readers();
             }
         }
-        // 更新本曲 ReplayGain 响度增益（流式未下完时不抢读文件头，本地/完整缓存毫秒内探取）
-        let rg_db = if keep_streaming {
+        // B 站无论缓存是否完整都实时均衡，避免叠加标签增益。
+        let rg_db = if keep_streaming || info.kind == "bilibili" {
             0.0
         } else {
             crate::library::probe_replay_gain(Path::new(&info.path))
@@ -411,12 +411,22 @@ impl Engine {
         }
         open_playable_source(path, skip_ms)
     }
+    fn wrap_source<S: Source>(&self, src: S, info: &TrackInfo, ms: u64) -> EqSource<S> {
+        EqSource::with_base(
+            src,
+            self.eq.clone(),
+            self.pos_ms.clone(),
+            ms as f64,
+            info.kind == "bilibili",
+        )
+        .with_fx(self.fx.clone())
+    }
+
     fn start<S>(&self, src: S, info: TrackInfo) -> Result<(), String>
     where
         S: Source<Item = f32> + Send + 'static,
     {
-        let wrapped =
-            EqSource::new(src, self.eq.clone(), self.pos_ms.clone()).with_fx(self.fx.clone());
+        let wrapped = self.wrap_source(src, &info, 0);
         let diag_dur = wrapped.total_duration();
         // 仅调试构建打印诊断，release 下这两个值没有任何读者
         #[cfg(debug_assertions)]
@@ -677,8 +687,7 @@ impl Engine {
     fn rebuild_at(&self, info: &TrackInfo, ms: u64) -> Result<(), String> {
         let src = self.open_current_source(&info.path, ms)?;
         let src_dur = src.total_duration().map(|d| d.as_millis() as u64).unwrap_or(0);
-        let wrapped = EqSource::with_base(src, self.eq.clone(), self.pos_ms.clone(), ms as f64)
-            .with_fx(self.fx.clone());
+        let wrapped = self.wrap_source(src, info, ms);
         self.pos_ms.store(ms, Ordering::Relaxed);
         let dur = if info.duration_ms > 0 {
             info.duration_ms

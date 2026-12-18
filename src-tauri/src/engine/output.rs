@@ -10,7 +10,6 @@ use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{MixerDeviceSink, Player};
 
 use super::{BusyGuard, Engine, OutputDeviceInfo};
-use crate::eq::EqSource;
 use crate::wasapi_out;
 
 /// WASAPI 渲染端点集合：端点 ID → 完整 FriendlyName（PKEY_Device_FriendlyName，
@@ -332,13 +331,7 @@ impl Engine {
             if !was_stopped && !was_empty && !info.path.is_empty() {
                 match self.open_current_source(&info.path, pos) {
                     Ok(src) => {
-                        let wrapped = EqSource::with_base(
-                            src,
-                            self.eq.clone(),
-                            self.pos_ms.clone(),
-                            pos as f64,
-                        )
-                        .with_fx(self.fx.clone());
+                        let wrapped = self.wrap_source(src, &info, pos);
                         let sink = self.sink.read();
                         sink.clear();
                         sink.append(wrapped);

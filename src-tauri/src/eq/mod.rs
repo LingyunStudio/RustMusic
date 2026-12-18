@@ -1,9 +1,11 @@
 //! 10 段参量均衡器、前置防削波/ReplayGain 增益、WSOLA 变速不变调与频谱分接。
 
 mod biquad;
+mod leveler;
 mod wsola;
 
 use biquad::{design_band, Biquad};
+use leveler::StreamLeveler;
 use wsola::WsolaStretcher;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -45,7 +47,7 @@ pub struct EqShared {
     preamp_db: AtomicU32,
     /// 防削波软限幅开关（默认 true）
     pub anti_clip: AtomicBool,
-    /// ReplayGain 响度归一化开关（默认 false）
+    /// 响度均衡开关（B 站实时分析，其他来源使用 ReplayGain，默认 false）
     pub replay_gain_enabled: AtomicBool,
     /// 当前播放曲目的 ReplayGain 增益（dB，无标签时为 0.0）
     track_replay_gain_db: AtomicU32,
@@ -174,6 +176,7 @@ pub struct EqSource<S> {
     channels: usize,
     cur: usize,
     pending_r: Option<f32>,
+    leveler: Option<Box<StreamLeveler>>,
     sr: f64,
     shared: Arc<EqShared>,
     ver: u64,
@@ -196,8 +199,9 @@ pub struct EqSource<S> {
 }
 
 impl<S: Source> EqSource<S> {
+    #[cfg(test)]
     pub fn new(inner: S, shared: Arc<EqShared>, pos_ms: Arc<AtomicU64>) -> Self {
-        Self::with_base(inner, shared, pos_ms, 0.0)
+        Self::with_base(inner, shared, pos_ms, 0.0, false)
     }
 
     /// base_ms：流起始的时间偏移（seek 定位后的起点毫秒）
@@ -206,6 +210,7 @@ impl<S: Source> EqSource<S> {
         shared: Arc<EqShared>,
         pos_ms: Arc<AtomicU64>,
         base_ms: f64,
+        live_leveling: bool,
     ) -> Self {
         let in_channels = (u16::from(inner.channels()) as usize).max(1);
         let channels = if in_channels > 2 { 2 } else { in_channels };
@@ -217,6 +222,8 @@ impl<S: Source> EqSource<S> {
             channels,
             cur: 0,
             pending_r: None,
+            leveler: live_leveling
+                .then(|| Box::new(StreamLeveler::new(sr, shared.is_replay_gain_enabled()))),
             sr,
             shared,
             ver: u64::MAX,
@@ -268,7 +275,15 @@ impl<S: Source> EqSource<S> {
             } else {
                 0.0
             };
-            let rg_db = if self.shared.is_replay_gain_enabled() {
+            let normalize = self.shared.is_replay_gain_enabled();
+            if let Some(live) = self.leveler.as_deref_mut() {
+                if sr_changed {
+                    *live = StreamLeveler::new(self.sr, normalize);
+                } else {
+                    live.set_enabled(normalize);
+                }
+            }
+            let rg_db = if normalize && self.leveler.is_none() {
                 self.shared.track_replay_gain() as f64
             } else {
                 0.0
@@ -291,11 +306,17 @@ impl<S: Source> EqSource<S> {
         inner: &mut S,
         in_channels: usize,
         pending_r: &mut Option<f32>,
+        leveler: Option<&mut StreamLeveler>,
     ) -> Option<f32> {
-        if in_channels <= 2 {
-            inner.next()
-        } else if let Some(r) = pending_r.take() {
-            Some(r)
+        if in_channels <= 2 && leveler.is_none() {
+            return inner.next();
+        }
+        if let Some(r) = pending_r.take() {
+            return Some(r);
+        }
+        let (l, r) = if in_channels <= 2 {
+            let l = inner.next()?;
+            (l, if in_channels == 1 { l } else { inner.next()? })
         } else {
             // 多声道环绕声（如 QQ 臻品全景声 5.1 / 酷狗蝰蛇全景声 5.1）：
             // 按 ITU-R BS.775 矩阵把一帧多声道下混为 L/R，完整保留中置人声(FC)、低音(LFE)与环绕(SL/SR)
@@ -307,7 +328,7 @@ impl<S: Source> EqSource<S> {
                     raw[i] = s;
                 }
             }
-            let (l, r) = match in_channels {
+            match in_channels {
                 6 => {
                     // 5.1 FLAC 声道序：FL, FR, FC, LFE, BL/SL, BR/SR
                     let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
@@ -339,10 +360,17 @@ impl<S: Source> EqSource<S> {
                     let scale = 2.0 / (n as f32);
                     (l_sum * scale, r_sum * scale)
                 }
-            };
+            }
+        };
+        // 按源帧测量，避免倍速拉伸时重复统计或跳过片段。
+        let (l, r) = match leveler {
+            Some(live) => live.process(l, r),
+            None => (l, r),
+        };
+        if in_channels != 1 {
             *pending_r = Some(r);
-            Some(l)
         }
+        Some(l)
     }
 }
 
@@ -381,9 +409,15 @@ impl<S: Source> Iterator for EqSource<S> {
             let inner = &mut self.inner;
             let in_ch = self.in_channels;
             let pending_r = &mut self.pending_r;
+            let leveler = &mut self.leveler;
             self.wsola.next_sample(speed, |dst| {
                 for slot in dst.iter_mut() {
-                    match Self::pull_downmixed_sample(inner, in_ch, pending_r) {
+                    match Self::pull_downmixed_sample(
+                        inner,
+                        in_ch,
+                        pending_r,
+                        leveler.as_deref_mut(),
+                    ) {
                         Some(v) => *slot = v,
                         None => return false,
                     }
@@ -395,6 +429,7 @@ impl<S: Source> Iterator for EqSource<S> {
                 &mut self.inner,
                 self.in_channels,
                 &mut self.pending_r,
+                self.leveler.as_deref_mut(),
             )?;
             let frame_done = self.cur + 1 >= self.channels;
             (v, if frame_done { 1.0 } else { 0.0 })
@@ -484,6 +519,9 @@ impl<S: Source> Source for EqSource<S> {
         self.out_frames = 0;
         self.cur = 0;
         self.pending_r = None;
+        if let Some(live) = self.leveler.as_deref_mut() {
+            *live = StreamLeveler::new(self.sr, self.shared.is_replay_gain_enabled());
+        }
         self.frame_sum = 0.0;
         self.wsola.reset();
         self.wsola_was_active = false;
@@ -506,6 +544,110 @@ mod tests {
     use rodio::{ChannelCount, SampleRate};
     use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::thread;
+
+    fn test_source(
+        input: Vec<f32>,
+        channels: u16,
+        rate: u32,
+        shared: &Arc<EqShared>,
+        live: bool,
+    ) -> EqSource<SamplesBuffer> {
+        EqSource::with_base(
+            SamplesBuffer::new(
+                ChannelCount::new(channels).unwrap(),
+                SampleRate::new(rate).unwrap(),
+                input,
+            ),
+            shared.clone(),
+            Arc::new(AtomicU64::new(0)),
+            0.0,
+            live,
+        )
+    }
+
+    #[test]
+    fn live_leveling_converges_without_tags_or_stereo_cancellation() {
+        let shared = Arc::new(EqShared::new([0.0; 10], false));
+        shared.set_replay_gain_enabled(true);
+        let rate = 48_000usize;
+        for peak in [0.04, 0.18, 0.6] {
+            let input: Vec<f32> = (0..rate * 4)
+                .flat_map(|i| {
+                    let x = peak * (std::f32::consts::TAU * 440.0 * i as f32 / rate as f32).sin();
+                    [x, -x]
+                })
+                .collect();
+            let out: Vec<_> = test_source(input.clone(), 2, rate as u32, &shared, true).collect();
+            assert_eq!(out.len(), input.len());
+            assert_eq!(&out[..rate / 2], &input[..rate / 2]);
+            assert!(out.chunks_exact(2).all(|p| p[0] == -p[1]));
+            let tail = &out[6 * rate..];
+            let rms =
+                (tail.iter().map(|&x| (x as f64).powi(2)).sum::<f64>() / tail.len() as f64).sqrt();
+            eprintln!("Input peak {peak}, output RMS {rms:.4}");
+            assert!((rms - 0.126).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn live_leveling_recovers_after_a_loud_intro() {
+        let mut live = StreamLeveler::new(48_000.0, true);
+        for peak in [0.4, 0.03] {
+            for _ in 0..72_000 {
+                live.process(peak, peak);
+                live.process(-peak, -peak);
+            }
+            let out = live.process(peak, peak).0;
+            assert!((out - 0.126).abs() < 0.01, "peak {peak}, output {out}");
+        }
+        for _ in 0..96_000 {
+            assert_eq!(live.process(0.0, 0.0), (0.0, 0.0));
+        }
+        assert!((live.process(0.1, 0.1).0 - 0.1).abs() < 0.001);
+    }
+
+    #[test]
+    fn live_leveling_handles_toggle_seek_and_independent_tag_gain() {
+        let shared = Arc::new(EqShared::new([0.0; 10], false));
+        shared.set_track_replay_gain(6.0);
+        let rate = 44_100;
+        let input: Vec<_> = [0.01, -0.01].into_iter().cycle().take(6 * rate).collect();
+        let mut eq = test_source(input.clone(), 1, rate as u32, &shared, true);
+        assert!(eq.by_ref().take(rate).eq(input[..rate].iter().copied()));
+        shared.set_replay_gain_enabled(true);
+        let boosted = eq.nth(3 * rate - 1).unwrap().abs();
+        assert!((0.05..=0.05621).contains(&boosted));
+        eq.try_seek(Duration::ZERO).unwrap();
+        assert_eq!(eq.next(), Some(0.01));
+        assert!(eq.nth(2 * rate).unwrap().abs() > 0.05);
+        shared.set_replay_gain_enabled(false);
+        assert_eq!(eq.nth(rate).unwrap().abs(), 0.01);
+
+        shared.set_replay_gain_enabled(true);
+        let mut tagged = test_source(input, 1, rate as u32, &shared, false);
+        assert!((tagged.next().unwrap() - 0.01995).abs() < 0.0001);
+    }
+
+    #[test]
+    fn live_leveling_ignores_noise_and_limits_both_channels_on_a_spike() {
+        let mut live = StreamLeveler::new(48_000.0, true);
+        for _ in 0..48_000 {
+            for x in [0.001, -0.001] {
+                assert_eq!(live.process(x, x), (x, x));
+            }
+        }
+        for _ in 0..48_000 {
+            live.process(0.02, 0.02);
+            live.process(-0.02, -0.02);
+        }
+        assert!(live.process(0.02, 0.02).0 > 0.1);
+        assert_eq!(live.process(1.0, -0.5), (0.96, -0.48));
+        live.set_enabled(false);
+        for _ in 0..48_000 {
+            live.process(1.0, -0.5);
+        }
+        assert_eq!(live.process(1.0, -0.5), (1.0, -0.5));
+    }
 
     #[test]
     fn test_eq_source_atmos_to_hires_resampling() {
