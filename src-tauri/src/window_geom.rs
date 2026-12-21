@@ -1,6 +1,8 @@
 //! 主窗口与迷你小窗几何持久化（脱离命令层，供 `main.rs`、`tray.rs` 与 `commands::window` 共用）。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicI8;
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,6 +26,153 @@ static MINI_MODE: AtomicBool = AtomicBool::new(false);
 /// 程序主动切换模式（进入/退出迷你模式）期间的防抖抑制截止时间戳（UTC 毫秒），
 /// 防止切换动画/异步 WM_SIZE 过渡尺寸误覆盖记忆。
 static TRANSITION_SUPPRESS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+/// 缓存当前主窗口 DWM 圆角状态（-1 = 未初始化，0 = 圆角，1 = 直角），避免拖拽缩放高频重复调用 DWM。
+#[cfg(windows)]
+static LAST_CORNER_FLAT: AtomicI8 = AtomicI8::new(-1);
+
+#[cfg(windows)]
+fn apply_main_corners_hwnd(hwnd_raw: isize, flat: bool, force: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+    };
+    let next: i8 = if flat { 1 } else { 0 };
+    let prev = LAST_CORNER_FLAT.load(Ordering::Relaxed);
+    if !force && prev == next {
+        return;
+    }
+    let pref = if flat {
+        DWMWCP_DONOTROUND
+    } else {
+        DWMWCP_ROUND
+    };
+    let res = unsafe {
+        DwmSetWindowAttribute(
+            HWND(hwnd_raw as *mut _),
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref as *const _ as *const std::ffi::c_void,
+            std::mem::size_of_val(&pref) as u32,
+        )
+    };
+    if res.is_ok() {
+        LAST_CORNER_FLAT.store(next, Ordering::Relaxed);
+    }
+}
+
+/// 初始化主窗口 Win11 边框与圆角：去掉系统强调色描边，并按当前全屏/最大化状态同步圆角。
+pub(crate) fn init_main_window_chrome(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        };
+        if let Ok(hwnd) = window.hwnd() {
+            // Win11 对活动窗口会画一圈系统强调色描边，置 NONE 去掉
+            let none = DWMWA_COLOR_NONE;
+            let res = unsafe {
+                DwmSetWindowAttribute(
+                    HWND(hwnd.0 as *mut _),
+                    DWMWA_BORDER_COLOR,
+                    &none as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of_val(&none) as u32,
+                )
+            };
+            if let Err(e) = res {
+                eprintln!("[win] 边框颜色设置失败（Win10 不支持，可忽略）: {e}");
+            }
+            let flat = window.is_fullscreen().unwrap_or(false)
+                || window.is_maximized().unwrap_or(false);
+            apply_main_corners_hwnd(hwnd.0 as isize, flat, true);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+    }
+}
+
+/// 根据主窗口当前是否全屏或最大化同步 Win11 DWM 圆角偏好：
+/// 全屏/最大化强制切回 `DWMWCP_DONOTROUND`（防止多屏切焦点时四个角变圆角漏出桌面），
+/// 普通浮窗恢复 `DWMWCP_ROUND`。
+pub(crate) fn sync_main_window_corners(window: &tauri::Window, force_when_flat: bool) {
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = window.hwnd() {
+            let flat = window.is_fullscreen().unwrap_or(false)
+                || window.is_maximized().unwrap_or(false);
+            apply_main_corners_hwnd(hwnd.0 as isize, flat, force_when_flat && flat);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, force_when_flat);
+    }
+}
+
+/// 切换主窗口无边框全屏：在主线程串行处理最大化还原、全屏切换与 Win11 直角/圆角同步，
+/// 避免最大化状态下 Windows 拒绝全屏、几何过渡污染持久化以及多屏失焦后四角变圆角。
+pub(crate) fn set_main_fullscreen(app: &AppHandle, fullscreen: bool) -> Result<(), String> {
+    mark_geom_transition(500);
+    let err_slot: std::sync::Arc<Mutex<Option<String>>> = std::sync::Arc::new(Mutex::new(None));
+    let err_out = err_slot.clone();
+    let app_ui = app.clone();
+    run_on_ui_sync(app, move || {
+        let Some(w) = app_ui.get_webview_window("main") else {
+            *err_out.lock().unwrap() = Some("main window not found".to_string());
+            return;
+        };
+        #[cfg(windows)]
+        let hwnd_raw = w.hwnd().ok().map(|h| h.0 as isize);
+
+        if fullscreen {
+            // 先切直角再变更窗口样式，避免全屏过渡闪烁圆角
+            #[cfg(windows)]
+            if let Some(h) = hwnd_raw {
+                apply_main_corners_hwnd(h, true, true);
+            }
+            if w.is_maximized().unwrap_or(false) {
+                let _ = w.unmaximize();
+            }
+            if let Err(e) = w.set_fullscreen(true) {
+                *err_out.lock().unwrap() = Some(e.to_string());
+                #[cfg(windows)]
+                if let Some(h) = hwnd_raw {
+                    let flat = w.is_fullscreen().unwrap_or(false)
+                        || w.is_maximized().unwrap_or(false);
+                    apply_main_corners_hwnd(h, flat, true);
+                }
+                return;
+            }
+            // tao 内部通过异步 SetWindowPos 更改样式，置 -1 让随后到达的 Resized 再次刷新 DWM 直角
+            #[cfg(windows)]
+            {
+                if let Some(h) = hwnd_raw {
+                    apply_main_corners_hwnd(h, true, true);
+                }
+                LAST_CORNER_FLAT.store(-1, Ordering::Relaxed);
+            }
+        } else {
+            if let Err(e) = w.set_fullscreen(false) {
+                *err_out.lock().unwrap() = Some(e.to_string());
+                return;
+            }
+            #[cfg(windows)]
+            {
+                if let Some(h) = hwnd_raw {
+                    let flat = w.is_maximized().unwrap_or(false);
+                    apply_main_corners_hwnd(h, flat, true);
+                }
+                LAST_CORNER_FLAT.store(-1, Ordering::Relaxed);
+            }
+        }
+    });
+    mark_geom_transition(200);
+    if let Some(err) = err_slot.lock().unwrap().take() {
+        return Err(err);
+    }
+    Ok(())
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()

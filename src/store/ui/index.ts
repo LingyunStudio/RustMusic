@@ -342,21 +342,19 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
   toggleFullscreen(v) {
     const prev = get().fullscreen;
     const next = v ?? !prev;
+    if (prev === next) return;
     set({ fullscreen: next });
-    // 真全屏（占据整个显示器、隐藏任务栏）。最大化状态下 Windows 会拒绝
-    // 切全屏，先还原窗口；失败回滚状态（否则 UI 进入全屏形态、窗口却不是）
-    import("@tauri-apps/api/window")
-      .then(async ({ getCurrentWindow }) => {
+    // 真全屏（占据整个显示器、隐藏任务栏）。优先走后端命令在主线程原子处理
+    // 最大化还原、全屏切换与 Win11 直角/圆角同步，失败再回退前端 window API。
+    api
+      .setFullscreen(next)
+      .catch(async () => {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const win = getCurrentWindow();
-        try {
-          if (next && await win.isMaximized()) {
-            await win.unmaximize();
-          }
-          await win.setFullscreen(next);
-        } catch (e) {
-          if (get().fullscreen === next) set({ fullscreen: prev });
-          get().toast(tr(`全屏切换失败：${e}`, `Failed to toggle fullscreen: ${e}`), "error");
+        if (next && (await win.isMaximized())) {
+          await win.unmaximize();
         }
+        await win.setFullscreen(next);
       })
       .catch((e) => {
         if (get().fullscreen === next) set({ fullscreen: prev });

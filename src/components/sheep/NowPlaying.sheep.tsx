@@ -20,6 +20,7 @@ export default function NowPlayingSheep() {
     setNowPlayingOpen,
     fullscreen,
     toggleFullscreen,
+    handleTopBarDoubleClick,
     togglePlay,
     lyrics,
     lyricsLoading,
@@ -84,7 +85,10 @@ export default function NowPlayingSheep() {
       </div>
 
       {/* 顶栏 */}
-      <div className="relative flex items-center justify-between px-8 pt-11 h-24 z-20 shrink-0">
+      <div
+        className="relative flex items-center justify-between px-8 pt-11 h-24 z-20 shrink-0"
+        onDoubleClick={handleTopBarDoubleClick}
+      >
         <div className="flex items-center gap-2.5">
           <div className="sheep-seal !px-3 !py-1 !text-[11px]">
             <span

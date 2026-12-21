@@ -553,8 +553,16 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* 全屏播放：无边框，播放条隐藏、鼠标移至底部唤起 */}
-      {fullscreen && <FullscreenPlayerBar />}
+      {/* 全屏播放：无边框，顶部热区支持双击退出全屏，播放条隐藏、鼠标移至底部唤起 */}
+      {fullscreen && (
+        <>
+          <div
+            className="absolute top-0 left-0 right-0 h-9 z-[54] select-none"
+            onDoubleClick={() => useStore.getState().toggleFullscreen(false)}
+          />
+          <FullscreenPlayerBar />
+        </>
+      )}
 
       <ToastContainer />
 

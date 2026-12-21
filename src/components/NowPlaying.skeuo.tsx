@@ -16,6 +16,7 @@ export default function NowPlaying() {
     setNowPlayingOpen,
     fullscreen,
     toggleFullscreen,
+    handleTopBarDoubleClick,
     togglePlay,
     lyrics,
     lyricsLoading,
@@ -100,7 +101,10 @@ export default function NowPlaying() {
       )}
 
       {/* 顶栏 */}
-      <div className="relative flex items-center justify-between max-w-[1440px] mx-auto w-full px-6 pt-10 pb-3 shrink-0 z-20">
+      <div
+        className="relative flex items-center justify-between max-w-[1440px] mx-auto w-full px-6 pt-10 pb-3 shrink-0 z-20"
+        onDoubleClick={handleTopBarDoubleClick}
+      >
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-[var(--sk-groove-bg)] border border-[var(--sk-groove-border)] shadow-[var(--sk-groove-shadow)]">
             <div className={playing ? "skeuo-led-on" : "skeuo-led-off"} />

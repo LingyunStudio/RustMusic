@@ -2,7 +2,7 @@
 //! 完全一致的歌词加载、60fps 逐字染色同步、封面缓存与取色、全源收藏切换与来源徽标逻辑，
 //! 消除两套主题视图之间 ~350 行的重复实现。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api } from "../api";
 import { usePlaybackCover } from "./usePlaybackCover";
 import { useI18n } from "../i18n";
@@ -318,12 +318,20 @@ export function useNowPlayingController(opts?: Partial<NowPlayingLyricFalloff>) 
               ? "Navidrome"
               : tr("本地音源", "Local Audio");
 
+  const handleTopBarDoubleClick = (e: MouseEvent) => {
+    if (!fullscreen) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, [role='button']")) return;
+    toggleFullscreen(false);
+  };
+
   return {
     tr,
     current,
     setNowPlayingOpen,
     fullscreen,
     toggleFullscreen,
+    handleTopBarDoubleClick,
     togglePlay,
     lyrics,
     lyricsLoading,

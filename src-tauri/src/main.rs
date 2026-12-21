@@ -151,19 +151,26 @@ fn main() {
             // 退出路径（托盘退出）走的 app.exit，不触发 CloseRequested。
             if window.label() == "main" {
                 match event {
-                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                    tauri::WindowEvent::Moved(_) => {
                         window_geom::schedule_persist_main_geom(window.app_handle());
                     }
-                    // 安全网：窗口获得焦点时若仍挂起（外部 ShowWindow 等绕过托盘
-                    // 的显示路径），恢复 WebView 并补发状态，避免白屏/冻结界面
-                    tauri::WindowEvent::Focused(true) => {
-                        let app = window.app_handle();
-                        let suspended = app
-                            .state::<AppState>()
-                            .webview_suspended
-                            .load(Ordering::SeqCst);
-                        if suspended {
-                            resume_main_webview(app, true);
+                    tauri::WindowEvent::Resized(_) => {
+                        window_geom::sync_main_window_corners(window, false);
+                        window_geom::schedule_persist_main_geom(window.app_handle());
+                    }
+                    // 窗口焦点变化：多屏切到副屏操作时强制保持全屏/最大化窗口直角；
+                    // 获得焦点时若仍挂起（外部 ShowWindow 等绕过托盘的显示路径），恢复 WebView 并补发状态
+                    tauri::WindowEvent::Focused(focused) => {
+                        window_geom::sync_main_window_corners(window, true);
+                        if *focused {
+                            let app = window.app_handle();
+                            let suspended = app
+                                .state::<AppState>()
+                                .webview_suspended
+                                .load(Ordering::SeqCst);
+                            if suspended {
+                                resume_main_webview(app, true);
+                            }
                         }
                     }
                     tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -235,44 +242,6 @@ fn main() {
                     let _ = main.set_focus();
                 }
             }
-            // 无框窗口关掉 DWM 边框后 Win11 会失去圆角，这里单独设回圆角
-            //（DWMWA_WINDOW_CORNER_PREFERENCE = ROUND；Win10 无此属性，静默忽略）
-            #[cfg(windows)]
-            if let Some(main) = app.get_webview_window("main") {
-                use windows::Win32::Foundation::HWND;
-                use windows::Win32::Graphics::Dwm::{
-                    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
-                    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-                };
-                if let Ok(hwnd) = main.hwnd() {
-                    // 圆角
-                    let pref = DWMWCP_ROUND;
-                    let res = unsafe {
-                        DwmSetWindowAttribute(
-                            HWND(hwnd.0 as *mut _),
-                            DWMWA_WINDOW_CORNER_PREFERENCE,
-                            &pref as *const _ as *const std::ffi::c_void,
-                            std::mem::size_of_val(&pref) as u32,
-                        )
-                    };
-                    if let Err(e) = res {
-                        eprintln!("[win] 圆角设置失败（Win10 不支持，可忽略）: {e}");
-                    }
-                    // Win11 对活动窗口会画一圈系统强调色描边，置 NONE 去掉
-                    let none = DWMWA_COLOR_NONE;
-                    let res2 = unsafe {
-                        DwmSetWindowAttribute(
-                            HWND(hwnd.0 as *mut _),
-                            DWMWA_BORDER_COLOR,
-                            &none as *const _ as *const std::ffi::c_void,
-                            std::mem::size_of_val(&none) as u32,
-                        )
-                    };
-                    if let Err(e) = res2 {
-                        eprintln!("[win] 边框颜色设置失败（Win10 不支持，可忽略）: {e}");
-                    }
-                }
-            }
             let app_data = handle.path().app_data_dir().map_err(|e| e.to_string())?;
             std::fs::create_dir_all(app_data.join("covers")).map_err(|e| e.to_string())?;
             std::fs::create_dir_all(app_data.join("downloads")).map_err(|e| e.to_string())?;
@@ -283,6 +252,11 @@ fn main() {
             let conn = db::init(&app_data.join("library.db"))?;
             // 恢复上次记忆的主窗口位置与尺寸（含多屏边界校验）
             window_geom::restore_main_geom(&handle, &conn);
+            // 无框窗口关掉 DWM 边框后 Win11 会失去圆角：在恢复窗口几何后再按
+            // 浮窗=圆角、最大化/全屏=直角初始化，并去掉系统强调色描边
+            if let Some(main) = app.get_webview_window("main") {
+                window_geom::init_main_window_chrome(&main);
+            }
 
             // 存量明文凭据迁移：settings 表 → 系统凭据管理器（成功即清库内残留）
             credentials::migrate_legacy(&conn);
@@ -569,6 +543,7 @@ fn main() {
             commands::fetch_cover,
             commands::enter_mini_mode,
             commands::exit_mini_mode,
+            commands::set_fullscreen,
             commands::trim_memory,
             commands::main_paint_ready,
             commands::drain_wake_events,

@@ -37,6 +37,7 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
     setNowPlayingOpen,
     fullscreen,
     toggleFullscreen,
+    handleTopBarDoubleClick,
     lyrics,
     lyricsLoading,
     lyricSource,
@@ -159,7 +160,10 @@ function NowPlayingStandardOrLiquid({ isLiquid }: { isLiquid: boolean }) {
       </div>
 
       {/* 顶栏 */}
-      <div className="relative flex items-center justify-between px-8 pt-12 h-24">
+      <div
+        className="relative flex items-center justify-between px-8 pt-12 h-24"
+        onDoubleClick={handleTopBarDoubleClick}
+      >
         <span className="text-[11px] text-[var(--ink-3)] tracking-[0.26em] flex items-center gap-2.5">
           <Music4 size={14} />
           {tr("正在播放", "NOW PLAYING")}

@@ -573,6 +573,8 @@ export const api = {
     invoke<void>("dlyrics_media_control", { action }),
   enterMiniMode: () => invoke<void>("enter_mini_mode"),
   exitMiniMode: () => invoke<void>("exit_mini_mode"),
+  setFullscreen: (fullscreen: boolean) =>
+    invoke<void>("set_fullscreen", { fullscreen }),
   trimMemory: () => invoke<void>("trim_memory"),
   mainPaintReady: () => invoke<void>("main_paint_ready"),
   drainWakeEvents: () => invoke<[string, unknown][]>("drain_wake_events"),

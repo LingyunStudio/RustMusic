@@ -19,6 +19,12 @@ pub async fn exit_mini_mode(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 切换主窗口无边框全屏，并同步 Win11 DWM 四角直角/圆角状态。
+#[tauri::command]
+pub async fn set_fullscreen(app: AppHandle, fullscreen: bool) -> Result<(), String> {
+    crate::window_geom::set_main_fullscreen(&app, fullscreen)
+}
+
 /// 主动回收应用与 WebView2 工作集内存（前端在皮肤/主题/播放页/视图切换后调用）。
 #[tauri::command]
 pub fn trim_memory() {
