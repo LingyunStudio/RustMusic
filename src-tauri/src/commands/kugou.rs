@@ -206,9 +206,10 @@ pub async fn kugou_lyric(
     hash: String,
 ) -> Result<LyricsPayload, String> {
     // 歌词近乎静态（含逐字 + KRC 官方译文）：使用 "kugou2" 命名空间自动刷新旧版无译文缓存
+    let cache_kind = db::online_lyrics_cache_kind("kugou");
     let cached = {
         let conn = state.db.lock();
-        db::get_lyrics_cache(&conn, "kugou2", &hash)
+        db::get_lyrics_cache(&conn, cache_kind, &hash)
     };
     if let Some(json) = cached {
         if let Ok(p) = serde_json::from_str::<LyricsPayload>(&json) {
@@ -246,7 +247,7 @@ pub async fn kugou_lyric(
     if !payload.lines.is_empty() {
         if let Ok(json) = serde_json::to_string(&payload) {
             let conn = state.db.lock();
-            db::set_lyrics_cache(&conn, "kugou2", &hash, &json);
+            db::set_lyrics_cache(&conn, cache_kind, &hash, &json);
         }
     }
     Ok(payload)

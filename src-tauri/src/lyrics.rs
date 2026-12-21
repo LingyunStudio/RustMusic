@@ -449,6 +449,29 @@ pub fn attach_translations(parsed: &mut Parsed, trans: &str) {
     }
 }
 
+/// 将解析后的歌词行导出为标准双语 LRC 文本（译文与原文同时间戳相邻输出，
+/// 可被本地 `.lrc` 导出、下载内嵌标签与主流播放器直接识别）。
+pub fn lines_to_lrc(lines: &[LyricLine]) -> String {
+    let mut out = String::new();
+    for line in lines {
+        if let Some(ms) = line.time_ms {
+            let total_cs = ms / 10;
+            let cs = total_cs % 100;
+            let total_sec = total_cs / 100;
+            let sec = total_sec % 60;
+            let min = total_sec / 60;
+            out.push_str(&format!("[{min:02}:{sec:02}.{cs:02}]{}\n", line.text));
+            if let Some(tr) = line.trans.as_deref().filter(|s| !s.trim().is_empty()) {
+                out.push_str(&format!("[{min:02}:{sec:02}.{cs:02}]{tr}\n"));
+            }
+        } else {
+            out.push_str(&line.text);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// 毫秒 → LRC 时间 mm:ss.cc（百分秒，yrc/QRC 原始精度 10ms）
 pub fn fmt_lrc_time(ms: u64) -> String {
     let csec = ms / 10;
@@ -636,5 +659,14 @@ mod tests {
         assert_eq!(p2.lines[0].text, "Hello world");
         assert_eq!(p2.lines[0].trans.as_deref(), Some("你好世界"));
         assert_eq!(p2.lines[1].text, "Bye");
+
+        // lines_to_lrc 导出双语 LRC 后应可无损回解析为原文 + 译文
+        let exported = lines_to_lrc(&p2.lines);
+        let reparsed = parse(&exported);
+        assert_eq!(reparsed.lines.len(), 2);
+        assert_eq!(reparsed.lines[0].text, "Hello world");
+        assert_eq!(reparsed.lines[0].trans.as_deref(), Some("你好世界"));
+        assert_eq!(reparsed.lines[1].text, "Bye");
+        assert_eq!(reparsed.lines[1].trans, None);
     }
 }

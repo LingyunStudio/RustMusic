@@ -124,16 +124,18 @@ fn qq_play_task(app: &AppHandle, request_id: u64, track: QqPlayReq) -> Result<()
 #[tauri::command]
 pub async fn qq_lyric(app: AppHandle, songmid: String) -> Result<LyricsPayload, String> {
     let state = app.state::<AppState>();
+    let cache_kind = db::online_lyrics_cache_kind("qq");
     let cached = {
         let conn = state.db.lock();
-        db::get_lyrics_cache(&conn, "qq", &songmid)
+        db::get_lyrics_cache(&conn, cache_kind, &songmid)
     };
     if let Some(json) = cached {
         if let Ok(p) = serde_json::from_str::<LyricsPayload>(&json) {
             return Ok(p);
         }
     }
-    // 优先逐字歌词（QRC，需登录且支持过期自动续期）；失败回落匿名行级接口
+    // 优先走 musicu GetPlayLyricInfo（覆盖逐字 QRC 与行级 LRC，登录/匿名均返回官方译文）；
+    // 失败或无有效时间轴时再回落旧行级接口 fcg_query_lyric_new.fcg
     let task_app = app.clone();
     let songmid_for_task = songmid.clone();
     let payload = super::blocking(move || -> Result<LyricsPayload, String> {
@@ -142,22 +144,31 @@ pub async fn qq_lyric(app: AppHandle, songmid: String) -> Result<LyricsPayload, 
             let st = task_app.state::<AppState>();
             load_qq_session(&st).is_some()
         };
-        if has_login {
-            if let Ok(Some((enhanced, trans))) = qq_with_auto_refresh(&task_app, |musicid, musickey| {
-                crate::qq::lyric_qrc(&songmid, musicid, musickey)
+        let play_res = if has_login {
+            match qq_with_auto_refresh(&task_app, |musicid, musickey| {
+                crate::qq::play_lyric_info(&songmid, Some((musicid, musickey)))
             }) {
-                let mut p = lyrics::parse(&enhanced);
-                if p.synced {
-                    if let Some(t) = &trans {
-                        lyrics::attach_translations(&mut p, &t);
-                    }
-                    let mut payload = LyricsPayload::new(p.synced, p.lines);
-                    payload.source = Some("逐字 QRC".into());
-                    return Ok(payload);
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    eprintln!("[qq] {songmid} 登录态 GetPlayLyricInfo 失败（{e}），尝试匿名通道");
+                    crate::qq::play_lyric_info(&songmid, None)
                 }
             }
-            eprintln!("[qq] {songmid} QRC 不可用（无权益/解密失败），回落行级 LRC");
+        } else {
+            crate::qq::play_lyric_info(&songmid, None)
+        };
+        if let Ok(Some(ql)) = play_res {
+            let mut p = lyrics::parse(&ql.lrc);
+            if p.synced {
+                if let Some(t) = &ql.trans {
+                    lyrics::attach_translations(&mut p, t);
+                }
+                let mut payload = LyricsPayload::new(true, p.lines);
+                payload.source = Some(if ql.is_qrc { "逐字 QRC" } else { "行级 LRC" }.into());
+                return Ok(payload);
+            }
         }
+        eprintln!("[qq] {songmid} GetPlayLyricInfo 不可用，回落行级 LRC");
         let lt = crate::qq::lyric(&songmid)?;
         let Some(lt) = lt else {
             return Ok(LyricsPayload::new(false, vec![]));
@@ -176,7 +187,7 @@ pub async fn qq_lyric(app: AppHandle, songmid: String) -> Result<LyricsPayload, 
     if !payload.lines.is_empty() {
         if let Ok(json) = serde_json::to_string(&payload) {
             let conn = state.db.lock();
-            db::set_lyrics_cache(&conn, "qq", &songmid, &json);
+            db::set_lyrics_cache(&conn, cache_kind, &songmid, &json);
         }
     }
     Ok(payload)

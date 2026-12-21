@@ -111,8 +111,12 @@ struct Word {
 /// Convert QRC content to Enhanced LRC format.
 /// 每字同时写起止标签 `<start>text<end>`（与 yrc/krc 一致），避免句中停顿时
 /// 逐字染色把空白拍拉长到下一字开始。
+/// 若 QRC 正文带有非零 `[offset:...]`, 一并透传到增强 LRC 头部，确保与官方翻译 LRC 的时间偏移一致。
 pub fn to_enhanced_lrc(content: &str) -> String {
     let mut out = Vec::new();
+    if let Some(offset_ms) = extract_offset_ms(content).filter(|&v| v != 0) {
+        out.push(format!("[offset:{offset_ms}]"));
+    }
 
     for line in parse_lines(content) {
         let mut rendered = format!("[{}]", format_timestamp(line.start_ms as i64));
@@ -131,10 +135,27 @@ pub fn to_enhanced_lrc(content: &str) -> String {
     out.join("\n")
 }
 
+fn extract_offset_ms(content: &str) -> Option<i64> {
+    for raw in content.lines() {
+        let trimmed = raw.trim().trim_start_matches('\u{feff}');
+        if let Some(rest) = trimmed.strip_prefix("[offset:") {
+            if let Some(end) = rest.find(']') {
+                if let Ok(v) = rest[..end].trim().parse::<i64>() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Convert QRC content to plain LRC format.
 #[allow(dead_code)]
 pub fn to_lrc(content: &str) -> String {
     let mut out = Vec::new();
+    if let Some(offset_ms) = extract_offset_ms(content).filter(|&v| v != 0) {
+        out.push(format!("[offset:{offset_ms}]"));
+    }
 
     for line in parse_lines(content) {
         let text: String = line.words.iter().map(|w| w.text.as_str()).collect();
@@ -145,6 +166,30 @@ pub fn to_lrc(content: &str) -> String {
         ));
     }
 
+    out.join("\n")
+}
+
+/// Convert QRC-style timed lines (`[startMs,durMs]text`) without word tuples into plain LRC.
+/// Used when an encrypted `trans` payload uses `[startMs,durMs]` timestamps instead of `[mm:ss.xx]`.
+pub fn timed_lines_to_lrc(content: &str) -> String {
+    static LINE_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static WORD_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let line_re = LINE_RE.get_or_init(|| Regex::new(r"^\[(\d+),(\d+)\](.*)$").unwrap());
+    let word_re = WORD_RE.get_or_init(|| Regex::new(r"\(\d+,\d+\)").unwrap());
+
+    let mut out = Vec::new();
+    if let Some(offset_ms) = extract_offset_ms(content).filter(|&v| v != 0) {
+        out.push(format!("[offset:{offset_ms}]"));
+    }
+    for raw in content.lines() {
+        let trimmed = raw.trim().trim_start_matches('\u{feff}');
+        if let Some(caps) = line_re.captures(trimmed) {
+            let start_ms: i64 = caps[1].parse().unwrap_or(0);
+            let body = caps.get(3).map_or("", |m| m.as_str());
+            let clean = word_re.replace_all(body, "");
+            out.push(format!("[{}]{}", format_timestamp(start_ms), clean.trim()));
+        }
+    }
     out.join("\n")
 }
 
@@ -192,22 +237,28 @@ fn parse_lines(content: &str) -> Vec<QrcLine> {
 }
 
 /// Extract the `LyricContent` attribute value from the decrypted XML (with XML entity unescaping).
+/// QQ QRC XML 常在歌词正文里直接夹带未转义的双引号 `"`（如 `I said "Don't mind..."`），
+/// 不能用 `[^"]*` 匹配，必须匹配到 XML 标签闭合 `"/>` 或下一属性边界。
 pub fn extract_lyric_content(xml: &str) -> Option<String> {
-    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r#"LyricContent="([^"]*)""#).unwrap());
-    re.captures(xml)
-        .map(|c| {
-            c[1].replace("&apos;", "'")
-                .replace("&quot;", "\"")
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&amp;", "&")
-        })
-        .filter(|s| !s.trim().is_empty())
+    static RE_CLOSE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static RE_ATTR: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re_close = RE_CLOSE.get_or_init(|| Regex::new(r#"LyricContent="([\s\S]*?)"\s*/>"#).unwrap());
+    let re_attr = RE_ATTR.get_or_init(|| {
+        Regex::new(r#"LyricContent="([\s\S]*?)"(?:\s*>|\s+[A-Za-z_][\w-]*=")"#).unwrap()
+    });
+    let caps = re_close.captures(xml).or_else(|| re_attr.captures(xml))?;
+    let raw = &caps[1];
+    let unescaped = raw
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    (!unescaped.trim().is_empty()).then_some(unescaped)
 }
 
 /// Check if the content is in QRC format (lines start with `[number,number]`).
-#[allow(dead_code)]
 pub fn is_qrc(content: &str) -> bool {
     static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"(?m)^\[\d+,\d+\]").unwrap());
@@ -596,5 +647,30 @@ mod tests {
             enhanced.contains("<00:03.66>唯<00:04.27>"),
             "enhanced: {enhanced}"
         );
+    }
+
+    #[test]
+    fn qrc_preserves_nonzero_offset_and_timed_lines_trans() {
+        let content = "[offset:-1500]\n[5000,1000]Hi(5000,500)";
+        let enhanced = to_enhanced_lrc(content);
+        assert!(enhanced.starts_with("[offset:-1500]\n"), "enhanced: {enhanced}");
+
+        let trans_qrc = "[offset:200]\n[5000,1000]你好(5000,500)\n[7000,1000]世界";
+        let trans_lrc = timed_lines_to_lrc(trans_qrc);
+        assert!(trans_lrc.contains("[offset:200]"));
+        assert!(trans_lrc.contains("[00:05.00]你好"));
+        assert!(trans_lrc.contains("[00:07.00]世界"));
+    }
+
+    #[test]
+    fn extract_lyric_content_preserves_unescaped_quotes() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?><QrcInfos><LyricInfo LyricCount="1"><Lyric_1 LyricType="1" LyricContent="[29560,3750]She(29560,200) was(29760,200)
+[33310,5380]I(33310,100) said(33410,200) "Don't mind"(33610,500)
+[38690,5110]Who(38690,200) will(38890,200)"/></LyricInfo></QrcInfos>"#;
+        let content = extract_lyric_content(xml).expect("extract");
+        assert!(content.contains(r#""Don't mind""#), "content: {content}");
+        assert!(content.contains("[38690,5110]Who"), "content: {content}");
+        let enhanced = to_enhanced_lrc(&content);
+        assert_eq!(enhanced.lines().count(), 3, "enhanced: {enhanced}");
     }
 }

@@ -42,11 +42,11 @@ pub fn lyric(id: i64, music_u: Option<&str>) -> Result<Option<LyricText>, String
 /// 需要开通逐字歌词权益的歌曲才有；没有时返回 None，调用方回落行级 LRC。
 pub fn lyric_yrc(id: i64, music_u: Option<&str>) -> Result<Option<LyricText>, String> {
     let music_u = music_u.filter(|s| !s.is_empty());
-    // 逐字歌词必须走 /lyric/v1 端点（旧 /lyric 端点无 yrc 字段），
-    // yv=-1 请求逐字；需要账号有逐字权益，没有时 yrc 缺失 → 回落行级
+    // 逐字歌词必须走 /lyric/v1 端点（旧 /lyric 端点无 yrc/ytlrc 字段），
+    // yv=-1 请求逐字、ytv=-1 请求逐字对齐译文（ytlrc）；没有时 yrc 缺失 → 回落行级
     let payload = serde_json::json!({
         "id": id.to_string(), "lv": "-1", "tv": "-1",
-        "rv": "-1", "kv": "-1", "yv": "-1", "yrv": "-1", "ytc": "-1",
+        "rv": "-1", "kv": "-1", "yv": "-1", "yrv": "-1", "ytv": "-1",
         "csrf_token": ""
     })
     .to_string();
@@ -60,10 +60,42 @@ pub fn lyric_yrc(id: i64, music_u: Option<&str>) -> Result<Option<LyricText>, St
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty());
     let Some(yrc) = yrc else { return Ok(None) };
-    let trans = resp
-        .pointer("/tlyric/lyric")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .filter(|s| s.contains('['));
+    let trans = extract_yrc_trans(&resp);
     Ok(crate::lyrics::yrc_to_enhanced_lrc(yrc).map(|lrc| LyricText { lrc, trans }))
+}
+
+/// 优先选取与逐字 YRC 时间轴精确对齐的 `/ytlrc/lyric`，缺失时回退行级 `/tlyric/lyric`。
+fn extract_yrc_trans(resp: &serde_json::Value) -> Option<String> {
+    resp.pointer("/ytlrc/lyric")
+        .and_then(|v| v.as_str())
+        .filter(|s| s.contains('['))
+        .or_else(|| {
+            resp.pointer("/tlyric/lyric")
+                .and_then(|v| v.as_str())
+                .filter(|s| s.contains('['))
+        })
+        .map(|s| s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_ytlrc_over_tlyric_for_yrc() {
+        let resp = serde_json::json!({
+            "ytlrc": { "lyric": "[00:14.000]听说" },
+            "tlyric": { "lyric": "[00:12.737]旧时间轴" }
+        });
+        assert_eq!(extract_yrc_trans(&resp).as_deref(), Some("[00:14.000]听说"));
+
+        let fallback = serde_json::json!({
+            "ytlrc": { "lyric": "" },
+            "tlyric": { "lyric": "[00:12.737]回退译文" }
+        });
+        assert_eq!(
+            extract_yrc_trans(&fallback).as_deref(),
+            Some("[00:12.737]回退译文")
+        );
+    }
 }

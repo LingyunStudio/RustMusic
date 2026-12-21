@@ -470,7 +470,7 @@ fn download_to_dest(
         json!({ "url": &title, "received": received, "total": if total == 0 { received } else { total }, "pct": 100, "done": true, "manual": true }),
     );
 
-    // 3) 取歌词并写标签（失败静默）。B 站缓存是 fragmented MP4：
+    // 3) 取歌词并写标签（失败静默，保留官方双语译文）。B 站缓存是 fragmented MP4：
     //    lofty 无法安全写标签（可能损坏流），跳过——标题/时长由入库元数据兜底
     let lyrics = match req.kind.as_str() {
         "netease" => crate::netease::lyric(
@@ -479,9 +479,39 @@ fn download_to_dest(
         )
         .ok()
         .flatten()
-        .map(|t| t.lrc),
-        "qq" => crate::qq::lyric(&req.id).ok().flatten().map(|lt| lt.lrc),
-        "kugou" => crate::kugou::lyric(&req.id).ok().flatten().map(|kl| kl.lrc),
+        .map(|t| {
+            let mut p = crate::lyrics::parse(&t.lrc);
+            if let Some(tr) = &t.trans {
+                crate::lyrics::attach_translations(&mut p, tr);
+            }
+            crate::lyrics::lines_to_lrc(&p.lines)
+        }),
+        "qq" => crate::qq::play_lyric_info(&req.id, None)
+            .ok()
+            .flatten()
+            .map(|ql| {
+                let mut p = crate::lyrics::parse(&ql.lrc);
+                if let Some(tr) = &ql.trans {
+                    crate::lyrics::attach_translations(&mut p, tr);
+                }
+                crate::lyrics::lines_to_lrc(&p.lines)
+            })
+            .or_else(|| {
+                crate::qq::lyric(&req.id).ok().flatten().map(|lt| {
+                    let mut p = crate::lyrics::parse(&lt.lrc);
+                    if let Some(tr) = &lt.trans {
+                        crate::lyrics::attach_translations(&mut p, tr);
+                    }
+                    crate::lyrics::lines_to_lrc(&p.lines)
+                })
+            }),
+        "kugou" => crate::kugou::lyric(&req.id).ok().flatten().map(|kl| {
+            let mut p = crate::lyrics::parse(&kl.lrc);
+            if let Some(trans_lines) = &kl.trans_lines {
+                crate::lyrics::attach_translation_lines(&mut p, trans_lines);
+            }
+            crate::lyrics::lines_to_lrc(&p.lines)
+        }),
         _ => None,
     };
     if req.kind != "bilibili" {

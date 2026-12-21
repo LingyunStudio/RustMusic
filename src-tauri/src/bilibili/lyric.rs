@@ -85,6 +85,23 @@ pub fn subtitle_lyrics(
     Ok(Some(crate::models::LyricsPayload::new(true, lines)))
 }
 
+fn lyric_cache() -> &'static Mutex<(HashMap<String, crate::models::LyricsPayload>, Vec<String>)> {
+    static CACHE: OnceLock<Mutex<(HashMap<String, crate::models::LyricsPayload>, Vec<String>)>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new((HashMap::new(), Vec::new())))
+}
+
+/// 清空进程内 B 站字幕歌词缓存，返回清理条数
+pub fn clear_lyric_cache() -> u32 {
+    if let Ok(mut g) = lyric_cache().lock() {
+        let n = g.0.len() as u32;
+        g.0.clear();
+        g.1.clear();
+        return n;
+    }
+    0
+}
+
 /// 拉取并缓存 B 站字幕歌词（`bilibili_lyric` 命令与播放预热线程共用）。
 pub fn cached_lyric_fetch(
     rid: &str,
@@ -92,9 +109,7 @@ pub fn cached_lyric_fetch(
     buvid3: &str,
 ) -> Result<crate::models::LyricsPayload, String> {
     const CACHE_CAP: usize = 128;
-    static CACHE: OnceLock<Mutex<(HashMap<String, crate::models::LyricsPayload>, Vec<String>)>> =
-        OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new((HashMap::new(), Vec::new())));
+    let cache = lyric_cache();
     if let Some(hit) = cache.lock().ok().and_then(|g| g.0.get(rid).cloned()) {
         return Ok(hit);
     }

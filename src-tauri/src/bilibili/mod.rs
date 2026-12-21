@@ -12,7 +12,7 @@ pub use auth::{login_buvid3, login_qr_check, login_qr_create, BiliCookies, QrPol
 #[allow(unused_imports)]
 pub use fav::{fav_folder_videos, fav_folders, nav_user, FavFolder, NavUser};
 #[allow(unused_imports)]
-pub use lyric::{cached_lyric_fetch, spawn_lyric_warmup, subtitle_lyrics};
+pub use lyric::{cached_lyric_fetch, clear_lyric_cache, spawn_lyric_warmup, subtitle_lyrics};
 #[allow(unused_imports)]
 pub use search::{search_videos, BiliSearchVideo};
 #[allow(unused_imports)]

@@ -202,7 +202,8 @@ pub(crate) fn monitor(app: AppHandle) {
                                 false,
                             );
                             st.recent_rev.fetch_add(1, Ordering::Relaxed);
-                            crate::db::get_lyrics_cache(&conn, &preload_kind, rid)
+                            let cache_kind = crate::db::online_lyrics_cache_kind(&preload_kind);
+                            crate::db::get_lyrics_cache(&conn, cache_kind, rid)
                                 .and_then(|raw| serde_json::from_str::<crate::models::LyricsPayload>(&raw).ok())
                         } else {
                             None

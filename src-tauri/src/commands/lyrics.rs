@@ -19,6 +19,12 @@ fn unmatched_local_cache() -> &'static Mutex<HashSet<i64>> {
     S.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+pub(crate) fn clear_unmatched_local_cache() {
+    if let Ok(mut s) = unmatched_local_cache().lock() {
+        s.clear();
+    }
+}
+
 fn read_lrc_text(path: &std::path::Path) -> Option<String> {
     crate::fs_util::read_text_file_decoded(path)
 }
@@ -231,21 +237,26 @@ fn fetch_candidate_lyric_blocking(
         "qq" => {
             let st = app.state::<AppState>();
             let has_login = crate::provider_auth::load_qq_session(&st).is_some();
-            if has_login {
-                if let Ok(Some((enhanced, trans))) =
-                    crate::provider_auth::qq_with_auto_refresh(app, |musicid, musickey| {
-                        crate::qq::lyric_qrc(rid, musicid, musickey)
-                    })
-                {
-                    let mut p = lyrics::parse(&enhanced);
-                    if p.synced {
-                        if let Some(tr) = &trans {
-                            lyrics::attach_translations(&mut p, tr);
-                        }
-                        let mut payload = LyricsPayload::new(true, p.lines);
-                        payload.source = Some("匹配 · QQ QRC".into());
-                        return Ok(payload);
+            let play_res = if has_login {
+                match crate::provider_auth::qq_with_auto_refresh(app, |musicid, musickey| {
+                    crate::qq::play_lyric_info(rid, Some((musicid, musickey)))
+                }) {
+                    Ok(v) => Ok(v),
+                    Err(_) => crate::qq::play_lyric_info(rid, None),
+                }
+            } else {
+                crate::qq::play_lyric_info(rid, None)
+            };
+            if let Ok(Some(ql)) = play_res {
+                let mut p = lyrics::parse(&ql.lrc);
+                if p.synced {
+                    if let Some(tr) = &ql.trans {
+                        lyrics::attach_translations(&mut p, tr);
                     }
+                    let mut payload = LyricsPayload::new(true, p.lines);
+                    payload.source =
+                        Some(if ql.is_qrc { "匹配 · QQ QRC" } else { "匹配 · QQ LRC" }.into());
+                    return Ok(payload);
                 }
             }
             let Some(lt) = crate::qq::lyric(rid)? else {
@@ -292,24 +303,7 @@ fn fetch_candidate_lyric_blocking(
 
 /// 将 LyricsPayload 转为标准 LRC 文本（供导出同目录 .lrc 或内嵌标签）
 fn payload_to_lrc(payload: &LyricsPayload) -> String {
-    let mut out = String::new();
-    for line in &payload.lines {
-        if let Some(ms) = line.time_ms {
-            let total_cs = ms / 10;
-            let cs = total_cs % 100;
-            let total_sec = total_cs / 100;
-            let sec = total_sec % 60;
-            let min = total_sec / 60;
-            out.push_str(&format!("[{min:02}:{sec:02}.{cs:02}]{}\n", line.text));
-            if let Some(tr) = line.trans.as_deref().filter(|s| !s.trim().is_empty()) {
-                out.push_str(&format!("[{min:02}:{sec:02}.{cs:02}]{tr}\n"));
-            }
-        } else {
-            out.push_str(&line.text);
-            out.push('\n');
-        }
-    }
-    out
+    lyrics::lines_to_lrc(&payload.lines)
 }
 
 fn netease_cookie_opt(_state: &State<'_, AppState>) -> Option<String> {

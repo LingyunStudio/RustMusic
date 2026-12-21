@@ -435,7 +435,7 @@ pub async fn clear_cache(state: State<'_, AppState>) -> Result<u32, String> {
     let eng = engine_clone(&state);
     let cover_dir = state.cache_root().join("cover-cache");
     let smtc_dir = state.app_data.join("covers").join("smtc");
-    super::blocking(move || {
+    let file_n = super::blocking(move || {
         let mut n = eng.clear_cache();
         // 同步清理远程封面磁盘缓存（cover-cache）与 SMTC 封面缓存
         for dir in [&cover_dir, &smtc_dir] {
@@ -450,7 +450,16 @@ pub async fn clear_cache(state: State<'_, AppState>) -> Result<u32, String> {
         crate::smtc::clear_cover_cache();
         Ok(n)
     })
-    .await
+    .await?;
+    // 同步清理在线歌词与本地自动匹配缓存（保留用户手动匹配的 local_manual），
+    // 让「清理全部缓存」真正能刷新过期/缺失翻译的歌词缓存
+    let lyrics_n = {
+        let conn = state.db.lock();
+        db::clear_auto_lyrics_cache(&conn)
+    };
+    super::lyrics::clear_unmatched_local_cache();
+    let bili_n = crate::bilibili::clear_lyric_cache();
+    Ok(file_n.saturating_add(lyrics_n).saturating_add(bili_n))
 }
 
 /// 当前缓存占用（bytes）与文件数（含音频缓存与 cover-cache 远程封面缓存）

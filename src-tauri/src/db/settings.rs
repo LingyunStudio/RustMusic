@@ -24,6 +24,17 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) {
 
 // ---------- lyrics_cache（在线歌词缓存：逐字/翻译近乎静态，命中免网络往返） ----------
 
+/// 在线曲源对应的 `lyrics_cache.kind` 版本化命名空间。
+/// 由各平台歌词命令与 `monitor` 预载共同调用，防止读写命名空间错位。
+pub fn online_lyrics_cache_kind(kind: &str) -> &str {
+    match kind {
+        "qq" => "qq3",
+        "netease" => "netease2",
+        "kugou" => "kugou2",
+        other => other,
+    }
+}
+
 pub fn get_lyrics_cache(conn: &Connection, kind: &str, rid: &str) -> Option<String> {
     conn.query_row(
         "SELECT payload FROM lyrics_cache WHERE kind = ?1 AND rid = ?2",
@@ -54,6 +65,13 @@ pub fn delete_lyrics_cache(conn: &Connection, kind: &str, rid: &str) {
         "DELETE FROM lyrics_cache WHERE kind = ?1 AND rid = ?2",
         params![kind, rid],
     );
+}
+
+/// 清理全部自动缓存歌词（在线各源 + 本地自动匹配），保留用户手动指定的 `local_manual`
+pub fn clear_auto_lyrics_cache(conn: &Connection) -> u32 {
+    conn.execute("DELETE FROM lyrics_cache WHERE kind != 'local_manual'", [])
+        .map(|n| n as u32)
+        .unwrap_or(0)
 }
 
 /// 查询本地曲目匹配歌词所需的基础元数据：(path, lrc_path, title, artist, duration_sec)

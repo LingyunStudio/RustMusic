@@ -39,8 +39,14 @@ export const createSettingsSlice: StateCreator<Store, [], [], Fields> = (set, ge
     try {
       const n = await api.clearCache();
       clearRemoteCoverCache();
+      // 同步清掉内存中的当前歌词缓存并立即按最新接口重拉当前曲目歌词
+      const prevKey = get().lyricsFor;
+      set({ lyrics: null, lyricsFor: null, lyricsLoading: false });
+      if (prevKey) {
+        void get().loadLyricsByKey(prevKey);
+      }
       get().toast(
-        tr(`已清理 ${n} 个缓存文件`, `Cleared ${n} cached file${n === 1 ? "" : "s"}`),
+        tr(`已清理 ${n} 项缓存`, `Cleared ${n} cached item${n === 1 ? "" : "s"}`),
         "success"
       );
     } catch (e) {

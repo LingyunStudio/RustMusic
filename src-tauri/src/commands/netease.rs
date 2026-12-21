@@ -243,10 +243,11 @@ pub async fn netease_like(state: State<'_, AppState>, id: i64, like: bool) -> Re
 #[tauri::command]
 pub async fn netease_lyric(state: State<'_, AppState>, id: i64) -> Result<LyricsPayload, String> {
     let music_u = netease_cookie(&state);
-    // 歌词近乎静态（含逐字/翻译）：命中缓存免全部网络往返
+    // 歌词近乎静态（含逐字/ytlrc 翻译）：使用 "netease2" 命名空间自动刷新旧版失配译文缓存
+    let cache_kind = db::online_lyrics_cache_kind("netease");
     let cached = {
         let conn = state.db.lock();
-        db::get_lyrics_cache(&conn, "netease", &id.to_string())
+        db::get_lyrics_cache(&conn, cache_kind, &id.to_string())
     };
     if let Some(json) = cached {
         if let Ok(p) = serde_json::from_str::<LyricsPayload>(&json) {
@@ -287,7 +288,7 @@ pub async fn netease_lyric(state: State<'_, AppState>, id: i64) -> Result<Lyrics
         // 空结果不缓存：瞬时网络失败不至于把“无歌词”固化
         if let Ok(json) = serde_json::to_string(&payload) {
             let conn = state.db.lock();
-            db::set_lyrics_cache(&conn, "netease", &id.to_string(), &json);
+            db::set_lyrics_cache(&conn, cache_kind, &id.to_string(), &json);
         }
     }
     Ok(payload)

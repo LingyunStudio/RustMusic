@@ -259,6 +259,12 @@ pub fn migrate(conn: &Connection) {
          CREATE INDEX IF NOT EXISTS idx_ot_last_played ON online_tracks(last_played);
          CREATE INDEX IF NOT EXISTS idx_ot_downloaded ON online_tracks(downloaded);",
     );
+    // 清理已废弃的旧版在线歌词缓存（qq/qq2/netease/kugou 已升级命名空间以补齐官方译文并修复
+    // QRC 含双引号截断问题，清除旧条目可避免长期占满 2000 条全局缓存配额）
+    let _ = conn.execute(
+        "DELETE FROM lyrics_cache WHERE kind IN ('qq', 'qq2', 'netease', 'kugou')",
+        [],
+    );
 }
 
 /// ALTER TABLE ... ADD COLUMN，列已存在时静默跳过（幂等迁移）
@@ -540,5 +546,42 @@ mod migration_tests {
         // 已带远程标识的列表不再参与同名匹配
         let miss = find_playlist_by_remote(&conn, "netease", "888", "不存在的名字");
         assert!(miss.is_none());
+    }
+
+    #[test]
+    fn lyrics_cache_migration_and_clear_preserve_manual() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        // 写入旧缓存、当前版本缓存与本地自动/手动缓存
+        set_lyrics_cache(&conn, "qq", "mid1", "{}");
+        set_lyrics_cache(&conn, "qq2", "mid_old", "{}");
+        set_lyrics_cache(&conn, "netease", "100", "{}");
+        set_lyrics_cache(&conn, "kugou", "h1", "{}");
+        set_lyrics_cache(&conn, online_lyrics_cache_kind("qq"), "mid2", "{}");
+        set_lyrics_cache(&conn, online_lyrics_cache_kind("netease"), "200", "{}");
+        set_lyrics_cache(&conn, online_lyrics_cache_kind("kugou"), "h2", "{}");
+        set_lyrics_cache(&conn, "local_auto", "1", "{}");
+        set_lyrics_cache(&conn, "local_manual", "2", "{}");
+
+        // migrate 应清除旧命名空间，保留当前版本与本地缓存
+        migrate(&conn);
+        assert!(get_lyrics_cache(&conn, "qq", "mid1").is_none());
+        assert!(get_lyrics_cache(&conn, "qq2", "mid_old").is_none());
+        assert!(get_lyrics_cache(&conn, "netease", "100").is_none());
+        assert!(get_lyrics_cache(&conn, "kugou", "h1").is_none());
+        assert!(get_lyrics_cache(&conn, "qq3", "mid2").is_some());
+        assert!(get_lyrics_cache(&conn, "netease2", "200").is_some());
+        assert!(get_lyrics_cache(&conn, "kugou2", "h2").is_some());
+        assert!(get_lyrics_cache(&conn, "local_auto", "1").is_some());
+        assert!(get_lyrics_cache(&conn, "local_manual", "2").is_some());
+
+        // clear_auto_lyrics_cache 应清理所有在线与 local_auto，唯独保留 local_manual
+        let removed = clear_auto_lyrics_cache(&conn);
+        assert_eq!(removed, 4);
+        assert!(get_lyrics_cache(&conn, "qq3", "mid2").is_none());
+        assert!(get_lyrics_cache(&conn, "netease2", "200").is_none());
+        assert!(get_lyrics_cache(&conn, "kugou2", "h2").is_none());
+        assert!(get_lyrics_cache(&conn, "local_auto", "1").is_none());
+        assert!(get_lyrics_cache(&conn, "local_manual", "2").is_some());
     }
 }
