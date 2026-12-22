@@ -3990,7 +3990,7 @@ dependencies = [
 
 [[package]]
 name = "rustmusic"
-version = "0.9.3"
+version = "1.0.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
