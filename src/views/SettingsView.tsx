@@ -70,37 +70,18 @@ export default function SettingsView() {
             <SheepSealBadge zh="祥羊主题" en="RAM THEME" />
           </div>
         )}
-        <div className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-1">
-          <h1
-            className={
-              isLiquid
-                ? "text-[24px] font-bold flex items-center gap-3 text-[var(--ink)] tracking-tight"
-                : isSheep
-                  ? "sheep-display-title text-[26px] font-bold flex items-center gap-2.5"
-                  : "text-[22px] font-bold flex items-center gap-2.5"
-            }
-          >
-            <SettingsIcon size={isLiquid ? 22 : 20} className="text-[var(--accent)] shrink-0" />
-            {tr("设置", "Settings")}
-          </h1>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
-            {PROJECT_LINKS.map(({ zh, en, name, url }) => (
-              <button
-                key={url}
-                type="button"
-                title={url}
-                onClick={() => api.openUrl(url).catch((err) => useStore.getState().toast(String(err), "error"))}
-                className="group inline-flex items-center gap-1 rounded-md py-1.5 text-[var(--ink-2)] transition-colors hover:text-[var(--accent-strong)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-              >
-                {tr(zh, en)}
-                <span className="font-medium text-[var(--accent-strong)] underline-offset-2 group-hover:underline">
-                  {name}
-                </span>
-                <ArrowUpRight size={13} aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        </div>
+        <h1
+          className={
+            isLiquid
+              ? "text-[24px] font-bold mb-5 flex items-center gap-3 text-[var(--ink)] tracking-tight"
+              : isSheep
+                ? "sheep-display-title text-[26px] font-bold mb-5 flex items-center gap-2.5"
+                : "text-[22px] font-bold mb-5 flex items-center gap-2.5"
+          }
+        >
+          <SettingsIcon size={isLiquid ? 22 : 20} className="text-[var(--accent)] shrink-0" />
+          {tr("设置", "Settings")}
+        </h1>
 
         <div className="grid grid-cols-1 min-[1300px]:grid-cols-2 gap-4 items-stretch">
           <GeneralSection sectionClass={sectionClass} labelClass={labelClass} />
@@ -125,10 +106,29 @@ export default function SettingsView() {
           />
         </div>
 
-        <div className="text-[11.5px] text-[var(--ink-3)] px-1 pt-4 pb-2">
-          RustMusic {appVersion ? `v${appVersion}` : ""} · Rust + Tauri 2 + React ·{" "}
-          {tr("跨平台高解析度音频播放器", "Cross-platform Hi-Res Audio Player")}
-        </div>
+        <footer className="px-1 pt-4 pb-2">
+          <div className="text-[11.5px] text-[var(--ink-3)]">
+            RustMusic {appVersion ? `v${appVersion}` : ""} · Rust + Tauri 2 + React ·{" "}
+            {tr("跨平台高解析度音频播放器", "Cross-platform Hi-Res Audio Player")}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+            {PROJECT_LINKS.map(({ zh, en, name, url }) => (
+              <button
+                key={url}
+                type="button"
+                title={url}
+                onClick={() => api.openUrl(url).catch((err) => useStore.getState().toast(String(err), "error"))}
+                className="group inline-flex items-center gap-1 rounded-md py-1.5 text-[var(--ink-2)] transition-colors hover:text-[var(--accent-strong)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              >
+                {tr(zh, en)}
+                <span className="font-medium text-[var(--accent-strong)] underline-offset-2 group-hover:underline">
+                  {name}
+                </span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </footer>
       </div>
     </div>
   );
