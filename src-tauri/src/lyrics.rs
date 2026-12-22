@@ -8,6 +8,14 @@ pub struct Parsed {
 /// 解析 LRC 文本：支持多时间标签、[offset:...] 元数据、增强 LRC 的
 /// 逐字标签 <mm:ss.xx>（yrc 转换后同样落成该格式）
 pub fn parse(text: &str) -> Parsed {
+    parse_lrc(text, true)
+}
+
+pub fn parse_online(text: &str) -> Parsed {
+    parse_lrc(text, false)
+}
+
+fn parse_lrc(text: &str, bilingual: bool) -> Parsed {
     let mut out: Vec<LyricLine> = Vec::new();
     let mut offset_ms: i64 = 0;
 
@@ -74,7 +82,9 @@ pub fn parse(text: &str) -> Parsed {
     }
 
     out.sort_by_key(|l| l.time_ms.unwrap_or(u64::MAX));
-    fold_same_timestamp_translations(&mut out);
+    if bilingual {
+        fold_same_timestamp_translations(&mut out);
+    }
     let synced = out.iter().any(|l| l.time_ms.is_some());
     Parsed { synced, lines: out }
 }
@@ -278,6 +288,15 @@ fn yrc_line_to_enhanced(line: &str) -> Option<String> {
 /// 无法解析出任何歌词行时返回 None（调用方回落行级 LRC）。
 pub fn krc_to_enhanced_lrc(krc: &str) -> Option<String> {
     let mut out = String::new();
+    if let Some(offset) = krc
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("[offset:"))
+    {
+        out.push_str(offset);
+        out.push('\n');
+    }
+    let mut has_words = false;
     for line in krc.lines() {
         let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() {
@@ -336,6 +355,7 @@ pub fn krc_to_enhanced_lrc(krc: &str) -> Option<String> {
         if words.is_empty() {
             continue;
         }
+        has_words = true;
         let mut body = String::new();
         for (ws, we, text) in words {
             body.push_str(&format!(
@@ -347,7 +367,7 @@ pub fn krc_to_enhanced_lrc(krc: &str) -> Option<String> {
         }
         out.push_str(&format!("[{}]{body}\n", fmt_lrc_time(line_start)));
     }
-    if out.is_empty() {
+    if !has_words {
         None
     } else {
         Some(out)
@@ -393,7 +413,27 @@ pub fn krc_extract_translations(krc: &str) -> Option<Vec<String>> {
             })
             .collect();
         if lines.iter().any(|s| !s.is_empty() && s != "//") {
-            return Some(lines);
+            // 译文包含空白时间行的占位。过滤和排序时同时移动对应译文。
+            let rows: Vec<_> = krc
+                .lines()
+                .filter_map(|line| {
+                    let line = line.trim().trim_start_matches('\u{feff}');
+                    let (start, duration) =
+                        line.strip_prefix('[')?.split_once(']')?.0.split_once(',')?;
+                    duration.trim().parse::<u64>().ok()?;
+                    Some((start.trim().parse::<u64>().ok()?, line))
+                })
+                .collect();
+            let indexed = rows.len() == lines.len();
+            let mut kept = Vec::new();
+            for (i, (start, row)) in rows.into_iter().enumerate() {
+                if krc_to_enhanced_lrc(row).is_some() {
+                    let idx = if indexed { i } else { kept.len() };
+                    kept.push((start, lines.get(idx).cloned().unwrap_or_default()));
+                }
+            }
+            kept.sort_by_key(|v| v.0);
+            return Some(kept.into_iter().map(|(_, line)| line).collect());
         }
         return None;
     }
@@ -634,6 +674,21 @@ mod tests {
         let out = yrc_to_enhanced_lrc(yrc).expect("yrc parsed");
         let p = parse(&out);
         assert_eq!(p.lines[0].text, "Hello (Live) (合)World");
+    }
+
+    #[test]
+    fn krc_empty_rows_keep_their_translation_slot_and_offset() {
+        use base64::Engine;
+        let lang = base64::engine::general_purpose::STANDARD
+            .encode(r#"{"content":[{"type":1,"lyricContent":[["a"],["//"],["b"],["c"]]}]}"#);
+        let krc = format!("[offset:120]\n[language:{lang}]\n[0,500]<0,500,0>A\n[500,500]\n[1000,500]<0,500,0>B\n[1500,500]<0,500,0>C");
+        let mut parsed = parse_online(&krc_to_enhanced_lrc(&krc).unwrap());
+        attach_translation_lines(&mut parsed, &krc_extract_translations(&krc).unwrap());
+        assert_eq!(parsed.lines.len(), 3);
+        assert_eq!(parsed.lines[1].time_ms, Some(1120));
+        assert_eq!(parsed.lines[1].trans.as_deref(), Some("b"));
+        assert_eq!(parsed.lines[2].trans.as_deref(), Some("c"));
+        assert_eq!(parse_online("[00:01.00]A\n[00:01.00]B").lines.len(), 2);
     }
 
     #[test]

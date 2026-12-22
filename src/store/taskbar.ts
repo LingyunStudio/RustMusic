@@ -28,7 +28,7 @@ export function syncTaskbarLyrics(
     lastLyrics = s.lyrics;
     lastOffset = offset;
     const lines = s.lyrics?.synced
-      ? (s.lyrics.lines ?? []).map((l) => ({
+      ? (s.lyrics.lines ?? []).filter(l => l.timeMs != null).map((l) => ({
           timeMs: Math.max(0, (l.timeMs ?? 0) - offset),
           text: l.text.trim(),
         }))

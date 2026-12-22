@@ -187,6 +187,7 @@ export default function SkinPicker({
     );
   };
 
+  if (!open) return null;
   return (
     <Modal open={open} onClose={onClose} title={tr("皮肤", "Skins")} width={720}>
       <div className="skin-picker-fixed">
@@ -225,7 +226,7 @@ export default function SkinPicker({
                   : "ring-1 ring-[var(--line)] opacity-85 hover:opacity-100"
               }`}
               style={{
-                backgroundImage: `url("${convertFileSrc(img)}")`,
+                backgroundImage: `url(${JSON.stringify(convertFileSrc(img))})`,
                 backgroundSize: "var(--skin-fill, cover)",
                 backgroundPosition: "center",
               }}

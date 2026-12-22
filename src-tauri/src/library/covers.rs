@@ -8,6 +8,25 @@ use sha2::{Digest, Sha256};
 
 use crate::cover::trim_scan_white_border;
 
+fn publish(path: &Path, write: impl FnOnce(&Path) -> bool) -> bool {
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}.{id}.tmp", std::process::id()));
+    if write(&tmp) && fs::rename(&tmp, path).is_ok() {
+        return true;
+    }
+    let _ = fs::remove_file(tmp);
+    path.metadata().is_ok_and(|m| m.len() > 0)
+}
+
+fn publish_jpeg(path: &Path, img: &image::DynamicImage) -> bool {
+    publish(path, |tmp| {
+        img.to_rgb8()
+            .save_with_format(tmp, image::ImageFormat::Jpeg)
+            .is_ok()
+    })
+}
+
 /// 按图片二进制内容 SHA-256（前 128-bit）去重落盘封面：
 /// - 同一张专辑的多首无损曲目共享同一份原图与 `_s` 缩略图，避免重复解码 3000×3000 大图并让前端 WebView2 共享解码位图缓存；
 /// - 确定性 SHA-256 跨 Rust 编译器版本恒定不变（替代不稳定的 `DefaultHasher`）。
@@ -32,7 +51,10 @@ pub(super) fn save_cover(
     let dest_jpg = dir.join(format!("{name}.jpg"));
     let small_jpg = dir.join(format!("{name}_s.jpg"));
     // 快速命中：同专辑前序曲目已解码生成过该封面，零图像解码直接复用路径
-    if dest_jpg.exists() && small_jpg.exists() {
+    if [&dest_jpg, &small_jpg]
+        .iter()
+        .all(|p| p.metadata().is_ok_and(|m| m.len() > 0))
+    {
         return Some(dest_jpg.to_string_lossy().into_owned());
     }
 
@@ -44,17 +66,10 @@ pub(super) fn save_cover(
         } else {
             img
         };
-        if img
-            .to_rgb8()
-            .save_with_format(&dest_jpg, image::ImageFormat::Jpeg)
-            .is_ok()
-        {
+        if publish_jpeg(&dest_jpg, &img) {
             // 列表用小缩略图（160px 解码 ≈ 100KB，600px ≈ 1.4MB）：
             // 长列表滚动时的解码缓存是渲染内存的大头，行高只有 64px 用不到 600px
-            img.thumbnail(160, 160)
-                .into_rgb8()
-                .save_with_format(&small_jpg, image::ImageFormat::Jpeg)
-                .ok();
+            publish_jpeg(&small_jpg, &img.thumbnail(160, 160));
             return Some(dest_jpg.to_string_lossy().into_owned());
         }
     }
@@ -70,7 +85,7 @@ pub(super) fn save_cover(
     };
     let dest = dir.join(format!("{name}.{ext}"));
     if !dest.exists() {
-        fs::write(&dest, data).ok()?;
+        publish(&dest, |tmp| fs::write(tmp, data).is_ok()).then_some(())?;
     }
     Some(dest.to_string_lossy().into_owned())
 }
@@ -167,10 +182,7 @@ pub fn migrate_cover_thumbs(app_data: &Path) {
                 continue;
             }
             if let Ok(img) = image::open(&p) {
-                img.thumbnail(160, 160)
-                    .into_rgb8()
-                    .save_with_format(&small, image::ImageFormat::Jpeg)
-                    .ok();
+                publish_jpeg(&small, &img.thumbnail(160, 160));
             }
         }
     });

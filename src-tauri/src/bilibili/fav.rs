@@ -105,6 +105,7 @@ pub fn fav_folder_videos(
         .iter()
         .filter(|it| it["type"].as_i64() == Some(2))
         .map(|it| SpaceVideo {
+            artist: it["upper"]["name"].as_str().unwrap_or_default().to_owned(),
             bvid: it["bv_id"].as_str().unwrap_or("").to_string(),
             title: it["title"].as_str().unwrap_or("").to_string(),
             cover: it["cover"]

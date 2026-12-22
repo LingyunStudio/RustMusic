@@ -10,7 +10,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { MenuSurface } from "../MenuSurface";
 import { createPortal } from "react-dom";
 import { api } from "../../api";
 import { useDragList } from "../../hooks/useDragList";
@@ -63,6 +64,12 @@ export function SidebarPlaylists({
   const [batchMode, setBatchMode] = useState(false);
   const [batchSel, setBatchSel] = useState<Set<number>>(new Set());
   const [confirmBatchDel, setConfirmBatchDel] = useState(false);
+  useEffect(() => {
+    if (!sidebarCollapsed) return;
+    setBatchMode(false);
+    setBatchSel(new Set());
+    setConfirmBatchDel(false);
+  }, [sidebarCollapsed]);
   const [menu, setMenu] = useState<{ x: number; y: number; id: number } | null>(null);
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number; key: string } | null>(null);
   const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null);
@@ -470,14 +477,14 @@ export function SidebarPlaylists({
 
       {menu &&
         createPortal(
-          <div
+          <MenuSurface
             className={`fixed z-[75] w-[150px] glass-strong ${isLiquid ? "!rounded-2xl" : "rounded-xl"} p-1.5 shadow-2xl anim-menu`}
             style={(() => {
               const p = clampMenuPos(menu.x, menu.y, 160, 145);
               return { left: p.x, top: p.y };
             })()}
             onMouseDown={(ev) => ev.stopPropagation()}
-            onMouseLeave={() => {
+            onDismiss={() => {
               setMenu(null);
               setConfirmDel(null);
             }}
@@ -555,7 +562,7 @@ export function SidebarPlaylists({
                 {tr("删除", "Delete")}
               </button>
             )}
-          </div>,
+          </MenuSurface>,
           document.body,
         )}
 
@@ -605,7 +612,7 @@ export function SidebarPlaylists({
 
       {folderMenu &&
         createPortal(
-          <div
+          <MenuSurface
             className={`fixed z-[75] w-[176px] glass-strong ${
               isLiquid ? "!rounded-2xl" : "rounded-xl"
             } p-1.5 shadow-2xl anim-menu border border-[var(--line)]`}
@@ -614,7 +621,7 @@ export function SidebarPlaylists({
               return { left: p.x, top: p.y };
             })()}
             onMouseDown={(ev) => ev.stopPropagation()}
-            onMouseLeave={() => setFolderMenu(null)}
+            onDismiss={() => setFolderMenu(null)}
           >
             <button
               className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
@@ -660,7 +667,7 @@ export function SidebarPlaylists({
               <Trash2 size={13} />
               {tr("移出播放列表区", "Remove from Playlists")}
             </button>
-          </div>,
+          </MenuSurface>,
           document.body,
         )}
 

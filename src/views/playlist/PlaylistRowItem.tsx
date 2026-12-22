@@ -1,4 +1,5 @@
 import { memo, type HTMLAttributes } from "react";
+import { MenuSurface } from "../../components/MenuSurface";
 import { createPortal } from "react-dom";
 import { Ban, Check, Cloud, Heart, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
 import CoverImg from "../../components/CoverImg";
@@ -347,11 +348,11 @@ export function PlaylistRowMenu({
   if (!menu) return null;
   const p = clampMenuPos(menu.x, menu.y, 215, 240);
   return createPortal(
-    <div
+    <MenuSurface
       className={`fixed z-[75] w-[215px] glass-strong ${isLiquid ? "!rounded-2xl" : "rounded-xl"} p-1.5 shadow-2xl anim-menu`}
       style={{ left: p.x, top: p.y }}
       onMouseDown={(ev) => ev.stopPropagation()}
-      onMouseLeave={onClose}
+      onDismiss={onClose}
     >
       <button
         className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
@@ -391,7 +392,7 @@ export function PlaylistRowMenu({
       >
         <Trash2 size={13} /> {tr("从列表移除", "Remove from Playlist")}
       </button>
-    </div>,
+    </MenuSurface>,
     document.body,
   );
 }

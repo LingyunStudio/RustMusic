@@ -15,7 +15,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -29,6 +29,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          node --test "tests/*.test.mjs"
 
       - name: Rust 单元测试
         working-directory: src-tauri
@@ -53,7 +54,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -74,6 +75,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          node --test "tests/*.test.mjs"
 
       - name: Rust 单元测试
         working-directory: src-tauri
@@ -86,7 +88,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -99,6 +101,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          node --test "tests/*.test.mjs"
 
       - name: Rust 单元测试
         working-directory: src-tauri

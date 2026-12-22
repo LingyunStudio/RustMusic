@@ -236,7 +236,7 @@ export default function ShortcutsSection({
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => setRecordingId(isRec ? null : item.id)}
+                  onClick={() => { setGlobalRecId(null); setRecordingId(isRec ? null : item.id); }}
                   title={tr(
                     "点击录制新快捷键（Esc 取消，Backspace 清除）",
                     "Click to record shortcut (Esc to cancel, Backspace to clear)"

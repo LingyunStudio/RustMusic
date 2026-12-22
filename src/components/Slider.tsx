@@ -211,14 +211,14 @@ export default function Slider({
           </div>
         ) : isLiquid ? (
           <div
-            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full border border-white/90 shadow-[0_2px_8px_rgba(0,0,0,0.4),0_0_12px_var(--accent)] transition-[opacity,transform] duration-100 pointer-events-none group-hover:opacity-100"
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full border border-white/90 shadow-[0_2px_8px_rgba(0,0,0,0.4),0_0_12px_var(--accent)] transition-[opacity,transform] duration-100 pointer-events-none opacity-0 group-hover:opacity-100"
             style={{
               left: `${pct * 100}%`,
               width: dragging ? 15 : 12,
               height: dragging ? 15 : 12,
               background: "radial-gradient(circle at 35% 35%, #ffffff 0%, #f1f5f9 65%, #cbd5e1 100%)",
-              opacity: dragging ? 1 : showThumb === "always" ? 1 : 0,
-              transform: `translate(-50%, -50%) scale(${dragging ? 1.15 : 1})`,
+              opacity: dragging || showThumb === "always" ? 1 : undefined,
+              transform: `scale(${dragging ? 1.15 : 1})`,
             }}
           />
         ) : isSheep ? (
@@ -236,12 +236,12 @@ export default function Slider({
           </div>
         ) : (
           <div
-            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-[var(--accent-strong)] shadow-[0_0_8px_rgba(0,0,0,0.5)] transition-[opacity,transform] duration-100"
+            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-[var(--accent-strong)] shadow-[0_0_8px_rgba(0,0,0,0.5)] transition-[opacity,transform] duration-100 opacity-0 group-hover:opacity-100"
             style={{
               left: `${pct * 100}%`,
               width: dragging ? 13 : 11,
               height: dragging ? 13 : 11,
-              opacity: dragging ? 1 : showThumb === "always" ? 1 : 0,
+              opacity: dragging || showThumb === "always" ? 1 : undefined,
             }}
           />
         ))}

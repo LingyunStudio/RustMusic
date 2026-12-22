@@ -148,27 +148,34 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLO
                 && prev.color == color.0
                 && prev.text == text
             {
+                drop(map);
+                raise_lyric(hwnd);
                 return;
             }
         }
     }
 
-    let font_px = ((taskbar_h as f32 * 0.34).clamp(12.0, 20.0)).round() as i32;
+    let thickness = taskbar_h.min(taskbar_w);
+    let font_px = ((thickness as f32 * 0.34).clamp(12.0, 20.0)).round() as i32;
     let Some(format) = ensure_format(ctx, font_px) else {
         return;
     };
 
     // 测量与截断（DirectWrite 排版，超宽二分 + 省略号）
     let wide: Vec<u16> = text.encode_utf16().collect();
-    let max_w = ((taskbar_w * 35 / 100).max(80)).min(560) as f32;
-    let max_h = taskbar_h as f32 * 2.0;
+    let max_w = if taskbar_w < taskbar_h {
+        (taskbar_w - 8 - 2 * scale(thickness, 8)).max(1)
+    } else {
+        (taskbar_w * 35 / 100).clamp(80, 560)
+    } as f32;
+    let max_h = thickness as f32 * 2.0;
     let Some((layout, text_w, line_h)) = fit_text(ctx, &format, &wide, max_w, max_h) else {
         return;
     };
     let pad = 4i32;
     let draw_w = (text_w.ceil() as i32).max(1);
     let w = draw_w + pad * 2;
-    let h = (line_h.ceil() as i32) + 2 * scale(taskbar_h, 2);
+    let h = (line_h.ceil() as i32) + 2 * scale(thickness, 2);
     if w <= pad * 2 || h <= 0 {
         return;
     }
@@ -231,15 +238,7 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLO
     }
     let _ = ShowWindow(hwnd, SHOW_WINDOW_CMD(SW_SHOWNOACTIVATE.0));
     // 保持位于任务栏其它子窗口（XAML 岛）之上；开销可忽略，每次渲染顺手断言
-    let _ = SetWindowPos(
-        hwnd,
-        Some(HWND_TOP),
-        0,
-        0,
-        0,
-        0,
-        SET_WINDOW_POS_FLAGS(SWP_NOACTIVATE.0 | SWP_NOMOVE.0 | SWP_NOSIZE.0),
-    );
+    raise_lyric(hwnd);
     rendered_map.lock().insert(
         key_hwnd,
         RenderedKey {
@@ -253,15 +252,33 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLO
 }
 
 /// 读取锚定参考边界（纯轻量 Win32 坐标查询，置于排版前以支持零成本脏检查）
-unsafe fn resolve_anchor(
-    tray: HWND,
-    tray_r: &RECT,
-    taskbar_w: i32,
-    taskbar_h: i32,
-) -> AnchorKind {
+unsafe fn raise_lyric(hwnd: HWND) {
+    let _ = SetWindowPos(
+        hwnd,
+        Some(HWND_TOP),
+        0,
+        0,
+        0,
+        0,
+        SET_WINDOW_POS_FLAGS(SWP_NOACTIVATE.0 | SWP_NOMOVE.0 | SWP_NOSIZE.0),
+    );
+}
+
+unsafe fn resolve_anchor(tray: HWND, tray_r: &RECT, taskbar_w: i32, taskbar_h: i32) -> AnchorKind {
     if taskbar_w < taskbar_h {
         return AnchorKind::Vertical {
-            docked_left: tray_r.left <= 0,
+            docked_left: {
+                use windows::Win32::Graphics::Gdi::{
+                    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                };
+                let mut m = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                let mon = MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST);
+                let _ = GetMonitorInfoW(mon, &mut m);
+                tray_r.left <= m.rcMonitor.left
+            },
         };
     }
     if let Some(tn) = find_tray_notify(tray) {
@@ -293,15 +310,10 @@ unsafe fn resolve_anchor(
 
 /// 锚点计算：横排主屏 = 托盘区左缘 - 宽 - 间距；横排副屏 = 图标区右缘 + 间距；
 /// 竖排 = 停靠侧对侧、底部对齐
-fn anchor_point(
-    anchor: AnchorKind,
-    taskbar_w: i32,
-    taskbar_h: i32,
-    w: i32,
-    h: i32,
-) -> (i32, i32) {
-    let gap = scale(taskbar_h, 8);
-    let inset = scale(taskbar_h, 4);
+fn anchor_point(anchor: AnchorKind, taskbar_w: i32, taskbar_h: i32, w: i32, h: i32) -> (i32, i32) {
+    let thickness = taskbar_h.min(taskbar_w);
+    let gap = scale(thickness, 8);
+    let inset = scale(thickness, 4);
     match anchor {
         AnchorKind::Vertical { docked_left } => {
             let x = if docked_left {
@@ -379,6 +391,8 @@ unsafe fn ensure_rt(ctx: &mut RenderCtx, dc: HDC, w: i32, h: i32) -> Option<ID2D
     let rt = ctx.rt.as_ref()?;
     let rect = RECT { left: 0, top: 0, right: w, bottom: h };
     if rt.BindDC(dc, &rect).is_err() {
+        ctx.rt = None;
+        ctx.brush = None;
         return None;
     }
     Some(rt.clone())

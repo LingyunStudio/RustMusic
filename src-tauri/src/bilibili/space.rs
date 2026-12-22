@@ -19,6 +19,7 @@ const SERIES_ARCHIVES_API: &str = "https://api.bilibili.com/x/series/archives";
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceVideo {
+    pub artist: String,
     pub bvid: String,
     pub title: String,
     pub cover: String,
@@ -97,6 +98,12 @@ fn parse_vlist(v: &Value) -> Vec<SpaceVideo> {
     (v["list"]["vlist"].as_array().cloned().unwrap_or_default())
         .iter()
         .map(|it| SpaceVideo {
+            artist: it["author"]
+                .as_str()
+                .or_else(|| it["owner"]["name"].as_str())
+                .or_else(|| it["upper"]["name"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
             bvid: it["bvid"].as_str().unwrap_or("").to_string(),
             title: it["title"].as_str().unwrap_or("").to_string(),
             cover: it["pic"]
@@ -232,6 +239,12 @@ pub fn space_season_archives(
         .unwrap_or_default())
     .iter()
     .map(|it| SpaceVideo {
+        artist: it["author"]
+            .as_str()
+            .or_else(|| it["owner"]["name"].as_str())
+            .or_else(|| it["upper"]["name"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
         bvid: it["bvid"].as_str().unwrap_or("").to_string(),
         title: it["title"].as_str().unwrap_or("").to_string(),
         cover: it["pic"]
@@ -275,6 +288,12 @@ pub fn space_series_archives(
         .unwrap_or_default())
     .iter()
     .map(|it| SpaceVideo {
+        artist: it["author"]
+            .as_str()
+            .or_else(|| it["owner"]["name"].as_str())
+            .or_else(|| it["upper"]["name"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
         bvid: it["bvid"].as_str().unwrap_or("").to_string(),
         title: it["title"].as_str().unwrap_or("").to_string(),
         cover: it["pic"]

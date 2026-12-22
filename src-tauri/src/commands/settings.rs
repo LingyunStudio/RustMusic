@@ -204,10 +204,34 @@ pub async fn set_auto_update(state: State<'_, AppState>, enabled: bool) -> Resul
     Ok(())
 }
 /// 解析当前生效的缓存根目录：用户设置了 `cache_dir` 且非空则用之，否则回落默认 `app_data`
+// 新目录可能尚不存在。沿最近的现有父目录解析符号链接和 Windows 长路径前缀。
+fn comparable_path(path: &std::path::Path) -> std::path::PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    for ancestor in absolute.ancestors() {
+        if let Ok(mut base) = ancestor.canonicalize() {
+            for part in absolute
+                .strip_prefix(ancestor)
+                .unwrap_or(std::path::Path::new(""))
+                .components()
+            {
+                match part {
+                    std::path::Component::ParentDir => {
+                        base.pop();
+                    }
+                    std::path::Component::Normal(name) => base.push(name),
+                    _ => {}
+                }
+            }
+            return base;
+        }
+    }
+    absolute
+}
+
 /// 路径等值比较（Windows 不区分大小写且统一反斜杠；macOS/Linux 优先 canonicalize）
 fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
-    let ca = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
-    let cb = std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
+    let ca = comparable_path(a);
+    let cb = comparable_path(b);
     #[cfg(windows)]
     {
         ca.to_string_lossy()
@@ -222,8 +246,8 @@ fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
 
 /// 判断 child 是否位于 parent 内部（防止将缓存目录迁入旧缓存子目录造成递归嵌套）
 fn is_subpath(child: &std::path::Path, parent: &std::path::Path) -> bool {
-    let cc = std::fs::canonicalize(child).unwrap_or_else(|_| child.to_path_buf());
-    let cp = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    let cc = comparable_path(child);
+    let cp = comparable_path(parent);
     #[cfg(windows)]
     {
         let sc = cc.to_string_lossy().to_lowercase();
@@ -383,8 +407,11 @@ pub async fn set_cache_dir(
                 format!("Cannot create target directory: {e}"),
             )
         })?;
+        if is_subpath(&new_root_task, &old_dl) || is_subpath(&new_root_task, &old_cv) {
+            return Err(crate::i18n::pick("不能嵌套缓存目录", "Nested cache directory").into());
+        }
         let probe = new_root_task.join(".rustmusic_write_probe");
-        std::fs::write(&probe, b"ok").map_err(|e| {
+        std::fs::File::create_new(&probe).map_err(|e| {
             crate::i18n::pick(
                 format!("目标目录不可写，请检查权限: {e}"),
                 format!("Target directory is not writable: {e}"),
@@ -515,4 +542,15 @@ pub async fn global_hotkeys_set(
 ) -> Result<crate::global_hotkey::GlobalHotkeysStatus, String> {
     let task_app = app.clone();
     super::blocking(move || Ok(crate::global_hotkey::update(&task_app, config))).await
+}
+#[cfg(test)]
+mod cache_path_tests {
+    use super::*;
+    #[test]
+    fn detects_missing_descendant_and_parent_components() {
+        let root = std::env::current_dir().unwrap();
+        assert!(is_subpath(&root.join("not-created/cache"), &root));
+        assert!(same_dir(&root.join("not-created/.."), &root));
+        assert!(!is_subpath(&root.join("cache-other"), &root.join("cache")));
+    }
 }

@@ -45,6 +45,7 @@ pub fn drain_wake_events(
 ) -> Vec<(String, serde_json::Value)> {
     let events: Vec<(String, serde_json::Value)> = {
         let mut q = state.pending_wake_events.lock();
+        crate::webview_suspend::RESUMING.store(false, std::sync::atomic::Ordering::SeqCst);
         if q.is_empty() {
             return Vec::new();
         }

@@ -1,13 +1,22 @@
 //! WASAPI 独占模式探测：用 wasapi crate 官方示例的模式实测本机默认设备
 //! （Windows 专属工具，其它平台编译为空）
-#![cfg(windows)]
-use wasapi::*;
+#[cfg(not(windows))]
+fn main() {}
 
+#[cfg(windows)]
 fn main() {
-    initialize_mta().unwrap();
+    wasapi::initialize_mta().unwrap();
+    probe();
+    unsafe { wasapi::deinitialize() };
+}
+
+#[cfg(windows)]
+fn probe() {
+    use wasapi::*;
+    let enumerator = DeviceEnumerator::new().unwrap();
 
     println!("== 渲染设备列表 ==");
-    let collection = DeviceCollection::new(&Direction::Render).unwrap();
+    let collection = enumerator.get_device_collection(Direction::Render).unwrap();
     for d in &collection {
         println!(
             "  - {}",
@@ -15,11 +24,11 @@ fn main() {
         );
     }
 
-    let device = get_default_device(&Direction::Render).unwrap();
+    let device = enumerator.get_default_device(Direction::Render).unwrap();
     let dev_name = device.get_friendlyname().unwrap_or_default();
     println!("\n== 默认设备：{dev_name} ==");
 
-    let mut audio_client = device.get_iaudioclient().unwrap();
+    let audio_client = device.get_iaudioclient().unwrap();
     let mix = audio_client.get_mixformat().unwrap();
     println!(
         "  混合格式：{}Hz × {}ch，{} 位存储 / {} 位有效（{:?}）",
@@ -29,7 +38,7 @@ fn main() {
         mix.get_validbitspersample(),
         mix.get_subformat().unwrap_or(SampleType::Int)
     );
-    let (def_period, min_period) = audio_client.get_periods().unwrap();
+    let (def_period, min_period) = audio_client.get_device_period().unwrap();
     println!(
         "  周期：默认 {}（{:.1}ms），最小 {}（{:.1}ms）",
         def_period,
@@ -54,29 +63,21 @@ fn main() {
 
     println!("\n== 独占初始化实测（周期=设备默认）==");
     for (store, valid, kind, rate) in combos {
-        let wf = WaveFormat::new(store, valid, &kind, rate as usize, ch, None);
+        let wf = WaveFormat::new(store, valid, kind, rate as usize, ch, None);
         let isfs = match audio_client.is_supported_exclusive_with_quirks(&wf) {
             Ok(_) => "quirks支持".to_string(),
-            Err(e) => {
-                let c = e
-                    .downcast_ref::<windows::core::Error>()
-                    .map(|w| format!("0x{:08X}", w.code().0 as u32))
-                    .unwrap_or_default();
-                format!("quirks拒绝({c})")
-            }
+            Err(e) => format!("quirks拒绝({e})"),
         };
         let mut client = device.get_iaudioclient().unwrap();
         let result = client.initialize_client(
             &wf,
-            def_period,
-            &Direction::Render,
-            &ShareMode::Exclusive,
-            false,
+            Direction::Render,
+            StreamMode::EventsExclusive {
+                period_hns: def_period,
+            },
+            None,
         );
-        let code = result.as_ref().err().and_then(|e| {
-            e.downcast_ref::<windows::core::Error>()
-                .map(|w| format!("0x{:08X}", w.code().0 as u32))
-        });
+        let code = result.as_ref().err().map(ToString::to_string);
         match result {
             Ok(_) => println!("  [成功] {rate}Hz {store}/{valid} {kind:?} → 初始化 OK（{isfs}）"),
             Err(_) => println!("  [失败] {rate}Hz {store}/{valid} {kind:?} → {code:?}（{isfs}）"),

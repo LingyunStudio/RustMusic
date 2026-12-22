@@ -34,6 +34,8 @@ const UA: &str = "RustMusic-Updater";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 static DOWNLOAD_CANCEL: AtomicBool = AtomicBool::new(false);
+const MAX_UPDATE_SIZE: u64 = 256 * 1024 * 1024;
+static OFFER: parking_lot::Mutex<Option<UpdateInfo>> = parking_lot::Mutex::new(None);
 static DOWNLOAD_BUSY: AtomicBool = AtomicBool::new(false);
 /// 本进程内最近一次通过 Ed25519 验签的安装包：(规范路径, SHA-256 hex)。
 /// install_and_restart 仅允许安装此处登记且落盘哈希未变的文件，阻断任意路径执行与 TOCTOU。
@@ -324,7 +326,7 @@ pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String>
         })
     });
 
-    Ok(Some(UpdateInfo {
+    let offer = UpdateInfo {
         version: tag
             .trim()
             .trim_start_matches(|c| c == 'v' || c == 'V')
@@ -340,7 +342,9 @@ pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String>
             .unwrap_or_default()
             .to_string(),
         can_install,
-    }))
+    };
+    *OFFER.lock() = Some(offer.clone());
+    Ok(Some(offer))
 }
 
 /// 下载目标目录：AppImage 运行时必须与当前 .AppImage 同目录——原地替换依赖
@@ -401,6 +405,26 @@ pub fn download(
     sig_url: Option<&str>,
 ) -> Result<PathBuf, String> {
     use sha2::Digest as _;
+    let prefix = format!("https://github.com/{}/releases/download/", update_repo());
+    let matches_offer = OFFER.lock().as_ref().is_some_and(|o| {
+        o.can_install
+            && o.asset_url.as_deref() == Some(url)
+            && o.asset_name.as_deref() == Some(name)
+            && o.asset_digest.as_deref() == expected_digest
+            && o.asset_size == expected_size
+            && o.asset_sig_url.as_deref() == sig_url
+    });
+    if !matches_offer
+        || !url.starts_with(&prefix)
+        || !sig_url.is_some_and(|s| s.starts_with(&prefix))
+        || expected_size > MAX_UPDATE_SIZE
+    {
+        return Err(crate::i18n::pick(
+            "请重新检查更新，下载信息无效",
+            "Invalid update offer, check again",
+        )
+        .into());
+    }
     if DOWNLOAD_BUSY.swap(true, Ordering::SeqCst) {
         return Err(crate::i18n::pick("已有更新正在下载中", "An update download is already in progress").into());
     }
@@ -450,6 +474,9 @@ pub fn download(
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(expected_size);
 
+    if total > MAX_UPDATE_SIZE || (expected_size > 0 && total != expected_size) {
+        return Err(crate::i18n::pick("更新包大小异常", "Unexpected installer size").into());
+    }
     let mut reader = resp.into_reader();
     let mut file = std::fs::File::create(&path).map_err(|e| {
         crate::i18n::pick(
@@ -471,6 +498,15 @@ pub fn download(
         match reader.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
+                if received + n as u64 > MAX_UPDATE_SIZE
+                    || (total > 0 && received + n as u64 > total)
+                {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(
+                        crate::i18n::pick("更新包过大", "Installer exceeds size limit").into(),
+                    );
+                }
                 hasher.update(&buf[..n]);
                 if let Err(e) = file.write_all(&buf[..n]) {
                     drop(file);
@@ -536,20 +572,30 @@ pub fn download(
                     .timeout(Duration::from_secs(20))
                     .call()
             })
-                .map_err(|e| {
-                    crate::i18n::pick(
-                        format!("下载更新包签名失败：{e}"),
-                        format!("Failed to download update signature: {e}"),
-                    )
-                })
-                .and_then(|resp| {
-                    resp.into_string().map_err(|e| {
+            .map_err(|e| {
+                crate::i18n::pick(
+                    format!("下载更新包签名失败：{e}"),
+                    format!("Failed to download update signature: {e}"),
+                )
+            })
+            .and_then(|resp| {
+                let mut sig = String::new();
+                resp.into_reader()
+                    .take(4097)
+                    .read_to_string(&mut sig)
+                    .map_err(|e| {
                         crate::i18n::pick(
                             format!("读取更新包签名失败：{e}"),
                             format!("Failed to read update signature: {e}"),
                         )
-                    })
-                });
+                    })?;
+                if sig.len() > 4096 {
+                    return Err(
+                        crate::i18n::pick("更新包签名过大", "Update signature too large").into(),
+                    );
+                }
+                Ok(sig)
+            });
             let sig = match sig_res {
                 Ok(s) => s,
                 Err(e) => {
@@ -572,45 +618,34 @@ pub fn download(
         }
     }
     let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    if DOWNLOAD_CANCEL.load(Ordering::Acquire) {
+        let _ = std::fs::remove_file(&path);
+        return Err(crate::i18n::pick("已取消下载", "Download canceled").into());
+    }
     *VERIFIED_INSTALLER.lock() = Some((canon, actual_sha256));
     Ok(path)
 }
 
 #[cfg(windows)]
-fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+const UPDATE_SCRIPT: &str = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+Start-Sleep -Seconds 2
+$setup = $env:RUSTMUSIC_INSTALLER
+$dir = $env:RUSTMUSIC_APP_DIR
+$exe = $env:RUSTMUSIC_APP_EXE
+$actualHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+if (-not $actualHash -or $actualHash -ne $env:RUSTMUSIC_INSTALLER_HASH) {
+    Remove-Item -LiteralPath $PSCommandPath -Force
+    exit 1
 }
-
-/// 生成 PowerShell 助手脚本内容：等应用退出 → 执行前复核 SHA-256（关闭 %TEMP% TOCTOU）→
-/// 静默安装（/DIR 固定当前目录并 -Wait 等待安装退出）→ 重启应用 → 清理安装包与脚本自身
-#[cfg(windows)]
-fn build_update_script(setup: &str, dir: &str, exe: &str, expected_sha256: &str) -> String {
-    let setup_q = ps_quote(setup);
-    let dir_q = ps_quote(dir);
-    let exe_q = ps_quote(exe);
-    let hash_q = ps_quote(&expected_sha256.to_ascii_lowercase());
-
-    format!(
-        "$ErrorActionPreference = 'SilentlyContinue'\n\
-         Start-Sleep -Seconds 2\n\
-         $setup = {setup_q}\n\
-         $dir = {dir_q}\n\
-         $exe = {exe_q}\n\
-         $expectedHash = {hash_q}\n\
-         $actualHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash\n\
-         if (-not $actualHash -or $actualHash.ToLowerInvariant() -ne $expectedHash) {{\n\
-             Remove-Item -LiteralPath $setup -Force\n\
-             Remove-Item -LiteralPath $PSCommandPath -Force\n\
-             exit 1\n\
-         }}\n\
-         Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR=\"' + $dir + '\"')) -Wait\n\
-         Start-Sleep -Milliseconds 500\n\
-         Start-Process -FilePath $exe\n\
-         Start-Sleep -Seconds 2\n\
-         Remove-Item -LiteralPath $setup -Force\n\
-         Remove-Item -LiteralPath $PSCommandPath -Force\n",
-    )
-}
+if ($dir.EndsWith('\')) { $dir += '.' }
+Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR="' + $dir + '"')) -Wait
+Start-Sleep -Milliseconds 500
+Start-Process -FilePath $exe
+Start-Sleep -Seconds 2
+Remove-Item -LiteralPath $setup -Force
+Remove-Item -LiteralPath $PSCommandPath -Force
+"#;
 
 /// 安装并重启：
 /// 1. 写出 PowerShell 助手脚本（UTF-8 BOM，中文路径可安全表示）并分离启动；
@@ -637,13 +672,7 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
     }
 
     let setup_norm = crate::fs_util::norm_path(&verified_setup);
-    let script = build_update_script(
-        &setup_norm,
-        &dir.to_string_lossy(),
-        &exe.to_string_lossy(),
-        &verified_sha256,
-    );
-
+    let script = UPDATE_SCRIPT;
     let script_path =
         std::env::temp_dir().join(format!("rustmusic-update-{}.ps1", std::process::id()));
     std::fs::write(&script_path, format!("\u{feff}{script}")).map_err(|e| {
@@ -664,6 +693,10 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
             "Hidden",
             "-File",
         ])
+        .env("RUSTMUSIC_INSTALLER", setup_norm)
+        .env("RUSTMUSIC_APP_DIR", crate::fs_util::norm_path(dir))
+        .env("RUSTMUSIC_APP_EXE", crate::fs_util::norm_path(&exe))
+        .env("RUSTMUSIC_INSTALLER_HASH", verified_sha256)
         .arg(&script_path)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
@@ -917,28 +950,9 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
-    fn script_quotes_paths_with_spaces_and_chinese() {
-        let s = build_update_script(
-            r"C:\Users\张三\AppData\Local\Temp\RustMusic_0.1.2.0_x64-setup.exe",
-            r"C:\Program Files\RustMusic",
-            r"C:\Program Files\RustMusic\rustmusic.exe",
-            "deadbeef",
-        );
-        // 落盘供 PowerShell 解析器做语法校验（UTF-8 BOM，与真实写入一致）
-        let dump = std::env::temp_dir().join("rustmusic-update-script-test.ps1");
-        std::fs::write(&dump, format!("\u{feff}{s}")).unwrap();
-        assert!(s.contains(r"'C:\Users\张三\AppData\Local\Temp\RustMusic_0.1.2.0_x64-setup.exe'"));
-        assert!(s.contains(r#"('/DIR="' + $dir + '"')"#));
-        assert!(s.contains("'C:\\Program Files\\RustMusic'"));
-        assert!(s.contains("Get-FileHash -LiteralPath $setup -Algorithm SHA256"));
-        assert!(s.contains("-Wait"));
-        // 单引号转义：路径里的 ' 必须 doubled，避免破坏 PS 字符串
-        let q = build_update_script(
-            "C:\\it's\\setup.exe",
-            "C:\\app",
-            "C:\\app\\rustmusic.exe",
-            "0123",
-        );
-        assert!(q.contains("'C:\\it''s\\setup.exe'"));
+    fn script_takes_paths_as_data() {
+        assert!(UPDATE_SCRIPT.contains("$env:RUSTMUSIC_APP_DIR"));
+        assert!(UPDATE_SCRIPT.contains("Get-FileHash -LiteralPath $setup"));
+        assert!(UPDATE_SCRIPT.contains("$dir += '.'"));
     }
 }

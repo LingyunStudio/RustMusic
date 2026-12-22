@@ -1,100 +1,11 @@
 import { useEffect, useState } from "react";
-import { create } from "zustand";
+import { useUpdateStore } from "../store/updateDialog";
 import { Download, Loader2 } from "lucide-react";
 import Modal from "./Modal";
 import { api, listenEvent } from "../api";
 import { useI18n } from "../i18n";
 import type { UpdateInfo } from "../types";
 import { useStore } from "../store";
-
-type Phase = "available" | "downloading" | "installing";
-
-interface UpdateStore {
-  open: boolean;
-  phase: Phase;
-  info: UpdateInfo | null;
-  currentVersion: string;
-  received: number;
-  total: number;
-  error: string;
-  show(info: UpdateInfo): void;
-  close(): void;
-  confirm(): Promise<void>;
-  cancel(): Promise<void>;
-  setProgress(received: number, total: number): void;
-}
-
-const RELEASES_URL = "https://github.com/LingyunStudio/RustMusic/releases/latest";
-
-const useUpdateStore = create<UpdateStore>()((set, get) => ({
-  open: false,
-  phase: "available",
-  info: null,
-  currentVersion: "",
-  received: 0,
-  total: 0,
-  error: "",
-
-  show(info) {
-    set({
-      open: true,
-      phase: "available",
-      info,
-      received: 0,
-      total: info.assetSize,
-      error: "",
-    });
-  },
-
-  close() {
-    const { phase } = get();
-    // 安装已交接给系统安装程序，不可中断
-    if (phase === "installing") return;
-    if (phase === "downloading") {
-      api.cancelUpdateDownload().catch(() => {});
-    }
-    set({ open: false });
-  },
-
-  async confirm() {
-    const { info } = get();
-    if (!info || get().phase === "downloading" || get().phase === "installing") return;
-    // 无法应用内更新（Linux deb 安装、或 release 没有本平台附件）：带用户去发布页
-    if (!info.canInstall || !info.assetUrl || !info.assetName) {
-      set({ open: false });
-      api.openUrl(RELEASES_URL).catch((e) =>
-        useStore.getState().toast(String(e), "error"),
-      );
-      return;
-    }
-    set({ phase: "downloading", received: 0, total: info.assetSize, error: "" });
-    try {
-      const path = await api.downloadUpdate({
-        url: info.assetUrl,
-        name: info.assetName,
-        size: info.assetSize,
-        digest: info.assetDigest ?? null,
-        sigUrl: info.assetSigUrl ?? null,
-      });
-      // 确认后才退出应用：进入安装阶段，进程即将被安装程序接管
-      set({ phase: "installing" });
-      await api.installUpdate(path);
-    } catch (e) {
-      // 用户取消（弹窗已关）或临时目录被清理等：回到可重试状态
-      if (!get().open) return;
-      set({ phase: "available", error: String(e) });
-    }
-  },
-
-  async cancel() {
-    await api.cancelUpdateDownload().catch(() => {});
-    set({ open: false });
-  },
-
-  setProgress(received, total) {
-    set({ received, total });
-  },
-}));
 
 /** 供设置页"检查更新"打开弹窗 */
 export function showUpdateDialog(info: UpdateInfo) {

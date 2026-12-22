@@ -223,20 +223,23 @@ pub async fn import_playlist_m3u(
     })
     .await?;
     let mut local_paths: Vec<String> = Vec::new();
-    let mut online_refs: Vec<(String, String)> = Vec::new();
-    for line in text.lines() {
+    let mut online_refs = Vec::new();
+    let mut local_positions = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        let pos = idx as i64 + 1;
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             // 在线条目还原注释
             if let Some(rest) = line.strip_prefix("# rustmusic:") {
                 if let Some((kind, rid)) = rest.split_once(':') {
                     if ["netease", "qq", "kugou", "bilibili", "navidrome"].contains(&kind) {
-                        online_refs.push((kind.to_string(), rid.to_string()));
+                        online_refs.push((pos, kind.to_string(), rid.to_string()));
                     }
                 }
             }
             continue;
         }
+        local_positions.push(pos);
         local_paths.push(line.to_string());
     }
     if local_paths.is_empty() && online_refs.is_empty() {
@@ -313,14 +316,11 @@ pub async fn import_playlist_m3u(
 
     // 3. 单事务批量落库（避免数百条 autocommit 事务）
     let conn = state.db.lock();
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| e.to_string())?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let pid = db::create_playlist(&tx, &name)?;
-    let mut pos: i64 = 0;
     let mut added = 0usize;
     let mut missing_files = 0usize;
-    for (_, norm) in resolved {
+    for (pos, (_, norm)) in local_positions.into_iter().zip(resolved) {
         let tid: Option<i64> = if let Some(&id) = existing_ids.get(&norm) {
             Some(id)
         } else if let Some(t) = parsed_new.get(&norm) {
@@ -339,7 +339,6 @@ pub async fn import_playlist_m3u(
         } else {
             None
         };
-        pos += 1;
         match tid {
             Some(tid) => {
                 // 计数只算真正新增的行（INSERT OR IGNORE 命中已有行时为 0）
@@ -359,7 +358,7 @@ pub async fn import_playlist_m3u(
         }
     }
     // 在线条目：库里有元数据的还原引用（计数同样只算真正新增）
-    for (kind, rid) in &online_refs {
+    for (pos, kind, rid) in &online_refs {
         let known: bool = tx
             .query_row(
                 "SELECT 1 FROM online_tracks WHERE kind = ?1 AND rid = ?2",
@@ -368,7 +367,6 @@ pub async fn import_playlist_m3u(
             )
             .is_ok();
         if known {
-            pos += 1;
             let n = tx
                 .execute(
                     "INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position, kind, online_id)

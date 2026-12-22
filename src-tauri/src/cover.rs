@@ -54,6 +54,24 @@ pub fn resolve_cover_url_if_nd(state: &AppState, url: &str) -> Result<String, St
     Ok(url.to_string())
 }
 
+fn public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::*;
+    match ip.to_canonical() {
+        V4(v) => {
+            let [a, b, _, _] = v.octets();
+            a > 0
+                && a < 224
+                && !v.is_private()
+                && !v.is_loopback()
+                && !v.is_link_local()
+                && !v.is_documentation()
+                && !(a == 100 && (64..128).contains(&b))
+                && !(a == 198 && (b == 18 || b == 19))
+        }
+        V6(v) => (v.segments()[0] & 0xe000) == 0x2000,
+    }
+}
+
 /// 统一拉取远程封面字节（自动处理 Navidrome 直连→代理路由与 B 站 / QQ 防盗链 Referer）。
 pub fn fetch_remote_cover_bytes(
     raw_url: &str,
@@ -61,35 +79,75 @@ pub fn fetch_remote_cover_bytes(
     max_bytes: u64,
     ua: &str,
 ) -> Result<Vec<u8>, String> {
-    let is_nd = raw_url.trim().starts_with("nd-cover://")
-        || resolved_url.contains("/rest/getCoverArt");
-    let resp = if is_nd {
-        crate::net::call_direct_then_proxy(resolved_url, Duration::from_secs(10), |agent| {
-            agent
-                .get(resolved_url)
-                .set("User-Agent", ua)
-                .timeout(Duration::from_secs(10))
-                .call()
+    // 仅由已配置的服务器签发的逻辑封面允许走内网。公共封面在连接时过滤
+    // 实际解析地址，重定向也使用同一 resolver，避免先检查再重复解析。
+    use std::net::ToSocketAddrs;
+    static PUBLIC: OnceLock<ureq::Agent> = OnceLock::new();
+    static LOCAL: OnceLock<ureq::Agent> = OnceLock::new();
+    let navidrome = raw_url.trim().starts_with("nd-cover://");
+    let agent = if navidrome {
+        LOCAL.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .redirects(0)
+                .build()
         })
     } else {
-        let mut req = crate::net::shared_agent()
-            .get(resolved_url)
-            .set("User-Agent", ua)
-            .timeout(Duration::from_secs(10));
-        if resolved_url.contains("hdslb.com") || resolved_url.contains("bilibili.com") {
-            req = req.set("Referer", "https://www.bilibili.com/");
-        } else if resolved_url.contains("gtimg.cn") || resolved_url.contains("qq.com") {
-            req = req.set("Referer", "https://y.qq.com/");
-        }
-        req.call()
+        PUBLIC.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .try_proxy_from_env(false)
+                .resolver(|name: &str| {
+                    let addrs: Vec<_> = name
+                        .to_socket_addrs()?
+                        .filter(|s| public_ip(s.ip()))
+                        .collect();
+                    if addrs.is_empty() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "Invalid cover host",
+                        ));
+                    }
+                    Ok(addrs)
+                })
+                .build()
+        })
+    };
+    let mut req = agent
+        .get(resolved_url)
+        .set("User-Agent", ua)
+        .timeout(Duration::from_secs(10));
+    if resolved_url.contains("hdslb.com") || resolved_url.contains("bilibili.com") {
+        req = req.set("Referer", "https://www.bilibili.com/");
+    } else if resolved_url.contains("gtimg.cn") || resolved_url.contains("qq.com") {
+        req = req.set("Referer", "https://y.qq.com/");
     }
-    .map_err(|e| crate::net::sanitize_err(&e))?;
+    let resp = req
+        .call()
+        .or_else(|e| {
+            if navidrome && crate::net::is_transport_err(&e) {
+                if let Some(proxy) = crate::net::navidrome_cover_proxy(resolved_url) {
+                    return proxy
+                        .get(resolved_url)
+                        .set("User-Agent", ua)
+                        .timeout(Duration::from_secs(10))
+                        .call();
+                }
+            }
+            Err(e)
+        })
+        .map_err(|e| crate::net::sanitize_err(&e))?;
+    if !(200..300).contains(&resp.status()) {
+        return Err("Invalid cover response".into());
+    }
 
     let mut buf = Vec::new();
     resp.into_reader()
-        .take(max_bytes)
+        .take(max_bytes + 1)
         .read_to_end(&mut buf)
         .map_err(|e| e.to_string())?;
+    if buf.len() as u64 > max_bytes || image::guess_format(&buf).is_err() {
+        return Err(crate::i18n::pick("无效封面", "Invalid cover image").into());
+    }
     Ok(buf)
 }
 
@@ -249,7 +307,7 @@ pub fn fetch_cover_to_cache(
     }
     let cache_key = cover_cache_key(raw_url.trim());
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    "v2:".hash(&mut h);
+    "v3:".hash(&mut h);
     cache_key.hash(&mut h);
     let stem = format!("{:016x}", h.finish());
     let ext = if resolved_url.contains(".png") {
@@ -307,44 +365,31 @@ pub fn fetch_cover_to_cache(
         .unwrap_or(0);
     let tmp = dir.join(format!("{stem}.{now_ns}.{seq}.tmp"));
 
-    let mut wrote_processed = false;
-    if let Ok(img) = image::load_from_memory(&buf) {
-        let (trimmed, changed) = trim_scan_white_border(img);
-        let oversized = trimmed.width() > 600 || trimmed.height() > 600;
-        let final_img = if oversized {
-            let resized = trimmed.thumbnail(600, 600);
-            drop(trimmed);
-            resized
-        } else {
-            trimmed
-        };
-        if !thumb_dest.exists() {
-            write_thumbnail(&final_img, &thumb_dest);
-        }
-        if changed || oversized {
-            let fmt = if ext == "png" {
-                image::ImageFormat::Png
-            } else {
-                image::ImageFormat::Jpeg
-            };
-            if final_img.into_rgb8().save_with_format(&tmp, fmt).is_ok() {
-                if std::fs::rename(&tmp, &dest).is_ok() || dest.exists() {
-                    let _ = std::fs::remove_file(&tmp);
-                    wrote_processed = true;
-                }
-            }
-            if !wrote_processed {
-                let _ = std::fs::remove_file(&tmp);
-            }
-        }
+    let img = image::load_from_memory(&buf).map_err(|e| e.to_string())?;
+    let (img, _) = trim_scan_white_border(img);
+    let img = if img.width() > 600 || img.height() > 600 {
+        img.thumbnail(600, 600)
+    } else {
+        img
+    };
+    if !thumb_dest.exists() {
+        write_thumbnail(&img, &thumb_dest);
     }
-    if !wrote_processed {
-        std::fs::write(&tmp, &buf).map_err(|e| e.to_string())?;
-        if let Err(e) = std::fs::rename(&tmp, &dest) {
-            let _ = std::fs::remove_file(&tmp);
-            if !dest.exists() {
-                return Err(e.to_string());
-            }
+    // 只发布解码后重新编码的像素数据，确保文件内容与扩展名一致。
+    let encoded = if ext == "png" {
+        img.save_with_format(&tmp, image::ImageFormat::Png)
+    } else {
+        img.into_rgb8()
+            .save_with_format(&tmp, image::ImageFormat::Jpeg)
+    };
+    if let Err(e) = encoded {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp, &dest) {
+        let _ = std::fs::remove_file(&tmp);
+        if !dest.metadata().is_ok_and(|m| m.len() > 0) {
+            return Err(e.to_string());
         }
     }
     maybe_evict_cover_cache(&dir);
@@ -529,7 +574,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let url = "https://example.invalid/art.jpg";
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        "v2:".hash(&mut h);
+        "v3:".hash(&mut h);
         cover_cache_key(url).hash(&mut h);
         let stem = format!("{:016x}", h.finish());
         let full = dir.join(format!("{stem}.jpg"));

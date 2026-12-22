@@ -381,6 +381,10 @@ export default function TrackList({
         }
         onClose={closeMenus}
         onPlayLocal={(t) => {
+          if (hasMerged && onPlayMerged) {
+            const index = rows.findIndex(row => row.type === "local" && row.t.id === t.id);
+            if (index >= 0) return onPlayMerged(index);
+          }
           const idx = Math.max(0, tracks.findIndex((x) => x.id === t.id));
           playTracks(tracks, idx);
         }}
@@ -390,6 +394,11 @@ export default function TrackList({
         onEditTags={(t) => setEditingTags(t)}
         onDeleteTrack={onDeleteTrack}
         onPlayOnline={(entry) => {
+          if (hasMerged && onPlayMerged) {
+            const index = rows.findIndex(row => row.type === "online" &&
+              row.e.kind === entry.kind && row.e.onlineId === entry.onlineId);
+            if (index >= 0) return onPlayMerged(index);
+          }
           const idx = Math.max(
             0,
             onlineEntries.findIndex(

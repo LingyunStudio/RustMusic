@@ -240,13 +240,11 @@ fn parse_lines(content: &str) -> Vec<QrcLine> {
 /// QQ QRC XML 常在歌词正文里直接夹带未转义的双引号 `"`（如 `I said "Don't mind..."`），
 /// 不能用 `[^"]*` 匹配，必须匹配到 XML 标签闭合 `"/>` 或下一属性边界。
 pub fn extract_lyric_content(xml: &str) -> Option<String> {
-    static RE_CLOSE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    static RE_ATTR: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let re_close = RE_CLOSE.get_or_init(|| Regex::new(r#"LyricContent="([\s\S]*?)"\s*/>"#).unwrap());
-    let re_attr = RE_ATTR.get_or_init(|| {
-        Regex::new(r#"LyricContent="([\s\S]*?)"(?:\s*>|\s+[A-Za-z_][\w-]*=")"#).unwrap()
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"LyricContent="([\s\S]*?)"(?:\s*/?>|\s+[A-Za-z_][\w-]*=")"#).unwrap()
     });
-    let caps = re_close.captures(xml).or_else(|| re_attr.captures(xml))?;
+    let caps = re.captures(xml)?;
     let raw = &caps[1];
     let unescaped = raw
         .replace("&apos;", "'")

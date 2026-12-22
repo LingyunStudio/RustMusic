@@ -275,9 +275,13 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
     unbinds.push(
       await listenEvent<{
         visible?: boolean;
+        volume?: number;
+        locked?: boolean;
         libraryRev?: number;
         recentRev?: number;
       } | null>("webview://resumed", (payload) => {
+        if (payload?.volume != null) get().applyMediaControl("volume_sync", payload.volume);
+        if (payload?.locked != null) set({ desktopLyricsLock: payload.locked });
         const visible = payload?.visible ?? !document.hidden;
         if (get().sleepAt != null && Date.now() >= get().sleepAt!) {
           set({ sleepAt: null });
@@ -399,6 +403,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
     unbinds.push(
       await listenEvent<{
         url: string;
+        title?: string;
         pct?: number;
         done?: boolean;
         error?: string;
@@ -414,7 +419,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
           set({ download: null });
           return;
         }
-        const title = p.url.split("/").pop() ?? p.url;
+        const title = p.title || p.url.split("/").pop() || p.url;
         const pct = p.pct ?? 0;
         const cur = get().download;
         if (!cur || cur.title !== title || cur.pct !== pct) {
@@ -490,7 +495,6 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
         autoUpdate: settings.autoUpdate ?? true,
         wasapiExclusive: settings.wasapiExclusive ?? false,
         cacheLimit: settings.cacheLimit ?? 2 * 1024 * 1024 * 1024,
-        ready: true,
       });
       get().refreshCacheBytes();
       if (neteaseStatus.loggedIn) get().neteaseSyncLikes();
@@ -500,11 +504,12 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
       const livePlay = await api.getPlayState().catch(() => null);
       if (livePlay) {
         applyPlayState(set, get, livePlay, livePlay.pos);
-      } else {
+      } else if (!get().current && !get().queue.length) {
         restoreColdPlaySession(set, get, tracks, sources);
       }
 
       unbinds.push(...setupSessionPersistence(set, get, store));
+      set({ ready: true });
     } catch (e) {
       set({ ready: true });
       get().toast(tr(`初始化失败：${e}`, `Initialization failed: ${e}`), "error");

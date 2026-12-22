@@ -139,97 +139,99 @@ where
     C: FnMut(&[i16]) -> bool,
 {
     use std::collections::VecDeque;
-    use wasapi::{
-        get_default_device, initialize_mta, Direction, SampleType, ShareMode, WaveFormat,
-    };
-    use windows51::core::Error as WinError;
-
-    let safe_err = |what: &str, e: &(dyn std::error::Error + 'static)| -> String {
-        if let Some(we) = e.downcast_ref::<WinError>() {
+    use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
+    let safe_err = |what: &str, e: &wasapi::WasapiError| -> String {
+        if let wasapi::WasapiError::Windows(we) = e {
             format!("{what}（HRESULT 0x{:08X}）", we.code().0 as u32)
         } else {
             what.to_string()
         }
     };
-
-    // 线程内初始化 COM MTA（已初始化时返回 Ok 或可忽略）
-    let _ = initialize_mta();
+    let _com = crate::wasapi_out::ComGuard::new();
 
     let dev_dir = match mode {
         CaptureMode::Loopback => Direction::Render,
         CaptureMode::Mic => Direction::Capture,
     };
-    let device = get_default_device(&dev_dir).map_err(|e| {
-        safe_err(
-            match mode {
-                CaptureMode::Loopback => crate::i18n::pick(
-                    "找不到默认音频输出设备，无法监听本机播放音频",
-                    "Default audio output device not found for loopback capture",
-                ),
-                CaptureMode::Mic => crate::i18n::pick(
-                    "找不到默认麦克风设备",
-                    "Default microphone device not found",
-                ),
-            },
-            e.as_ref(),
-        )
-    })?;
+    let device = DeviceEnumerator::new()
+        .and_then(|e| e.get_default_device(dev_dir))
+        .map_err(|e| {
+            safe_err(
+                match mode {
+                    CaptureMode::Loopback => crate::i18n::pick(
+                        "找不到默认音频输出设备，无法监听本机播放音频",
+                        "Default audio output device not found for loopback capture",
+                    ),
+                    CaptureMode::Mic => crate::i18n::pick(
+                        "找不到默认麦克风设备",
+                        "Default microphone device not found",
+                    ),
+                },
+                &e,
+            )
+        })?;
 
     let mut audio_client = device
         .get_iaudioclient()
-        .map_err(|e| safe_err("打开音频设备客户端失败", e.as_ref()))?;
+        .map_err(|e| safe_err("打开音频设备客户端失败", &e))?;
 
     let desired = WaveFormat::new(
         16,
         16,
-        &SampleType::Int,
+        SampleType::Int,
         TARGET_SAMPLE_RATE as usize,
         1,
         None,
     );
-    let (def_period, _) = audio_client.get_periods().unwrap_or((100_000, 100_000));
+    let (def_period, _) = audio_client
+        .get_device_period()
+        .unwrap_or((100_000, 100_000));
     let buffer_period = def_period.max(200_000); // >= 20ms
 
     // 优先使用系统自动重采样到 16kHz 单声道 i16；驱动不支持时回退原生 mix format 手动重采样
     let (fmt, using_native_mix) = match audio_client.initialize_client(
         &desired,
-        buffer_period,
-        &Direction::Capture,
-        &ShareMode::Shared,
-        true,
+        Direction::Capture,
+        StreamMode::EventsShared {
+            autoconvert: true,
+            buffer_duration_hns: buffer_period,
+        },
+        None,
     ) {
         Ok(()) => (desired, false),
         Err(_) => {
             // 需要重新拿一个干净的 IAudioClient，避免部分驱动在 Initialize 失败后状态脏掉
             audio_client = device
                 .get_iaudioclient()
-                .map_err(|e| safe_err("重建音频设备客户端失败", e.as_ref()))?;
+                .map_err(|e| safe_err("重建音频设备客户端失败", &e))?;
             let mix = audio_client
                 .get_mixformat()
-                .map_err(|e| safe_err("读取音频设备混音格式失败", e.as_ref()))?;
+                .map_err(|e| safe_err("读取音频设备混音格式失败", &e))?;
             audio_client
                 .initialize_client(
                     &mix,
-                    buffer_period,
-                    &Direction::Capture,
-                    &ShareMode::Shared,
-                    false,
+                    Direction::Capture,
+                    StreamMode::EventsShared {
+                        autoconvert: false,
+                        buffer_duration_hns: buffer_period,
+                    },
+                    None,
                 )
-                .map_err(|e| safe_err("初始化音频监听会话失败", e.as_ref()))?;
+                .map_err(|e| safe_err("初始化音频监听会话失败", &e))?;
             (mix, true)
         }
     };
 
     let h_event = audio_client
         .set_get_eventhandle()
-        .map_err(|e| safe_err("创建音频采集事件句柄失败", e.as_ref()))?;
+        .map_err(|e| safe_err("创建音频采集事件句柄失败", &e))?;
     let capture_client = audio_client
         .get_audiocaptureclient()
-        .map_err(|e| safe_err("获取音频采集接口失败", e.as_ref()))?;
+        .map_err(|e| safe_err("获取音频采集接口失败", &e))?;
 
     audio_client
         .start_stream()
-        .map_err(|e| safe_err("启动本机音频监听失败", e.as_ref()))?;
+        .map_err(|e| safe_err("启动本机音频监听失败", &e))?;
 
     let block_align = fmt.get_blockalign() as usize;
     let channels = fmt.get_nchannels().max(1) as usize;
@@ -257,14 +259,14 @@ where
 
         let mut got_new_start = pcm_16k.len();
         loop {
-            let next_frames = match capture_client.get_next_nbr_frames() {
+            let next_frames = match capture_client.get_next_packet_size() {
                 Ok(Some(n)) if n > 0 => n,
                 _ => break,
             };
             raw_queue.clear();
-            match capture_client.read_from_device_to_deque(block_align, &mut raw_queue) {
+            match capture_client.read_from_device_to_deque(&mut raw_queue) {
                 Ok(flags) => {
-                    if flags.silent {
+                    if flags.flags.silent {
                         // 静音帧：在 loopback 中系统无声时不推入无效静音，避免稀释特征窗口
                         let _ = next_frames;
                         continue;
@@ -329,7 +331,7 @@ where
                     }
                 }
                 Err(e) => {
-                    result = Err(safe_err("读取音频流失败", e.as_ref()));
+                    result = Err(safe_err("读取音频流失败", &e));
                     break;
                 }
             }

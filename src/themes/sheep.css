@@ -1698,11 +1698,13 @@ html[data-ui="sheep"] .skin-picker-fixed {
   --ink-3: var(--ink-3-t);
 }
 
+html[data-ui="sheep"][data-skin="on"][data-skin-key="custom"][data-skin-tone="dark"]:not([data-custom-text]),
 html[data-ui="sheep"][data-skin="on"][data-custom-text="light"] {
   --ink: #ffffff;
   --ink-2: rgba(255, 255, 255, 0.88);
   --ink-3: rgba(255, 255, 255, 0.68);
 }
+html[data-ui="sheep"][data-skin="on"][data-skin-key="custom"][data-skin-tone="light"]:not([data-custom-text]),
 html[data-ui="sheep"][data-skin="on"][data-custom-text="dark"] {
   --ink: #231812;
   --ink-2: rgba(35, 24, 18, 0.86);

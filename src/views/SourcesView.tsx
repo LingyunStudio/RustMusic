@@ -6,6 +6,7 @@ import { PlaylistPickerModal } from "../components/PlaylistPickerModal";
 import { useLocatePillEl } from "../hooks/useLocatePillEl";
 import { useI18n } from "../i18n";
 import { useStore } from "../store";
+import { capOnlineCache, pinnedIdsOf } from "../store/onlineCache";
 import type {
   BiliCollection,
   BiliFollow,
@@ -123,34 +124,47 @@ export default function SourcesView() {
     containerRef: listRef,
     activeSelector: current?.kind === "bilibili" ? '[data-now-playing="1"]' : null,
   });
-  const resultRef = useRef(result);
-  resultRef.current = result;
-  const loadMoreRef = useRef<() => Promise<BiliSpaceItem[] | null>>(() => Promise.resolve(null));
-
   const registerQueueExtender = (expectedTail: string) => {
+    const origin = useStore.getState().sourcesResult;
+    if (!origin || (origin.type !== "search" && origin.type !== "space")) return;
+    const collection = origin.type === "space" ? origin.activeCollection : null;
+    const list = collection ?? origin;
+    let page = list.pn;
+    let more = list.hasMore;
     let tail = expectedTail;
+    const seen = new Set(list.rows.map(r => r.rid));
     useStore.getState().setQueueExtender(async () => {
       const st = useStore.getState();
       const last = st.queue[st.queue.length - 1];
-      if (!last || last.kind !== "bilibili" || String(last.id) !== tail) {
-        return null;
-      }
-      const res = resultRef.current;
-      const hasMore = !res
-        ? false
-        : res.type === "space"
-          ? res.activeCollection
-            ? res.activeCollection.hasMore
-            : res.hasMore
-          : res.type === "search"
-            ? res.hasMore
-            : false;
-      if (!hasMore) return null;
-      const fresh = await loadMoreRef.current();
-      if (!fresh?.length) return null;
+      if (!more || last?.kind !== "bilibili" || String(last.id) !== tail) return null;
+      const result = origin.type === "search"
+        ? await api.biliSearch(origin.keyword, origin.order, page + 1)
+        : collection
+          ? await st.biliSpaceCollectionMore(origin.mid, collection.id, collection.kind, page + 1)
+          : await st.biliSpaceMore(origin.mid, origin.order, page + 1);
+      page++;
+      more = result.hasMore;
+      if (st.queueExtender !== useStore.getState().queueExtender) return null;
+      const fresh = result.items.filter(r => !seen.has(r.rid) && seen.add(r.rid));
+      if (!fresh.length) return null;
+      useStore.setState(s => {
+        const biliCache = { ...s.biliCache };
+        for (const r of fresh) biliCache[r.rid] = { ...r, album: tr("哔哩哔哩", "Bilibili") };
+        const pinned = pinnedIdsOf("bilibili", s);
+        for (const r of fresh) pinned.add(r.rid);
+        return { biliCache: capOnlineCache("bili", biliCache, s.biliCache, pinned) };
+      });
       tail = String(fresh[fresh.length - 1].rid);
-      return fresh.map((r) => ({ kind: "bilibili", id: r.rid }) as QueueItem);
+      return fresh.map(r => ({ kind: "bilibili" as const, id: r.rid }));
     });
+  };
+
+  const playVisibleRow = (rid: string, sourceId?: number | null) => {
+    if (sourceId != null) return playSourceId(sourceId);
+    const idx = visibleRows.findIndex(x => x.rid === rid);
+    if (idx < 0) return;
+    playBilibiliList(visibleRows, idx);
+    registerQueueExtender(String(visibleRows[visibleRows.length - 1].rid));
   };
 
   const rowLiked = (r: BiliSpaceItem) => !!savedOnline[rowKey(r)];
@@ -425,7 +439,6 @@ export default function SourcesView() {
     }
     return null;
   };
-  loadMoreRef.current = loadMore;
 
   const openCollection = async (c: BiliCollection) => {
     if (!result || result.type !== "space") return;
@@ -585,12 +598,7 @@ export default function SourcesView() {
         liked={rowLiked(r)}
         onPlay={(e) => {
           e.stopPropagation();
-          if (extra?.sourceId != null) playSourceId(extra.sourceId);
-          else {
-            const idx = visibleRows.findIndex((x) => x.rid === r.rid);
-            playBilibiliList(visibleRows, idx >= 0 ? idx : 0);
-            registerQueueExtender(String(visibleRows[visibleRows.length - 1].rid));
-          }
+          playVisibleRow(r.rid, extra?.sourceId);
         }}
         onToggle={() => toggleSel(r.rid)}
         onRemove={removeRow}
@@ -855,13 +863,7 @@ export default function SourcesView() {
         activeSpaceMid={space?.mid ?? null}
         liked={menu ? rowLiked(menu.row) : false}
         onClose={() => setMenu(null)}
-        onPlay={(row) => {
-          if (row.sourceId != null) playSourceId(row.sourceId);
-          else {
-            const idx = visibleRows.findIndex((x) => x.rid === row.rid);
-            playBilibiliList(visibleRows, idx >= 0 ? idx : 0);
-          }
-        }}
+        onPlay={(row) => playVisibleRow(row.rid, row.sourceId)}
         onPlayNext={(row) => {
           const item = menuEntryToQueueItem(row);
           if (item) playNext(item);

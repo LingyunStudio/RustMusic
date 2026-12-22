@@ -235,6 +235,7 @@ pub fn daily_recommend(music_u: &str) -> Result<Vec<NetSong>, String> {
         .map(|a| {
             a.iter()
                 .filter_map(|s| serde_json::from_value::<NetSong>(s.clone()).ok())
+                .map(super::search::normalize_net_song)
                 .collect()
         })
         .unwrap_or_default();
@@ -269,6 +270,7 @@ pub fn personal_fm(music_u: &str) -> Result<Vec<NetSong>, String> {
         .map(|a| {
             a.iter()
                 .filter_map(|s| serde_json::from_value::<NetSong>(s.clone()).ok())
+                .map(super::search::normalize_net_song)
                 .collect()
         })
         .unwrap_or_default();

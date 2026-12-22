@@ -20,6 +20,7 @@ initI18n();
 initTheme();
 
 interface PushPayload {
+  showTrans?: boolean;
   /** 歌词行；缺省 = 与上一帧相同（主窗口只在歌词变化时携带，
    *  避免 250ms 一帧全量序列化逐字歌词） */
   lines?: LyricLine[] | null;
@@ -399,7 +400,7 @@ function DesktopLyrics() {
   // 换行/换曲/调偏移/暂停恢复时在绘制前同步校正行号与染色起点，零首帧闪烁
   useLayoutEffect(() => {
     syncLyricFrameRef.current(true);
-  }, [activeIdx, syncedLines, data.synced, data.lyricOffsetMs, data.dur, data.playing, data.speed]);
+  }, [activeIdx, syncedLines, data.pos, data.synced, data.lyricOffsetMs, data.dur, data.playing, data.speed]);
 
   // rAF 插值循环：仅在播放中且存在同步歌词时运行（暂停或纯音乐零空转），
   // 30fps 直接改 DOM clipPath，行内零 React 重渲染。
@@ -617,7 +618,7 @@ function DesktopLyrics() {
               </div>
             </div>
             {/* 副行：有翻译优先显示翻译（三行同屏会超高被裁，翻译比预览下一句更有用） */}
-            {active.trans ? (
+            {data.showTrans !== false && active.trans ? (
               <div
                 className="dl-sub-line"
                 style={{

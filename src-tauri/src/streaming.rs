@@ -38,6 +38,7 @@ pub struct StreamingDownload {
     pub dest: PathBuf,
     /// 文件头嗅探结果：是否 MP4 容器（预缓冲达标后由 engine 写入一次）
     mp4: Mutex<bool>,
+    after_rename: Mutex<Option<Box<dyn FnOnce(PathBuf) + Send>>>,
 }
 
 impl StreamingDownload {
@@ -54,10 +55,19 @@ impl StreamingDownload {
             part,
             dest,
             mp4: Mutex::new(false),
+            after_rename: Mutex::new(None),
         })
     }
 
-    /// 下载线程拿到响应头后设置总长度；总长 0（chunked）时调用方不做流式开播
+    /// 延迟改名成功后更新缓存索引。
+    pub fn on_rename(&self, f: impl FnOnce(PathBuf) + Send + 'static) {
+        *self.after_rename.lock().unwrap() = Some(Box::new(f));
+    }
+
+    pub fn reader_generation(&self) -> u64 {
+        self.state.lock().unwrap().reader_gen
+    }
+
     pub fn set_total(&self, total: u64) {
         if total > 0 {
             let mut st = self.state.lock().unwrap();
@@ -200,7 +210,15 @@ impl StreamingFile {
     }
 
     fn open_with_mode(shared: Arc<StreamingDownload>, seekable: bool) -> io::Result<Self> {
-        let gen = shared.state.lock().unwrap().reader_gen;
+        let gen = shared.reader_generation();
+        Self::open_generation(shared, seekable, gen)
+    }
+
+    pub(crate) fn open_generation(
+        shared: Arc<StreamingDownload>,
+        seekable: bool,
+        gen: u64,
+    ) -> io::Result<Self> {
         let (file, pos) = match fs::File::open(&shared.part) {
             Ok(f) => (f, 0),
             Err(_) if shared.dest.exists() => (fs::File::open(&shared.dest)?, 0),
@@ -225,8 +243,13 @@ impl Drop for StreamingFile {
         if done && self.shared.part.exists() {
             if failed {
                 let _ = fs::remove_file(&self.shared.part);
-            } else if !self.shared.dest.exists() {
-                let _ = fs::rename(&self.shared.part, &self.shared.dest);
+            } else if !self.shared.dest.exists()
+                && fs::rename(&self.shared.part, &self.shared.dest).is_ok()
+            {
+                if let Some(callback) = self.shared.after_rename.lock().unwrap().take() {
+                    let path = self.shared.dest.clone();
+                    let _ = std::thread::Builder::new().spawn(move || callback(path));
+                }
             }
         }
     }
@@ -303,6 +326,35 @@ impl symphonia::core::io::MediaSource for StreamingFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_stream_fallback_cannot_read_from_the_new_generation() {
+        let dir = std::env::temp_dir().join(format!("rustmusic-stream-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("a.1.part");
+        let dest = dir.join("a");
+        let other = dir.join("a.2.part");
+        fs::write(&part, b"music").unwrap();
+        fs::write(&other, b"other").unwrap();
+        let stream = StreamingDownload::new(part, dest.clone());
+        stream.publish(5);
+        let old = stream.reader_generation();
+        stream.cancel_readers();
+        let mut fallback = StreamingFile::open_generation(stream.clone(), true, old).unwrap();
+        let mut data = [0; 5];
+        assert_eq!(fallback.read(&mut data).unwrap(), 0);
+        let mut fresh = StreamingFile::open(stream.clone()).unwrap();
+        fresh.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"music");
+        stream.finish(true, 5);
+        drop(fresh);
+        drop(fallback);
+        assert_eq!(fs::read(&dest).unwrap(), b"music");
+        assert_eq!(fs::read(&other).unwrap(), b"other");
+        fs::remove_file(dest).unwrap();
+        fs::remove_file(other).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     /// 状态机：预缓冲等待在达标/结束/失败三个出口都能返回
     #[test]

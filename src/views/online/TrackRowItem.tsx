@@ -238,7 +238,7 @@ function TrackRowItemInner({
         </button>
         <button
           className="btn-ghost w-8 h-8"
-          onClick={onMore}
+          onClick={e => { e.stopPropagation(); onMore(e); }}
           title={isSkeuo ? tr("更多选项", "More Options") : undefined}
         >
           <MoreHorizontal

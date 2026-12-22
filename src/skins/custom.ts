@@ -94,6 +94,7 @@ export async function applyCustomAutoText() {
   if (!imgPath) return;
   try {
     const img = new Image();
+    img.crossOrigin = "anonymous";
     img.src = convertFileSrc(imgPath);
     await img.decode();
     const c = document.createElement("canvas");
@@ -110,11 +111,11 @@ export async function applyCustomAutoText() {
       n++;
     }
     const avg = acc / n / 255;
-    if (document.documentElement.dataset.skinKey !== CUSTOM_SKIN) return;
+    if (document.documentElement.dataset.skinKey !== CUSTOM_SKIN || imgPath !== activeCustomImage()) return;
     document.documentElement.dataset.skinTone =
       avg > 0.62 ? "light" : avg < 0.38 ? "dark" : "mid";
   } catch {
-    if (document.documentElement.dataset.skinKey === CUSTOM_SKIN) {
+    if (document.documentElement.dataset.skinKey === CUSTOM_SKIN && imgPath === activeCustomImage()) {
       document.documentElement.dataset.skinTone = "mid";
     }
   }

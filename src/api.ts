@@ -77,7 +77,7 @@ export const api = {
   likeTracks: (ids: number[], liked: boolean) =>
     invoke<void>("like_tracks", { ids, liked }),
   deleteTrack: (id: number) => invoke<void>("delete_track", { id }),
-  deleteTracks: (ids: number[]) => invoke<number>("delete_tracks", { ids }),
+  deleteTracks: (ids: number[]) => invoke<number[]>("delete_tracks", { ids }),
   listPlaylists: () => invoke<Playlist[]>("list_playlists"),
   getPlaylistEntries: (playlistId: number) =>
     invoke<import("./types").PlaylistEntryMeta[]>("get_playlist_entries", { playlistId }),

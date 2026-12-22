@@ -1,6 +1,5 @@
 //! 本地歌词读取、在线三源自动匹配、内部缓存与可选导出（同目录 .lrc / 内嵌音频标签）
 
-use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use lofty::prelude::*;
@@ -14,9 +13,9 @@ use crate::AppState;
 
 /// 会话级负缓存：本次运行中已确认三源均未匹配到歌词的本地曲目 ID，
 /// 避免每次切回纯音乐/器乐时重复起 3 个搜索线程与 7 次 HTTP 请求
-fn unmatched_local_cache() -> &'static Mutex<HashSet<i64>> {
-    static S: OnceLock<Mutex<HashSet<i64>>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(HashSet::new()))
+fn unmatched_local_cache() -> &'static Mutex<std::collections::HashMap<i64, std::time::Instant>> {
+    static S: OnceLock<Mutex<std::collections::HashMap<i64, std::time::Instant>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
 pub(crate) fn clear_unmatched_local_cache() {
@@ -211,7 +210,7 @@ fn fetch_candidate_lyric_blocking(
                 .parse()
                 .map_err(|_| crate::i18n::pick("无效的网易云歌曲 ID", "Invalid NetEase track ID").to_string())?;
             if let Ok(Some(t)) = crate::netease::lyric_yrc(id, music_u) {
-                let mut p = lyrics::parse(&t.lrc);
+                let mut p = lyrics::parse_online(&t.lrc);
                 if p.synced {
                     if let Some(tr) = &t.trans {
                         lyrics::attach_translations(&mut p, tr);
@@ -224,7 +223,7 @@ fn fetch_candidate_lyric_blocking(
             let Some(t) = crate::netease::lyric(id, music_u)? else {
                 return Ok(LyricsPayload::new(false, vec![]));
             };
-            let mut p = lyrics::parse(&t.lrc);
+            let mut p = lyrics::parse_online(&t.lrc);
             if let Some(tr) = &t.trans {
                 lyrics::attach_translations(&mut p, tr);
             }
@@ -248,7 +247,7 @@ fn fetch_candidate_lyric_blocking(
                 crate::qq::play_lyric_info(rid, None)
             };
             if let Ok(Some(ql)) = play_res {
-                let mut p = lyrics::parse(&ql.lrc);
+                let mut p = lyrics::parse_online(&ql.lrc);
                 if p.synced {
                     if let Some(tr) = &ql.trans {
                         lyrics::attach_translations(&mut p, tr);
@@ -262,7 +261,7 @@ fn fetch_candidate_lyric_blocking(
             let Some(lt) = crate::qq::lyric(rid)? else {
                 return Ok(LyricsPayload::new(false, vec![]));
             };
-            let mut p = lyrics::parse(&lt.lrc);
+            let mut p = lyrics::parse_online(&lt.lrc);
             if let Some(tr) = &lt.trans {
                 lyrics::attach_translations(&mut p, tr);
             }
@@ -279,7 +278,7 @@ fn fetch_candidate_lyric_blocking(
             if kl.lrc.is_empty() {
                 return Ok(LyricsPayload::new(false, vec![]));
             }
-            let mut p = lyrics::parse(&kl.lrc);
+            let mut p = lyrics::parse_online(&kl.lrc);
             if let Some(trans_lines) = &kl.trans_lines {
                 lyrics::attach_translation_lines(&mut p, trans_lines);
             }
@@ -404,7 +403,7 @@ pub async fn get_lyrics(
     // 5.5 会话负缓存：已确认无匹配歌词的纯音乐跳过重复三源搜索
     if unmatched_local_cache()
         .lock()
-        .map(|s| s.contains(&track_id))
+        .map(|s| s.get(&track_id).is_some_and(|t| t.elapsed().as_secs() < 60))
         .unwrap_or(false)
     {
         return Ok(LyricsPayload::new(false, vec![]));
@@ -464,7 +463,7 @@ pub async fn get_lyrics(
         if s.len() >= 1024 {
             s.clear();
         }
-        s.insert(track_id);
+        s.insert(track_id, std::time::Instant::now());
     }
     Ok(LyricsPayload::new(false, vec![]))
 }
@@ -621,7 +620,7 @@ pub async fn export_local_lyric(
             if let Some((info, pos, was_paused)) = resume_ctx {
                 if eng.play_file(info).is_ok() {
                     if pos > 0 {
-                        let _ = eng.seek(pos);
+                        let _ = eng.seek(pos, eng.reserve_seek());
                     }
                     if was_paused {
                         eng.pause();

@@ -257,24 +257,20 @@ pub async fn resume(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn stop(state: State<'_, AppState>) -> Result<(), String> {
-    engine_clone(&state).stop();
-    Ok(())
+    let eng = engine_clone(&state);
+    super::blocking(move || {
+        eng.stop();
+        Ok(())
+    })
+    .await
 }
 
 /// 连续拖动进度条时仅执行最后一次 seek，丢弃已过期的解码跳过请求，防止堆积卡顿
-static SEEK_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 #[tauri::command]
 pub async fn seek(state: State<'_, AppState>, ms: u64) -> Result<(), String> {
-    let gen = SEEK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let eng = engine_clone(&state);
-    super::blocking(move || {
-        if SEEK_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
-            return Ok(());
-        }
-        eng.seek(ms)
-    })
-    .await
+    let ticket = eng.reserve_seek();
+    super::blocking(move || eng.seek(ms, ticket)).await
 }
 
 /// 实时调节引擎输出音量（纯原子写 + sink 增益更新，不锁 SQLite，供拖动滑块/长按快捷键高频节流调用）

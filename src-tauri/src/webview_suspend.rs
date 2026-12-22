@@ -18,6 +18,8 @@ static MAIN_REVEAL_WANTED: AtomicBool = AtomicBool::new(false);
 /// 本次显窗唤醒是否尚未补发 webview://resumed 与 resync_ui
 static MAIN_RESYNC_PENDING: AtomicBool = AtomicBool::new(false);
 /// 唤醒通知代次：防止多次快速唤醒叠加重复补发 webview://resumed
+// 在 JS 排空队列前，新按键不能绕过已排队的事件。
+pub(crate) static RESUMING: AtomicBool = AtomicBool::new(false);
 static WAKE_NOTIFY_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// 往挂起唤醒事件队列追加事件：同类型 `player://ended` 连续去重，总容量上限 32 条防堆积。
@@ -56,6 +58,8 @@ fn emit_resumed(app: &AppHandle, force_visible: bool) {
         "webview://resumed",
         serde_json::json!({
             "visible": visible,
+            "volume": app.state::<AppState>().engine.volume(),
+            "locked": app.state::<AppState>().dlyrics_locked.load(Ordering::SeqCst),
             "libraryRev": library_rev,
             "recentRev": recent_rev,
         }),
@@ -521,9 +525,11 @@ fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
     RESUSPEND_GEN.fetch_add(1, Ordering::SeqCst);
     {
         let st = app.state::<AppState>();
+        let _queue = st.pending_wake_events.lock();
         if !st.webview_suspended.swap(false, Ordering::SeqCst) && !notify {
             return;
         }
+        RESUMING.store(true, Ordering::SeqCst);
     }
     if let Some(win) = app.get_webview_window("main") {
         #[cfg(windows)]
@@ -553,22 +559,15 @@ fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
         let notify_gen = WAKE_NOTIFY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
         let app2 = app.clone();
         std::thread::spawn(move || {
-            // 首次短延迟通知前端恢复；若页面曾被换出磁盘导致 120ms 时 JS 尚未醒来，
-            // pending_wake_events 仍非空，550ms 自动重发一次确保确定性排空不丢事件。
-            std::thread::sleep(Duration::from_millis(120));
-            if WAKE_NOTIFY_GEN.load(Ordering::SeqCst) != notify_gen {
-                return;
-            }
-            emit_resumed(&app2, for_show);
-            std::thread::sleep(Duration::from_millis(430));
-            if WAKE_NOTIFY_GEN.load(Ordering::SeqCst) != notify_gen {
-                return;
-            }
-            let still_pending = app2
-                .try_state::<AppState>()
-                .map(|st| !st.pending_wake_events.lock().is_empty())
-                .unwrap_or(false);
-            if still_pending {
+            // 唤醒只发通知，原始事件始终由 JS 主动排空，慢机器也不会乱序直发。
+            for delay in [120, 430, 1000, 2000, 3000] {
+                std::thread::sleep(Duration::from_millis(delay));
+                if WAKE_NOTIFY_GEN.load(Ordering::SeqCst) != notify_gen {
+                    break;
+                }
+                if !RESUMING.load(Ordering::SeqCst) && delay != 120 {
+                    break;
+                }
                 emit_resumed(&app2, for_show);
             }
         });
@@ -603,8 +602,10 @@ pub(crate) fn emit_to_frontend(
     wake: bool,
 ) {
     let state = app.state::<AppState>();
+    let mut queue = state.pending_wake_events.lock();
     let suspended = state.webview_suspended.load(Ordering::SeqCst);
-    if !suspended {
+    if !suspended && !RESUMING.load(Ordering::SeqCst) && queue.is_empty() {
+        drop(queue);
         let _ = app.emit_to("main", event, payload);
         if wake {
             let hidden = app
@@ -620,29 +621,14 @@ pub(crate) fn emit_to_frontend(
     if !wake {
         return;
     }
-    enqueue_wake_event(
-        &mut state.pending_wake_events.lock(),
-        event.to_string(),
-        payload,
-    );
-    resume_main_webview(app, true);
-    let app2 = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(1500));
-        if let Some(st) = app2.try_state::<AppState>() {
-            let leftover: Vec<(String, serde_json::Value)> = {
-                let mut q = st.pending_wake_events.lock();
-                if q.is_empty() {
-                    return;
-                }
-                q.drain(..).collect()
-            };
-            for (ev, pl) in leftover {
-                let _ = app2.emit_to("main", &ev, pl);
-            }
-            schedule_resuspend(&app2);
-        }
-    });
+    let first = queue.is_empty();
+    enqueue_wake_event(&mut queue, event.to_string(), payload);
+    drop(queue);
+    if first || suspended {
+        // 包括托盘预唤醒（用户未松开按键）期间的第一条事件。
+        resume_main_webview(app, true);
+        schedule_resuspend(app);
+    }
 }
 
 #[cfg(test)]

@@ -379,26 +379,19 @@ impl<S: Source> Iterator for EqSource<S> {
 
     fn next(&mut self) -> Option<f32> {
         let speed = self.shared.speed();
-        let use_wsola = self.shared.is_pitch_preserve() && (speed - 1.0).abs() >= 0.005;
+        // 在帧边界切换，避免半帧错位导致进度增量被丢弃。
+        let use_wsola = if self.cur == 0 {
+            self.shared.is_pitch_preserve() && (speed - 1.0).abs() >= 0.005
+        } else {
+            self.wsola_was_active
+        };
         if !use_wsola && self.wsola_was_active {
-            // 从 WSOLA 切回 1.0x 直通：先排空已读入 WSOLA 预读区的少量样本，避免吃字跳音
-            if self.wsola.out_idx < self.wsola.out_buf.len() {
-                let s = self.wsola.out_buf[self.wsola.out_idx];
-                self.wsola.out_idx += 1;
-                let frame_done = self.wsola.out_idx % self.channels == 0;
-                return self.finish_sample(s, if frame_done { self.wsola.out_src_step } else { 0.0 });
+            if self.wsola.out_idx == self.wsola.out_buf.len() {
+                self.wsola.drain_unplayed();
             }
-            let start_s = self.wsola.in_start_frame * self.channels;
-            if start_s < self.wsola.in_buf.len() {
-                let s = self.wsola.in_buf[start_s];
-                // 逐样本排空时临时借用 out_buf 接管剩余尾缓冲并一次性 reset
-                let rest = self.wsola.in_buf[start_s + 1..].to_vec();
-                self.wsola.reset();
-                self.wsola.out_buf = rest;
-                self.wsola.out_idx = 0;
-                self.wsola.out_src_step = 1.0;
-                let frame_done = self.channels == 1;
-                return self.finish_sample(s, if frame_done { 1.0 } else { 0.0 });
+            if let Some(&s) = self.wsola.out_buf.get(self.wsola.out_idx) {
+                self.wsola.out_idx += 1;
+                return self.finish_sample(s, self.wsola.out_src_step);
             }
             self.wsola.reset();
             self.wsola_was_active = false;
@@ -544,6 +537,37 @@ mod tests {
     use rodio::{ChannelCount, SampleRate};
     use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::thread;
+
+    #[test]
+    fn speed_switch_mid_frame_keeps_clock_and_channels() {
+        let shared = Arc::new(EqShared::new([0.; 10], false));
+        shared.set_pitch_preserve(true);
+        let mut s = test_source([0.4, -0.2].repeat(48000), 2, 48000, &shared, false);
+        assert_eq!(s.next(), Some(0.4));
+        shared.set_speed(1.5);
+        assert_eq!(s.next(), Some(-0.2));
+        for _ in 0..12000 {
+            assert!(s.next().unwrap() > 0.);
+            assert!(s.next().unwrap() < 0.);
+        }
+        assert!(s.pos_ms.load(Ordering::Relaxed) > 300);
+    }
+
+    #[test]
+    fn leaving_wsola_does_not_replay_first_hop() {
+        let shared = Arc::new(EqShared::new([0.; 10], false));
+        shared.set_pitch_preserve(true);
+        shared.set_speed(1.5);
+        let samples: Vec<_> = (0..8000).map(|x| x as f32 / 10000.).collect();
+        let mut s = test_source(samples.clone(), 2, 48000, &shared, false);
+        for (i, sample) in samples.into_iter().enumerate() {
+            if i == 101 {
+                shared.set_speed(1.0);
+            }
+            assert_eq!(s.next(), Some(sample));
+        }
+        assert!(s.next().is_none());
+    }
 
     fn test_source(
         input: Vec<f32>,

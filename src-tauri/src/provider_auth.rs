@@ -101,6 +101,7 @@ pub(crate) fn kg_prepare(state: &AppState) -> (String, String) {
 // ---------- QQ 音乐会话与自动续期 ----------
 
 static SESSION_CACHE: Mutex<Option<QqSession>> = Mutex::new(None);
+static SESSION_WRITE: Mutex<()> = Mutex::new(());
 static REFRESH_LOCK: Mutex<()> = Mutex::new(());
 static PROACTIVE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static QQ_SESSION_GEN: AtomicU64 = AtomicU64::new(0);
@@ -114,6 +115,15 @@ fn not_logged_in_err() -> String {
 }
 
 pub(crate) fn load_qq_session(state: &AppState) -> Option<QqSession> {
+    session_snapshot(state).1
+}
+
+pub(crate) fn session_snapshot(state: &AppState) -> (u64, Option<QqSession>) {
+    let _write = SESSION_WRITE.lock().unwrap();
+    (QQ_SESSION_GEN.load(Ordering::SeqCst), load_locked(state))
+}
+
+fn load_locked(state: &AppState) -> Option<QqSession> {
     if let Some(cached) = SESSION_CACHE.lock().unwrap().clone() {
         if cached.is_valid() {
             return Some(cached);
@@ -201,6 +211,7 @@ pub(crate) fn save_qq_credential(
     };
 
     if let Some(s) = sess {
+        let _write = SESSION_WRITE.lock().unwrap();
         QQ_SESSION_GEN.fetch_add(1, Ordering::SeqCst);
         persist_qq_session(state, &s).map_err(|e| {
             crate::i18n::pick(
@@ -213,6 +224,25 @@ pub(crate) fn save_qq_credential(
 }
 
 pub(crate) fn clear_qq_session(app: Option<&AppHandle>, state: &AppState, emit_expired: bool) {
+    let _write = SESSION_WRITE.lock().unwrap();
+    clear_locked(app, state, emit_expired);
+}
+
+pub(crate) fn clear_qq_if_current(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    generation: u64,
+    emit: bool,
+) -> bool {
+    let _write = SESSION_WRITE.lock().unwrap();
+    if QQ_SESSION_GEN.load(Ordering::SeqCst) != generation {
+        return false;
+    }
+    clear_locked(app, state, emit);
+    true
+}
+
+fn clear_locked(app: Option<&AppHandle>, state: &AppState, emit_expired: bool) {
     QQ_SESSION_GEN.fetch_add(1, Ordering::SeqCst);
     *SESSION_CACHE.lock().unwrap() = None;
     crate::credentials::clear("qq_session");
@@ -238,7 +268,8 @@ pub(crate) fn refresh_qq_session_locked(
     clear_on_unrecoverable: bool,
 ) -> Result<QqSession, RefreshError> {
     let _guard = REFRESH_LOCK.lock().unwrap();
-    let Some(cur) = load_qq_session(state) else {
+    let (gen, cur) = session_snapshot(state);
+    let Some(cur) = cur else {
         return Err(RefreshError::MissingRefreshToken);
     };
     let now = crate::qq::now_secs();
@@ -247,12 +278,14 @@ pub(crate) fn refresh_qq_session_locked(
             return Ok(cur);
         }
     }
-    let gen = QQ_SESSION_GEN.load(Ordering::SeqCst);
-    match crate::qq::refresh_session(&cur) {
+    let result = crate::qq::refresh_session(&cur);
+    let _write = SESSION_WRITE.lock().unwrap();
+    if QQ_SESSION_GEN.load(Ordering::SeqCst) != gen {
+        return load_locked(state).ok_or(RefreshError::MissingRefreshToken);
+    }
+    match result {
         Ok(fresh) => {
-            if QQ_SESSION_GEN.load(Ordering::SeqCst) != gen {
-                return Err(RefreshError::MissingRefreshToken);
-            }
+            QQ_SESSION_GEN.fetch_add(1, Ordering::SeqCst);
             if let Err(e) = persist_qq_session(state, &fresh) {
                 eprintln!("[qq] 续期成功但保存凭据失败: {e}");
             } else {
@@ -271,7 +304,7 @@ pub(crate) fn refresh_qq_session_locked(
                 )
             {
                 eprintln!("[qq] 登录态已过期且无法自动续期（{err:?}），需重新扫码");
-                clear_qq_session(app, state, true);
+                clear_locked(app, state, true);
             } else {
                 eprintln!("[qq] 登录凭证续期未通过（保留本地凭据待下次重试）：{err:?}");
             }

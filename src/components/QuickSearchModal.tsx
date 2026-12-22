@@ -118,6 +118,9 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
         durMs: 0,
       }));
   }, [playlists, query, tr]);
+  useEffect(() => {
+    if (tab === "playlists" && !playlistMatches.length) setTab("all");
+  }, [tab, playlistMatches.length]);
 
   // 在线多源并行检索（280ms 防抖 + 代次防竞态）
   useEffect(() => {
@@ -346,6 +349,7 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
 
   return createPortal(
     <div
+      data-modal-layer
       className="fixed inset-0 z-[90] flex items-start justify-center pt-[11vh] px-4 bg-black/50 backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -392,7 +396,7 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
           {query && (
             <button
               type="button"
-              onClick={() => setQuery("")}
+              onClick={() => { setQuery(""); inputRef.current?.focus(); }}
               className="btn-ghost w-7 h-7 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)]"
               title={tr("清空", "Clear")}
             >

@@ -658,7 +658,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
             {!showGrid && batchMode && (
               <LibraryBatchBar
                 mode={mode}
-                selectedCount={sel.size}
+                selectedCount={selectedBatch.length}
                 totalBatchCount={batchRows.length}
                 selectedBatch={selectedBatch}
                 selectedLocalTracks={selectedLocalTracks}
@@ -692,7 +692,7 @@ export default function LibraryView({ mode, folderKey }: { mode: LibraryMode; fo
                 dragSortable={manualActive && !batchMode}
                 onDragReorder={manualActive ? onDragReorder : undefined}
                 selection={{ active: batchMode, keys: sel, onToggle: toggleSelKey }}
-                onMetaClick={(field, text) => openDetailPage(field, text)}
+                onMetaClick={openDetailPage}
                 onPlayMerged={
                   mergedEntries.length ? (idx) => playEntries(mergedEntries, idx) : undefined
                 }

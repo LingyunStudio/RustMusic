@@ -28,9 +28,9 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) {
 /// 由各平台歌词命令与 `monitor` 预载共同调用，防止读写命名空间错位。
 pub fn online_lyrics_cache_kind(kind: &str) -> &str {
     match kind {
-        "qq" => "qq3",
-        "netease" => "netease2",
-        "kugou" => "kugou2",
+        "qq" => "qq4",
+        "netease" => "netease3",
+        "kugou" => "kugou3",
         other => other,
     }
 }
@@ -54,7 +54,7 @@ pub fn set_lyrics_cache(conn: &Connection, kind: &str, rid: &str, payload: &str)
     // 按 rowid 升序淘汰（首插顺序，已缓存的重复写入不重置热度，近似 LRU）
     let _ = conn.execute(
         "DELETE FROM lyrics_cache WHERE rowid IN (
-           SELECT rowid FROM lyrics_cache ORDER BY rowid DESC LIMIT -1 OFFSET 2000
+           SELECT rowid FROM lyrics_cache WHERE kind != 'local_manual' ORDER BY rowid DESC LIMIT -1 OFFSET 2000
          )",
         [],
     );
@@ -89,4 +89,20 @@ pub fn get_track_lyric_info(
         },
     )
     .ok()
+}
+#[test]
+fn manual_lyrics_survive_automatic_eviction() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(super::SCHEMA).unwrap();
+    super::migrate(&db);
+    set_lyrics_cache(&db, "local_manual", "saved", "mine");
+    for id in 0..=2000 {
+        set_lyrics_cache(&db, "auto", &id.to_string(), "auto");
+    }
+    assert_eq!(
+        get_lyrics_cache(&db, "local_manual", "saved").as_deref(),
+        Some("mine")
+    );
+    assert_eq!(get_lyrics_cache(&db, "auto", "0"), None);
+    assert!(get_lyrics_cache(&db, "auto", "1").is_some());
 }

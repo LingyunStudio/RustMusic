@@ -1,6 +1,5 @@
 //! 下载音频文件的元数据、内嵌封面与内嵌歌词标签写入。
 
-use std::io::Read;
 
 /// 给下载的音频写标签（标题/艺术家/专辑/封面/歌词）
 pub(super) fn write_tags(
@@ -8,6 +7,7 @@ pub(super) fn write_tags(
     title: &str,
     artist: &str,
     album: &str,
+    raw_cover: &str,
     cover_url: &str,
     lyrics: Option<&str>,
 ) {
@@ -36,39 +36,16 @@ pub(super) fn write_tags(
                 tag.insert_text(lofty::tag::ItemKey::Lyrics, lrc.to_string());
             }
             if !cover_url.is_empty() {
-                let cover_res = if cover_url.contains("/rest/getCoverArt") {
-                    crate::net::call_direct_then_proxy(
-                        cover_url,
-                        std::time::Duration::from_secs(15),
-                        |agent| {
-                            agent
-                                .get(cover_url)
-                                .set("User-Agent", "Mozilla/5.0")
-                                .timeout(std::time::Duration::from_secs(15))
-                                .call()
-                        },
-                    )
-                } else {
-                    crate::net::shared_agent()
-                        .get(cover_url)
-                        .set("User-Agent", "Mozilla/5.0")
-                        .timeout(std::time::Duration::from_secs(15))
-                        .call()
-                };
-                if let Ok(resp) = cover_res {
-                    let mut data = Vec::new();
-                    if resp
-                        .into_reader()
-                        .take(8 * 1024 * 1024)
-                        .read_to_end(&mut data)
-                        .is_ok()
-                        && !data.is_empty()
-                    {
-                        let mime = if cover_url.contains(".png") {
-                            lofty::picture::MimeType::Png
-                        } else {
-                            lofty::picture::MimeType::Jpeg
-                        };
+                if let Ok(data) = crate::cover::fetch_remote_cover_bytes(
+                    raw_cover,
+                    cover_url,
+                    8 * 1024 * 1024,
+                    "Mozilla/5.0",
+                ) {
+                    if image::load_from_memory(&data).is_ok() {
+                        let format = image::guess_format(&data).map_err(|e| e.to_string())?;
+                        let mime = lofty::picture::MimeType::from_str(format.to_mime_type());
+                        tag.remove_picture_type(lofty::picture::PictureType::CoverFront);
                         let pic = lofty::picture::Picture::new_unchecked(
                             lofty::picture::PictureType::CoverFront,
                             Some(mime),

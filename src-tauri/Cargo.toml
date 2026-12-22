@@ -68,8 +68,7 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Di
 # 任务栏歌词 D2D 绘制原点（Vector2）；windows 传递依赖，显式声明以便直接使用
 windows-numerics = "0.2"
 # WASAPI 独占输出与 win 错误类型（仅 Windows）
-wasapi = "0.14"
-windows51 = { package = "windows", version = "0.51", default-features = false }
+wasapi = "0.28"
 keyring = { version = "~3.6", default-features = false, features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

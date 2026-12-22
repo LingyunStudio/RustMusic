@@ -395,6 +395,8 @@ mod imp {
     }
 
     pub fn update(app: &AppHandle, cfg: GlobalHotkeysConfig) -> GlobalHotkeysStatus {
+        static SAVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = SAVE.lock().unwrap_or_else(|e| e.into_inner());
         {
             let st = app.state::<AppState>();
             let conn = st.db.lock();

@@ -283,7 +283,12 @@ fn cover_uri(p: &str, app: &AppHandle, refresh: Sender<SmtcMsg>) -> Option<Strin
 /// 不编码会让 SMTC 的 URI 解析直接失败）
 fn file_uri(p: &str) -> String {
     let norm = p.replace('\\', "/");
-    format!("file:///{}", utf8_percent_encode(&norm, FRAGMENT))
+    let prefix = if norm.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    };
+    format!("{prefix}{}", utf8_percent_encode(&norm, FRAGMENT))
 }
 
 const FRAGMENT: &AsciiSet = &CONTROLS

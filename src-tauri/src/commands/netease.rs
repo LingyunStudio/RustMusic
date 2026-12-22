@@ -243,7 +243,7 @@ pub async fn netease_like(state: State<'_, AppState>, id: i64, like: bool) -> Re
 #[tauri::command]
 pub async fn netease_lyric(state: State<'_, AppState>, id: i64) -> Result<LyricsPayload, String> {
     let music_u = netease_cookie(&state);
-    // 歌词近乎静态（含逐字/ytlrc 翻译）：使用 "netease2" 命名空间自动刷新旧版失配译文缓存
+    // 歌词近乎静态（含逐字/ytlrc 翻译）：使用 "netease3" 命名空间自动刷新旧版失配译文缓存
     let cache_kind = db::online_lyrics_cache_kind("netease");
     let cached = {
         let conn = state.db.lock();
@@ -258,7 +258,7 @@ pub async fn netease_lyric(state: State<'_, AppState>, id: i64) -> Result<Lyrics
     // 翻译（tlyric）按时间就近合并进行，两种路径都带
     let payload = super::blocking(move || -> Result<LyricsPayload, String> {
         if let Ok(Some(t)) = crate::netease::lyric_yrc(id, music_u.as_deref()) {
-            let mut p = lyrics::parse(&t.lrc);
+            let mut p = lyrics::parse_online(&t.lrc);
             if p.synced {
                 if let Some(tr) = &t.trans {
                     lyrics::attach_translations(&mut p, tr);
@@ -273,7 +273,7 @@ pub async fn netease_lyric(state: State<'_, AppState>, id: i64) -> Result<Lyrics
         let Some(t) = t else {
             return Ok(LyricsPayload::new(false, vec![]));
         };
-        let mut p = lyrics::parse(&t.lrc);
+        let mut p = lyrics::parse_online(&t.lrc);
         if let Some(tr) = &t.trans {
             lyrics::attach_translations(&mut p, tr);
         }

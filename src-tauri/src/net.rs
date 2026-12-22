@@ -152,6 +152,16 @@ fn invalidate_proxy_cache() {
     *PROXY_AGENT_CACHE.write() = None;
 }
 
+/// 已配置的 Navidrome 封面允许代理回退，内网地址保持直连且不跟随重定向。
+pub(crate) fn navidrome_cover_proxy(url: &str) -> Option<ureq::Agent> {
+    let host = extract_host(url);
+    if host.is_empty() || is_local_host(&host) {
+        return None;
+    }
+    let proxy = ureq::Proxy::new(detect_system_proxy_url()?).ok()?;
+    Some(ureq::AgentBuilder::new().proxy(proxy).redirects(0).build())
+}
+
 fn proxy_agent_for(proxy_url: &str) -> Option<ureq::Agent> {
     if let Some((ref cached_url, ref agent)) = *PROXY_AGENT_CACHE.read() {
         if cached_url == proxy_url {

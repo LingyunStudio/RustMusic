@@ -287,8 +287,28 @@ export function peekNextIdx(
   return null;
 }
 
+const expanding = new WeakSet<NonNullable<Store["queueExtender"]>>();
+
+export function maybeExtendQueue(set: (patch: Partial<Store>) => void, get: () => Store) {
+  const { queue, qIndex, queueExtender: extend, failStreak } = get();
+  if (!extend || expanding.has(extend) || failStreak || !queue.length || qIndex !== queue.length - 1) return;
+  const tail = queue[qIndex];
+  expanding.add(extend);
+  void extend().then(items => {
+    const now = get();
+    if (now.queueExtender !== extend || now.queue[now.queue.length - 1] !== tail) return;
+    if (!items?.length) {
+      set({ queueExtender: null });
+      return;
+    }
+    set({ queue: [...now.queue, ...items] });
+    now.toast(tr(`已自动加载下一页，队列追加 ${items.length} 首`, `Loaded ${items.length} more tracks`), "info");
+  }).catch(() => {}).finally(() => expanding.delete(extend));
+}
+
 /** 手动切歌与后端无缝续播必须一致地消费插队项和维护随机历史。 */
 export function advanceQueue(s: Store, idx: number) {
+  if (idx === s.qIndex) return { qIndex: idx, upNextCount: s.upNextCount, shuffleOrder: s.shuffleOrder, history: s.history };
   let nextUpNext = s.upNextCount;
   if (nextUpNext > 0 && idx > s.qIndex && idx <= s.qIndex + nextUpNext) {
     nextUpNext = Math.max(0, nextUpNext - (idx - s.qIndex));

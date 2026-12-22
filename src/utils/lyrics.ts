@@ -8,7 +8,7 @@ export function findActiveLyricIndex(lines: readonly LyricLine[], lyricPosMs: nu
   let idx = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if ((lines[mid].timeMs ?? 0) <= lyricPosMs) {
+    if ((lines[mid].timeMs ?? Infinity) <= lyricPosMs) {
       idx = mid;
       lo = mid + 1;
     } else {
@@ -125,7 +125,7 @@ export function lyricLineProgress(
   lineEnd: number
 ): number {
   const start = line.timeMs ?? 0;
-  const end = Math.max(start + 400, lineEnd);
+  const end = Math.max(start + 400, lineEnd, line.words?.[line.words.length - 1]?.endMs ?? 0);
   if (end <= start) return 0;
   const pos = Math.min(end, Math.max(start, posIn));
 

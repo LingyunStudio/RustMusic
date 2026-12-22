@@ -149,7 +149,7 @@ export default function ArtistAlbumView({
     return () => {
       dead = true;
     };
-  }, [name]);
+  }, [name, detailSource]);
 
   // 整页可播序列：本地在前、在线在后
   const allEntries: PlaylistEntryMeta[] = useMemo(
@@ -257,7 +257,7 @@ export default function ArtistAlbumView({
           tracks={localMatches}
           inCard
           onlineEntries={onlineEntries}
-          onMetaClick={(field, text) => openDetailPage(field, text)}
+          onMetaClick={openDetailPage}
           onDeleteTrack={(t) => setDeleteTarget(t)}
           emptyHint={
             kind === "artist"

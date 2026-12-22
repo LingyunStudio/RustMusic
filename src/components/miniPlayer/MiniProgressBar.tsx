@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import { useStore } from "../../store";
 import { fmtTime } from "../../utils";
@@ -24,6 +24,9 @@ export function MiniProgressBar({
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const [hovered, setHovered] = useState(false);
   const scrubRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (scrubRef.current != null) setScrubbing(false);
+  }, [setScrubbing]);
   const barRef = useRef<HTMLDivElement>(null);
 
   const getRatio = (clientX: number) => {
@@ -82,6 +85,7 @@ export function MiniProgressBar({
   return (
     <div
       ref={barRef}
+      onDoubleClick={e => e.stopPropagation()}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

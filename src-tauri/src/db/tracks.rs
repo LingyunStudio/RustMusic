@@ -1,5 +1,13 @@
 //! 本地监控目录与本地曲目表读写。
 
+fn path_key(path: &str) -> String {
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.to_owned()
+    }
+}
+
 use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -73,11 +81,11 @@ pub fn remove_folder(conn: &Connection, id: i64) {
     if let Some(p) = path {
         // 软删除该文件夹下的全部曲目（missing=1）：
         // 记录保留（喜欢/最近播放仍显示），文件夹重新添加后扫描复活。
-        // 前缀匹配在 Rust 侧按小写比较：SQLite substr 按字符数取子串，
+        // 仅在 Windows 上按小写比较路径。
         // 跨平台目录前缀匹配：使用当前平台分隔符且不重复追加（兼容 Linux/macOS 的 `/`
         // 以及 Windows 盘符根 `D:\`）
         let sep = std::path::MAIN_SEPARATOR;
-        let pl = p.to_lowercase();
+        let pl = path_key(&p);
         let pref = if pl.ends_with('/') || pl.ends_with('\\') {
             pl.clone()
         } else {
@@ -94,7 +102,7 @@ pub fn remove_folder(conn: &Connection, id: i64) {
         let hit: Vec<String> = paths
             .into_iter()
             .filter(|x| {
-                let l = x.to_lowercase();
+                let l = path_key(x);
                 l == pl || l.starts_with(&pref)
             })
             .collect();
@@ -191,7 +199,7 @@ pub fn delete_missing(conn: &Connection, seen: &HashSet<String>, folder_prefixes
     let prefixes: Vec<String> = folder_prefixes
         .iter()
         .map(|p| {
-            let l = p.to_lowercase();
+            let l = path_key(p);
             if l.ends_with('/') || l.ends_with('\\') {
                 l
             } else {
@@ -215,7 +223,7 @@ pub fn delete_missing(conn: &Connection, seen: &HashSet<String>, folder_prefixes
     let mut to_stale: Vec<String> = Vec::new();
     let mut to_revive: Vec<String> = Vec::new();
     for (p, missing) in all {
-        let lower = p.to_lowercase();
+        let lower = path_key(&p);
         let in_scope = prefixes.iter().any(|pre| lower.starts_with(pre.as_str()));
         if !in_scope {
             continue; // 监控范围之外：扫描无权判定

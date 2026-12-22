@@ -205,7 +205,7 @@ pub async fn kugou_lyric(
     state: State<'_, AppState>,
     hash: String,
 ) -> Result<LyricsPayload, String> {
-    // 歌词近乎静态（含逐字 + KRC 官方译文）：使用 "kugou2" 命名空间自动刷新旧版无译文缓存
+    // 歌词近乎静态（含逐字 + KRC 官方译文）：使用 "kugou3" 命名空间自动刷新旧版无译文缓存
     let cache_kind = db::online_lyrics_cache_kind("kugou");
     let cached = {
         let conn = state.db.lock();
@@ -227,7 +227,7 @@ pub async fn kugou_lyric(
     if kl.lrc.is_empty() {
         return Ok(LyricsPayload::new(false, vec![]));
     }
-    let mut p = lyrics::parse(&kl.lrc);
+    let mut p = lyrics::parse_online(&kl.lrc);
     if let Some(trans_lines) = &kl.trans_lines {
         lyrics::attach_translation_lines(&mut p, trans_lines);
     }

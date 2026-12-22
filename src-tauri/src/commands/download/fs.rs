@@ -32,7 +32,7 @@ pub(super) fn sanitize_filename(s: &str) -> String {
 
 fn is_windows_reserved_name(name: &str) -> bool {
     let upper = name.trim().to_ascii_uppercase();
-    let stem = upper.split('.').next().unwrap_or(&upper);
+    let stem = upper.split('.').next().unwrap_or(&upper).trim_end();
     matches!(
         stem,
         "CON"
@@ -82,7 +82,8 @@ pub(super) fn validate_sub_dir(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed == "."
-        || trimmed == ".."
+        || trimmed.ends_with('.')
+        || trimmed.contains(['<', '>', '"', '|', '?', '*'])
         || trimmed.contains('/')
         || trimmed.contains('\\')
         || trimmed.contains(':')
@@ -218,5 +219,7 @@ mod tests {
         assert!(validate_sub_dir("a\\b").is_err());
         assert!(validate_sub_dir("C:foo").is_err());
         assert!(validate_sub_dir("NUL").is_err());
+        assert!(validate_sub_dir("...").is_err());
+        assert!(validate_sub_dir("CON .txt").is_err());
     }
 }

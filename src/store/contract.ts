@@ -105,6 +105,7 @@ export interface Store {
   // 网易云在线曲库
   neteaseResults: NeteaseTrack[];
   neteaseTotal: number;
+  neteaseReqCount: number;
   neteaseSearching: boolean;
   neteaseSearched: boolean;
   neteaseLoggedIn: boolean;
@@ -254,7 +255,7 @@ export interface Store {
   playQq(list: QqSong[], idx: number): void;
   playKugou(list: KgSong[], idx: number): void;
   playEntries(entries: PlaylistEntryMeta[], idx: number): void;
-  playQueueIndex(i: number): void;
+  playQueueIndex(i: number, resume?: boolean): void;
   /** 队列自动续页：列表视图注册"加载下一页并返回新增队列项"的回调；
       播到队列最后一条时 store 自动触发并追加（无更多/上下文失效返回 null） */
   setQueueExtender(fn: (() => Promise<QueueItem[] | null>) | null): void;

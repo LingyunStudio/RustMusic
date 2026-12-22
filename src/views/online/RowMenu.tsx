@@ -1,5 +1,6 @@
 //! 在线曲目右键菜单（Portal 到 body）。
 import { useEffect } from "react";
+import { MenuSurface } from "../../components/MenuSurface";
 import { createPortal } from "react-dom";
 import { Heart, Play } from "lucide-react";
 import { useStore } from "../../store";
@@ -19,6 +20,7 @@ export function RowMenu({
   onAddToPlaylist: (row: OnlineRow) => void;
 }) {
   const { tr } = useI18n();
+  const liked = useStore(s => !!s.savedOnline[`${menu.row.kind}-${menu.row.id}`]);
   const toggleLikeOnline = useStore((s) => s.toggleLikeOnline);
   const downloadOnline = useStore((s) => s.downloadOnline);
   const uiTheme = useStore((s) => s.uiTheme);
@@ -35,7 +37,7 @@ export function RowMenu({
   }, [onClose]);
 
   return createPortal(
-    <div
+    <MenuSurface
       className={`fixed z-[75] w-[215px] glass-strong p-1.5 shadow-2xl anim-menu ${
         isLiquid ? "!rounded-2xl" : "rounded-xl"
       }`}
@@ -44,7 +46,7 @@ export function RowMenu({
         return { left: p.x, top: p.y };
       })()}
       onMouseDown={(e) => e.stopPropagation()}
-      onMouseLeave={onClose}
+      onDismiss={onClose}
     >
       {[
         { label: tr("播放", "Play"), action: "play" as const },
@@ -89,7 +91,7 @@ export function RowMenu({
           onClose();
         }}
       >
-        <Heart size={13} /> {tr("收藏到“我喜欢”", "Add to Favorites")}
+        <Heart size={13} /> {liked ? tr("取消喜欢", "Remove Favorite") : tr("收藏到“我喜欢”", "Add to Favorites")}
       </button>
       <button
         className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
@@ -109,7 +111,7 @@ export function RowMenu({
       >
         <Play size={13} /> {tr("下载到本地", "Download to Library")}
       </button>
-    </div>,
+    </MenuSurface>,
     document.body
   );
 }

@@ -111,7 +111,13 @@ export function createAudioActions(set: SetFn, get: GetFn): Pick<Store, AudioAct
       }
       api.sleepTimerSet(0).catch(() => {});
       // 快照当前剩余待播曲数作为目标（而非整队长度），避免中间开启时多播一整圈
-      const rem = Math.max(1, get().queue.length - Math.max(0, get().qIndex));
+      const s = get();
+      const order = s.shuffle && s.shuffleOrder.length === s.queue.length
+        ? s.shuffleOrder : s.queue.map((_, i) => i);
+      const rem = Math.max(1, order.slice(Math.max(0, order.indexOf(s.qIndex))).filter(i => {
+        const q = s.queue[i];
+        return i === s.qIndex || (q && s.unavailable[`${q.kind}:${q.id}`] == null);
+      }).length);
       sleepQueueTarget = get().queue.length > 0 ? rem : 0;
       sleepQueueCount = 0;
       set({ sleepStopAfterTrack: false, sleepStopAfterQueue: true, sleepAt: null });

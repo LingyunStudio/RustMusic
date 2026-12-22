@@ -19,8 +19,10 @@ use crate::wasapi_out;
 #[cfg(windows)]
 fn wasapi_name_map() -> HashMap<String, String> {
     let mut m = HashMap::new();
-    let _ = wasapi::initialize_mta();
-    let Ok(coll) = wasapi::DeviceCollection::new(&wasapi::Direction::Render) else {
+    let _com = wasapi_out::ComGuard::new();
+    let Ok(coll) = wasapi::DeviceEnumerator::new()
+        .and_then(|e| e.get_device_collection(wasapi::Direction::Render))
+    else {
         return m;
     };
     for dev in coll.into_iter().flatten() {
@@ -64,8 +66,9 @@ fn device_matches(dev: &rodio::cpal::Device, names: &HashMap<String, String>, pr
 /// 系统默认输出设备的展示名（WASAPI 全名优先，cpal 短名兜底）
 #[cfg(windows)]
 pub(crate) fn default_device_display_name() -> String {
-    let _ = wasapi::initialize_mta();
-    let full = wasapi::get_default_device(&wasapi::Direction::Render)
+    let _com = wasapi_out::ComGuard::new();
+    let full = wasapi::DeviceEnumerator::new()
+        .and_then(|e| e.get_default_device(wasapi::Direction::Render))
         .ok()
         .and_then(|d| d.get_friendlyname().ok())
         .filter(|n| !n.is_empty());
@@ -300,24 +303,43 @@ impl Engine {
         let _tx = self.transition_mu.lock();
         let _busy = BusyGuard::new(&self.rebuilding);
         // 独占模式：按新设备重建独占会话
-        if self.excl_active() {
+        let switching_exclusive = self.excl_active();
+        if switching_exclusive {
+            self.cancel_stream_readers();
+            let previous = self.device_preference();
             self.set_device_preference(name);
             let info = self.current.read().clone().ok_or_else(|| {
                 crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
             })?;
             let pos = self.pos_ms.load(Ordering::Relaxed);
             let was_paused = self.user_paused.load(Ordering::Relaxed);
-            return self.rebuild_exclusive_at(&info, pos, was_paused);
+            match self.rebuild_exclusive_at(&info, pos, was_paused) {
+                Ok(()) => return Ok(()),
+                Err(reason) => {
+                    use tauri::Emitter;
+                    self.set_device_preference(previous.as_deref());
+                    let _ = self.app.emit(
+                        "player://exclusive-fallback",
+                        serde_json::json!({ "reason": reason }),
+                    );
+                    self.ensure_shared_output();
+                }
+            }
         }
         let info = self.current.read().clone();
         let pos = self.pos_ms.load(Ordering::Relaxed);
         let was_paused = self.user_paused.load(Ordering::Relaxed);
         let was_stopped = self.stopped.load(Ordering::Relaxed);
-        let was_empty = self.sink.read().empty();
+        let was_empty = !switching_exclusive && self.sink.read().empty();
         let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
         let varispeed = self.effective_varispeed();
 
-        let (sink, latency_ms) = self.out.open(name, true)?;
+        let (sink, latency_ms) = self.out.open(name, true).inspect_err(|_| {
+            if switching_exclusive {
+                self.stopped.store(true, Ordering::Release);
+                self.emit_state(false);
+            }
+        })?;
         {
             let mut old_sink = self.sink.write();
             old_sink.stop();
@@ -330,7 +352,7 @@ impl Engine {
         if let Some(info) = info {
             if !was_stopped && !was_empty && !info.path.is_empty() {
                 match self.open_current_source(&info.path, pos) {
-                    Ok(src) => {
+                    Ok((src, pos)) => {
                         let wrapped = self.wrap_source(src, &info, pos);
                         let sink = self.sink.read();
                         sink.clear();
@@ -345,7 +367,9 @@ impl Engine {
                         self.stopped.store(false, Ordering::Relaxed);
                     }
                     Err(e) => {
-                        eprintln!("[engine] 切换设备后重开音频失败: {e}");
+                        self.stopped.store(true, Ordering::Release);
+                        self.emit_state(false);
+                        return Err(e);
                     }
                 }
             }

@@ -378,11 +378,13 @@ html[data-ui="standard"] .skin-picker-fixed {
 }
 
 /* ---------- 皮肤文字色系覆盖（内置皮肤与自定义图片共用，仅调文字不改主题明暗） ---------- */
+html[data-ui="standard"][data-skin="on"][data-skin-key="custom"][data-skin-tone="dark"]:not([data-custom-text]),
 html[data-ui="standard"][data-skin="on"][data-custom-text="light"] {
   --ink: #ffffff;
   --ink-2: rgba(255, 255, 255, 0.88);
   --ink-3: rgba(255, 255, 255, 0.68);
 }
+html[data-ui="standard"][data-skin="on"][data-skin-key="custom"][data-skin-tone="light"]:not([data-custom-text]),
 html[data-ui="standard"][data-skin="on"][data-custom-text="dark"] {
   --ink: #1a202c;
   --ink-2: rgba(26, 32, 44, 0.86);

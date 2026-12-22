@@ -392,7 +392,7 @@ export default function VUMeter({ playing }: VUMeterProps) {
     };
     wakeRef.current = wake;
     const onVis = () => {
-      if (!document.hidden && playingRef.current) wake();
+      if (!document.hidden) wake();
     };
     document.addEventListener("visibilitychange", onVis);
     wake();

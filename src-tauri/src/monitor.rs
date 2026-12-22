@@ -48,6 +48,7 @@ pub(crate) fn device_watcher(app: AppHandle) {
 pub(crate) fn monitor(app: AppHandle) {
     let eng = app.state::<AppState>().engine.clone();
     let mut was_active = false;
+    let mut last_dlyrics_pos = None;
     let mut last_dlyrics_playing = false;
     let mut last_pos_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let mut last_dlyrics_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
@@ -72,7 +73,7 @@ pub(crate) fn monitor(app: AppHandle) {
                     .is_ok()
             {
                 eng.stop();
-                emit_to_frontend(&app, "player://sleep-ended", serde_json::json!({}), false);
+                emit_to_frontend(&app, "player://sleep-ended", serde_json::json!({}), true);
             }
         }
 
@@ -101,8 +102,11 @@ pub(crate) fn monitor(app: AppHandle) {
             .unwrap_or(false);
         if dlyrics_visible
             && (playing != last_dlyrics_playing
-                || (playing && last_dlyrics_emit.elapsed() >= std::time::Duration::from_millis(250)))
+                || (!playing && Some(played_pos) != last_dlyrics_pos)
+                || (playing
+                    && last_dlyrics_emit.elapsed() >= std::time::Duration::from_millis(250)))
         {
+            last_dlyrics_pos = Some(played_pos);
             last_dlyrics_emit = std::time::Instant::now();
             last_dlyrics_playing = playing;
             let _ = app.emit_to(
@@ -116,6 +120,7 @@ pub(crate) fn monitor(app: AppHandle) {
                 }),
             );
         } else if !dlyrics_visible {
+            last_dlyrics_pos = None;
             last_dlyrics_playing = playing;
         }
 
@@ -209,10 +214,24 @@ pub(crate) fn monitor(app: AppHandle) {
                             None
                         };
                         if let Some(ref lp) = loaded_lyrics {
+                            let offset = app
+                                .state::<AppState>()
+                                .dlyrics_state
+                                .lock()
+                                .get("lyricOffsetMs")
+                                .and_then(|v| v.as_i64())
+                                .unwrap_or_default();
                             let tb_lines: Vec<(u64, String)> = lp
                                 .lines
                                 .iter()
-                                .filter_map(|l| l.time_ms.map(|ms| (ms, l.text.clone())))
+                                .filter_map(|l| {
+                                    l.time_ms.map(|ms| {
+                                        (
+                                            ms.saturating_add_signed(offset.saturating_neg()),
+                                            l.text.clone(),
+                                        )
+                                    })
+                                })
                                 .collect();
                             crate::taskbar_lyric::set_lines(tb_lines);
                         } else {
@@ -226,9 +245,18 @@ pub(crate) fn monitor(app: AppHandle) {
                                 *guard = serde_json::json!({});
                             }
                             if let Some(obj) = guard.as_object_mut() {
+                                obj.insert("pos".into(), serde_json::json!(eng.played_pos_ms()));
+                                obj.insert(
+                                    "dur".into(),
+                                    serde_json::json!(eng.dur_ms.load(Ordering::Relaxed)),
+                                );
+                                obj.insert(
+                                    "playing".into(),
+                                    serde_json::json!(!eng.user_paused.load(Ordering::Relaxed)),
+                                );
+                                obj.insert("speed".into(), serde_json::json!(eng.speed()));
                                 obj.insert("title".into(), serde_json::json!(preload_title));
                                 obj.insert("artist".into(), serde_json::json!(preload_artist));
-                                obj.insert("lyricOffsetMs".into(), serde_json::json!(0));
                                 if let Some(ref lp) = loaded_lyrics {
                                     obj.insert("synced".into(), serde_json::json!(lp.synced));
                                     obj.insert(

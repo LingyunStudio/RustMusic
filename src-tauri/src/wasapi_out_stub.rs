@@ -42,6 +42,7 @@ pub struct ExclusiveParams {
 pub fn spawn_exclusive_session<S>(
     _src: S,
     _params: ExclusiveParams,
+    _initial_paused: bool,
 ) -> Result<(ExclusiveCtl, mpsc::Receiver<Result<(), String>>), String>
 where
     S: Source + Send + 'static,

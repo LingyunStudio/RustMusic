@@ -25,6 +25,7 @@ pub struct SymphoniaSource {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track_id: u32,
+    pending_packet: Option<symphonia::core::formats::Packet>,
     /// 包时间基（seek 跳包用）
     time_base: Option<symphonia::core::units::TimeBase>,
     /// 已解码待取的交错样本（持久缓冲，容量只增不减）
@@ -64,15 +65,24 @@ impl SymphoniaSource {
         })?;
         let src = Self::open_source(Box::new(file), &ext, skip_ms, true)?;
         if skip_ms > 0 && src.eos && src.frames_out > 0 && src.sample_rate > 0 {
-            let last_ms = src.frames_out.saturating_mul(1000) / src.sample_rate as u64;
+            let last_frame = src
+                .total_frames
+                .filter(|n| *n > 0)
+                .unwrap_or(src.frames_out);
+            let last_ms = last_frame.saturating_mul(1000) / src.sample_rate as u64;
             let fallback_ms = last_ms.saturating_sub(1500);
             if fallback_ms < skip_ms {
                 if let Ok(f2) = File::open(path) {
                     if let Ok(src2) = Self::open_source(Box::new(f2), &ext, fallback_ms, true) {
-                        return Ok(src2);
+                        if !src2.buf.is_empty() {
+                            return Ok(src2);
+                        }
                     }
                 }
             }
+        }
+        if src.eos && src.buf.is_empty() {
+            return Err(crate::i18n::pick("没有有效音频帧", "No valid audio frames").into());
         }
         Ok(src)
     }
@@ -88,25 +98,27 @@ impl SymphoniaSource {
         shared: std::sync::Arc<crate::streaming::StreamingDownload>,
         skip_ms: u64,
     ) -> Result<Self, String> {
-        let unseekable = crate::streaming::StreamingFile::open_unseekable(std::sync::Arc::clone(
-            &shared,
-        ))
-        .map_err(|e| {
-            crate::i18n::pick(
-                format!("打开下载缓存失败: {e}"),
-                format!("Failed to open download cache: {e}"),
-            )
-        })?;
-        match Self::open_source(Box::new(unseekable), "", skip_ms, false) {
-            Ok(src) => Ok(src),
-            Err(_) => {
-                // 回退：例如 moov 在尾部的非 faststart m4a，允许 seek 等待文件尾部 moov
-                let seekable = crate::streaming::StreamingFile::open(shared).map_err(|e| {
+        let generation = shared.reader_generation();
+        let unseekable =
+            crate::streaming::StreamingFile::open_generation(shared.clone(), false, generation)
+                .map_err(|e| {
                     crate::i18n::pick(
                         format!("打开下载缓存失败: {e}"),
                         format!("Failed to open download cache: {e}"),
                     )
                 })?;
+        match Self::open_source(Box::new(unseekable), "", skip_ms, false) {
+            Ok(src) => Ok(src),
+            Err(_) => {
+                // 回退：例如 moov 在尾部的非 faststart m4a，允许 seek 等待文件尾部 moov
+                let seekable =
+                    crate::streaming::StreamingFile::open_generation(shared, true, generation)
+                        .map_err(|e| {
+                            crate::i18n::pick(
+                                format!("打开下载缓存失败: {e}"),
+                                format!("Failed to open download cache: {e}"),
+                            )
+                        })?;
                 Self::open_source(Box::new(seekable), "", skip_ms, true)
             }
         }
@@ -178,6 +190,7 @@ impl SymphoniaSource {
             format,
             decoder,
             track_id,
+            pending_packet: None,
             time_base,
             buf: Vec::new(),
             idx: 0,
@@ -193,6 +206,7 @@ impl SymphoniaSource {
         };
         // seek：可寻址文件优先走容器索引 O(1) 瞬时跳转（MP4 stts/stco），
         // 非寻址增量流（如边下边播 fMP4）或索引跳转失败时回退按包时间戳跳过（纯 demux，不解码）
+        let mut packet_start = None;
         if skip_ms > 0 {
             let mut seek_done = false;
             if can_seek {
@@ -205,6 +219,7 @@ impl SymphoniaSource {
                     },
                 ) {
                     src.decoder.reset();
+                    packet_start = Some(seeked.actual_ts);
                     let actual_ms = src
                         .time_base
                         .filter(|tb| tb.denom > 0)
@@ -224,11 +239,12 @@ impl SymphoniaSource {
                 // 被 monitor 误判成"自然播完"而自动切歌（表现为点进度条随机切歌）
                 let mut last_ms: Option<u64> = None;
                 loop {
-                    let ts = match src.format.next_packet() {
-                        Ok(p) if p.track_id() == src.track_id => p.ts(),
+                    let packet = match src.format.next_packet() {
+                        Ok(p) if p.track_id() == src.track_id => p,
                         Ok(_) => continue, // 非音轨包，跳过
                         Err(_) => break,   // 到末尾
                     };
+                    let ts = packet.ts();
                     // 毫秒要含亚秒部分：seconds*1000 会丢掉 <1s 的差异，
                     // skip_ms 落在包间隙时误跳到下一包（~1s 误差）。
                     // 直接 ts × numer × 1000 / denom，u128 防溢出
@@ -240,7 +256,14 @@ impl SymphoniaSource {
                         })
                         .unwrap_or(skip_ms);
                     last_ms = Some(ms);
-                    if ms >= skip_ms {
+                    let contains_target = src.time_base.is_some_and(|tb| {
+                        tb.denom > 0
+                            && (ts.saturating_add(packet.dur()) as u128 * tb.numer as u128 * 1000)
+                                > skip_ms as u128 * tb.denom as u128
+                    });
+                    if ms >= skip_ms || contains_target {
+                        packet_start = Some(ts);
+                        src.pending_packet = Some(packet);
                         landed_ms = Some(ms);
                         break;
                     }
@@ -256,7 +279,39 @@ impl SymphoniaSource {
                 };
             }
         }
+        // 保留首包，让 EQ 与设备协商使用解码器的实际声道数。
+        while src.buf.is_empty() && src.decode_one() {}
+        if src.buf.is_empty() && skip_ms == 0 {
+            return Err(crate::i18n::pick("没有有效音频帧", "No valid audio frames").into());
+        }
+        if sample_rate != src.sample_rate && sample_rate > 0 {
+            src.total_frames = src
+                .total_frames
+                .map(|n| n * src.sample_rate as u64 / sample_rate as u64);
+        }
+        // 容器定位只能跳到包头。按真实采样率丢弃包内位于目标之前的整帧，
+        // 同时保留原始时间戳精度，避免 ALAC 等长包格式回跳几十毫秒。
+        if let (Some(ts), Some(tb)) = (packet_start, src.time_base.filter(|tb| tb.denom > 0)) {
+            let rate = src.sample_rate as u128;
+            let first = (ts as u128 * tb.numer as u128 * rate / tb.denom as u128) as u64;
+            let target = (skip_ms as u128 * rate / 1000) as u64;
+            let channels = src.channels.max(1) as usize;
+            let buffered = (src.buf.len() / channels) as u64;
+            src.frames_out = first.saturating_add(buffered);
+            let trim = target.saturating_sub(first);
+            if trim < buffered {
+                src.idx = trim as usize * channels;
+            }
+        }
         Ok(src)
+    }
+
+    pub fn start_ms(&self) -> u64 {
+        let buffered = self.buf.len().saturating_sub(self.idx) as u64 / self.channels.max(1) as u64;
+        self.frames_out
+            .saturating_sub(buffered)
+            .saturating_mul(1000)
+            / self.sample_rate.max(1) as u64
     }
 
     /// 已解码的帧数（诊断用）
@@ -271,7 +326,12 @@ impl SymphoniaSource {
             if self.eos {
                 return false;
             }
-            let packet = match self.format.next_packet() {
+            let packet = match self
+                .pending_packet
+                .take()
+                .map(Ok)
+                .unwrap_or_else(|| self.format.next_packet())
+            {
                 Ok(p) => p,
                 Err(SymphoniaError::ResetRequired) | Err(SymphoniaError::IoError(_)) => {
                     // isomp4 到末尾表现为 IoError(UnexpectedEof)
@@ -394,5 +454,47 @@ impl rodio::Source for SymphoniaSource {
         }
         self.total_frames
             .map(|f| Duration::from_secs_f64(f as f64 / self.sample_rate as f64))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SymphoniaSource;
+    use rodio::Source;
+
+    // 256ms 静音，ffmpeg -f lavfi -i anullsrc=r=48000:cl=<layout> -t 0.256
+    // -fflags +bitexact -flags:a +bitexact -c:a <codec> -movflags +faststart ...
+    // 无需系统解码器、真实输出设备或联网。
+    #[test]
+    fn first_packet_sets_channels_before_eq_and_seek_trims_whole_frames() {
+        for (name, channels) in [("mono-aac", 1), ("mono-alac", 1), ("5.1-alac", 6)] {
+            let path = format!(
+                "{}/tests/fixtures/silence-{name}.m4a",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let full = SymphoniaSource::open(&path).unwrap();
+            assert_eq!(full.channels().get(), channels, "{name}");
+            assert_eq!(full.sample_rate().get(), 48000);
+            let frames = full.count() / usize::from(channels);
+            assert!((12288..=13312).contains(&frames), "{name}: {frames}");
+            let seek = SymphoniaSource::open_at(&path, 100).unwrap();
+            assert_eq!(seek.start_ms(), 100);
+            assert_eq!(
+                seek.count() / usize::from(channels),
+                frames - 4800,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn past_end_seek_reopens_with_the_actual_start_position() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/silence-mono-alac.m4a"
+        );
+        let seek = SymphoniaSource::open_at(path, 3000).unwrap();
+        assert_eq!(seek.start_ms(), 0);
+        assert_eq!(seek.count(), 12288);
     }
 }

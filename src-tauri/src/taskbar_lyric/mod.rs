@@ -139,7 +139,8 @@ pub fn set_display(display: String) {
 
 /// 前端整包推送同步歌词行（歌词加载/切歌时一次；空 = 无同步歌词，
 /// 用 ♪ 标题回落）。行推进由 monitor 线程 auto_tick 驱动
-pub fn set_lines(lines: Vec<(u64, String)>) {
+pub fn set_lines(mut lines: Vec<(u64, String)>) {
+    lines.sort_by_key(|l| l.0);
     *AUTO_LINES.lock() = lines;
 }
 
@@ -264,6 +265,7 @@ fn run() {
             return;
         }
 
+        wake_render();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);

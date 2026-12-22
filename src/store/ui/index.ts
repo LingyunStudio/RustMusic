@@ -27,6 +27,9 @@ import { setTaskbarLyricsEnabled, syncTaskbarLyrics } from "../taskbar";
 import { pushDesktopLyrics, resetDesktopLyricsFrame, scheduleMemoryTrim } from "../util";
 import { runStoreInit } from "./bootstrap";
 
+let windowTransition = Promise.resolve();
+export const waitForWindowTransition = () => windowTransition;
+
 type Fields = Pick<
   Store,
   | "ready"
@@ -335,6 +338,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
 
   setNowPlayingOpen(v) {
     const prev = get().nowPlayingOpen;
+    if (!v && get().fullscreen) get().toggleFullscreen(false);
     set({ nowPlayingOpen: v });
     if (prev && !v) scheduleMemoryTrim(700);
   },
@@ -342,12 +346,11 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
   toggleFullscreen(v) {
     const prev = get().fullscreen;
     const next = v ?? !prev;
-    if (prev === next) return;
+    if (prev === next || (next && get().miniPlayer)) return;
     set({ fullscreen: next });
     // 真全屏（占据整个显示器、隐藏任务栏）。优先走后端命令在主线程原子处理
     // 最大化还原、全屏切换与 Win11 直角/圆角同步，失败再回退前端 window API。
-    api
-      .setFullscreen(next)
+    windowTransition = windowTransition.then(() => api.setFullscreen(next))
       .catch(async () => {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const win = getCurrentWindow();
@@ -365,6 +368,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
   setMiniPlayer(on) {
     const prev = get().miniPlayer;
     if (prev === on) return;
+    if (on && get().fullscreen) get().toggleFullscreen(false);
     set({
       miniPlayer: on,
       ...(on ? { nowPlayingOpen: false, queueOpen: false } : {}),
@@ -375,16 +379,16 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
 
     // 优先调用 Rust 原生后端命令（已负责保存/恢复主窗尺寸位置与置顶），
     // 仅在后端调用失败时才回退前端 window API，避免双路径竞态互相覆盖窗口几何
-    const backendAction = on ? api.enterMiniMode() : api.exitMiniMode();
-    backendAction.catch((err) => {
+    windowTransition = windowTransition.then(() => on ? api.enterMiniMode() : api.exitMiniMode()).catch((err) => {
       console.warn("后端切换迷你模式失败，回退前端窗口 API:", err);
-      import("@tauri-apps/api/window")
+      return import("@tauri-apps/api/window")
         .then(async ({ getCurrentWindow }) => {
           const { LogicalSize, PhysicalSize, PhysicalPosition } = await import("@tauri-apps/api/dpi");
           const win = getCurrentWindow();
 
           if (on) {
             try {
+              if (await win.isFullscreen()) await win.setFullscreen(false);
               const isMax = await win.isMaximized().catch(() => false);
               if (isMax) {
                 await win.unmaximize().catch(() => {});
@@ -523,6 +527,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
   },
   setLyricsShowTrans(v) {
     set({ lyricsShowTrans: v });
+    void pushDesktopLyrics(get());
     try {
       localStorage.setItem("rustmusic.lyricsShowTrans", v ? "1" : "0");
     } catch {}

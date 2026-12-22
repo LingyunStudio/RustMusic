@@ -167,7 +167,7 @@ export default function LibraryGridView({
       ro.disconnect();
       observerRef.current = null;
     };
-  }, [win.containerRef]);
+  }, [win.containerRef, groups.length > 0]);
 
   if (groups.length === 0) {
     return (

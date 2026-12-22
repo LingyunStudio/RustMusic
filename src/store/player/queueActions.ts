@@ -1,4 +1,5 @@
 //! 播放队列管理动作（增删改序、下一首插队、随机/循环切换、去重、保存为歌单）。
+import { pushDesktopLyrics } from "../util";
 import { api } from "../../api";
 import { tr } from "../../i18n";
 import type { Store } from "../contract";
@@ -153,7 +154,9 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
         get().playQueueIndex(qIndex);
       } else {
         clearColdRestoredSession();
-        set({ current: null, playing: false, playingSourceId: null, pos: 0, dur: 0 });
+        set({ current: null, playing: false, playingSourceId: null, pos: 0, dur: 0,
+          lyrics: null, lyricsFor: null, lyricsLoading: false, scrubbing: false, queueFinished: false });
+        void pushDesktopLyrics(get());
         void api.stop().catch(() => {});
       }
     }
@@ -187,9 +190,15 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
           : buildShuffleOrder(q.length, qIndex)
         : [];
       // 用户在队列面板把某首歌拖到紧贴当前歌曲下方时，视同显式插队，确保随机模式下也紧接着播
-      let upNextCount = s.upNextCount;
-      if (to === qIndex + 1 && from !== qIndex) {
-        upNextCount = Math.max(1, upNextCount);
+      const priority = new Set(Array.from({ length: s.upNextCount }, (_, k) => remap(s.qIndex + k + 1)));
+      if (to === qIndex + 1 && from !== s.qIndex) priority.add(to);
+      let upNextCount = 0;
+      while (priority.has(qIndex + upNextCount + 1)) upNextCount++;
+      if (s.shuffle && upNextCount) {
+        const next = Array.from({ length: upNextCount }, (_, k) => qIndex + k + 1);
+        const others = shuffleOrder.filter(i => i <= qIndex || i > qIndex + upNextCount);
+        others.splice(others.indexOf(qIndex) + 1, 0, ...next);
+        return { queue: q, qIndex, upNextCount, history, shuffleOrder: others };
       }
       return { queue: q, qIndex, upNextCount, history, shuffleOrder };
     });
@@ -322,6 +331,8 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
     const nextQueue = queue.slice(0, qIndex + 1);
     set((s) => ({
       queue: nextQueue,
+      history: s.history.filter(i => i <= qIndex),
+      queueExtender: null,
       upNextCount: 0,
       shuffleOrder: s.shuffle ? buildShuffleOrder(nextQueue.length, qIndex) : [],
     }));
@@ -346,7 +357,7 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
         idxMap.push(next.length);
         next.push(q);
       } else {
-        idxMap.push(-1);
+        idxMap.push(firstIdxOf.get(key)!);
       }
     });
     if (next.length === queue.length) {
@@ -354,17 +365,18 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
       return;
     }
     const removed = queue.length - next.length;
-    const newQIndex = cur
-      ? idxMap[qIndex] >= 0
-        ? idxMap[qIndex]
-        : (firstIdxOf.get(`${cur.kind}:${cur.id}`) ?? 0)
-      : 0;
-    set((s) => ({
-      queue: next,
-      qIndex: newQIndex,
-      upNextCount: 0,
-      shuffleOrder: s.shuffle ? buildShuffleOrder(next.length, newQIndex) : [],
-    }));
+    const newQIndex = cur ? idxMap[qIndex] : -1;
+    set((s) => {
+      const remap = (arr: number[]) => arr.map(i => idxMap[i]).filter(i => i != null);
+      const upcoming = new Set(idxMap.slice(qIndex + 1, qIndex + 1 + s.upNextCount));
+      let upNextCount = 0;
+      while (upcoming.has(newQIndex + upNextCount + 1)) upNextCount++;
+      return {
+        queue: next, qIndex: newQIndex, upNextCount,
+        history: remap(s.history),
+        shuffleOrder: s.shuffle ? [...new Set(remap(s.shuffleOrder))] : [],
+      };
+    });
     get().toast(tr(`已去重：移除 ${removed} 首重复项`, `Deduplicated: removed ${removed} item(s)`), "success");
   },
 

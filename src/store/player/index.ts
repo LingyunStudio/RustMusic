@@ -9,7 +9,7 @@ import {
   advanceQueue,
   buildShuffleOrder,
   clearColdRestoredSession,
-  consumePendingColdSeekMs,
+  maybeExtendQueue,
   incVipFailStreak,
   isColdRestoredSession,
   peekNextIdx,
@@ -103,9 +103,6 @@ type Fields = Pick<
 import { createAudioActions } from "./audioActions";
 import { createQueueActions } from "./queueActions";
 
-/** 队列自动续页进行中：防止最后一条上的重复触发并发拉页 */
-let queueExtendBusy = false;
-
 export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get) => ({
   current: null,
   playing: false,
@@ -193,6 +190,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     get().playQueueIndex(target);
   },
   playSourceItem(s) {
+    resetVipFailStreak();
     clearColdRestoredSession();
     const queue: QueueItem[] = [{ kind: "url", id: s.id }];
     set(() => ({
@@ -206,9 +204,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       failToastId: null,
       queueExtender: null,
     }));
-    api
-      .playSource(s.id)
-      .catch((e) => get().toast(tr(`播放音源失败：${e}`, `Failed to play source: ${e}`), "error"));
+    get().playQueueIndex(0);
   },
   playEntries(entries: PlaylistEntryMeta[], idx: number) {
     clearColdRestoredSession();
@@ -400,12 +396,14 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
 
   setQueueExtender(fn) {
     set({ queueExtender: fn });
+    if (fn) maybeExtendQueue(set, get);
   },
 
   /** 播放中的音频下载失败（player://download-failed → ended）计入连跳统计。
    *  与 playQueueIndex 内部的 fail() 同一套分类与熔断：登录过期只提示；
    *  无版权/下架置灰；VIP 连续失败熔断；一般失败连跳达上限即停止。 */
   reportPlaybackFailure(msg) {
+    clearColdRestoredSession();
     const st = get();
     const i = st.qIndex;
     const item = st.queue[i];
@@ -475,8 +473,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       );
     }
   },
-  playQueueIndex(i) {
-    if (isColdRestoredSession()) clearColdRestoredSession();
+  playQueueIndex(i, resume = false) {
+    if (!resume) clearColdRestoredSession();
     const { queue } = get();
     const item = queue[i];
     if (!item) return;
@@ -484,154 +482,20 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     // 任何一次开播都解除“队列已播完”标记
     if (get().queueFinished) set({ queueFinished: false });
 
-    // 自动续页：播到队列最后一条时，若来源（搜索/在线榜单）还有下一页，
-    // 后台加载并追加进队列——最后一首自然播完后无缝继续，代替人工点
-    // "加载更多"。extender 由列表视图注册；返回 null（无更多/上下文失效）
-    // 即注销。busy 防同一首上的重复触发并发拉页。
-    if (i === queue.length - 1 && !queueExtendBusy && get().failStreak === 0) {
-      const extender = get().queueExtender;
-      if (extender) {
-        queueExtendBusy = true;
-        extender()
-          .then((items) => {
-            // 若在途期间用户已切换到其他歌单/队列，丢弃过期续页结果
-            if (get().queueExtender !== extender) return;
-            if (items && items.length) {
-              set((s) => ({ queue: [...s.queue, ...items] }));
-              // 续页对用户可见化：这是“最后一首播完继续播下一页”的来源，
-              // 不提示的话表现为“不知道在播什么”
-              get().toast(
-                tr(
-                  `已自动加载下一页，队列追加 ${items.length} 首（当前列表播完后继续播放）`,
-                  `Loaded next page automatically: appended ${items.length} track(s) to queue`
-                ),
-                "info"
-              );
-            } else {
-              set({ queueExtender: null });
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            queueExtendBusy = false;
-          });
-      }
-    }
+    maybeExtendQueue(set, get);
     // 维护“正在播放的自定义音源 id”（供 SourcesView 高亮；非 url 播放时清除）
     if (item.kind === "url") set({ playingSourceId: item.id });
     else if (get().playingSourceId != null) set({ playingSourceId: null });
 
-    /** 播放失败统一处理：提示 + 按需标记不可用（列表置灰）+ 自动跳下一首。
-     *  只有真永久失败（无版权/下架/信息失效）才置灰；
-     *  VIP/权益不足随登录与会员状态可恢复，网络错误是瞬时的——都不标记，
-     *  下次仍会尝试。登录过期则整个队列都会失败：立即停止并提示重新登录，
-     *  不再连跳刷屏。 */
+    // IPC 返回仅表示已受理。真正开播由 player://state 确认。
     const fail = (msg: string) => {
-      // 用户已切到更新的曲目：忽略旧曲目的延迟失败，避免误跳新曲
-      if (myPlayGen !== playRequestGen || msg === "PLAY_SUPERSEDED") return;
-      const needRelogin =
-        /登录已过期|请重新登录|未登录|session expired|not logged in|please log in|sign in/i.test(
-          msg
-        );
-      const permanent =
-        !needRelogin &&
-        /无版权|下架|已失效|信息失效|copyright|unavailable|removed|taken down/i.test(
-          msg
-        );
-      // VIP/权益类失败与登录过期同级对待的信号：会员过期后队列里的
-      // VIP 歌会全部逐首失败，不能像坏歌那样一路跳下去
-      const vipRelated =
-        !needRelogin &&
-        /VIP|会员|付费|权益|membership|entitlement|paid|purchase|premium/i.test(
-          msg
-        );
-      const key = `${item.kind}:${item.id}`;
-      set((s) => ({
-        unavailable: permanent
-          ? { ...s.unavailable, [key]: msg }
-          : s.unavailable,
-        failStreak: s.failStreak + 1,
-      }));
-      // 失败提示只保留一条、原地更新（连跳多少首都只占一个位置，不刷屏）：
-      // 首次失败报具体原因，连跳时滚动显示累计数与最近一首；登录过期
-      // 则整条提示就是原因本身，手动再点别的歌也只更新这一条
-      const streak = get().failStreak;
-      const title = titleOfQueueItem(item, get());
-      const text = needRelogin
-        ? msg
-        : streak > 1
-          ? tr(
-              `已连续跳过 ${streak} 首无法播放的歌曲（最近：「${title}」${msg}）`,
-              `Skipped ${streak} unplayable tracks in a row (latest: "${title}" ${msg})`
-            )
-          : tr(
-              `跳过「${title}」：${msg}`,
-              `Skipped "${title}": ${msg}`
-            );
-      const prev = get().failToastId;
-      if (prev != null) get().dismissToast(prev);
-      set({ failToastId: get().toast(text, "error") });
-      // 登录过期：整个队列都会失败，停止继续尝试即可。
-      // 注意：失败的只是"切歌尝试"，引擎里可能仍在放换队列前的歌
-      // （如在线曲目失败回落的场景），绝不能动 playing——按钮和进度
-      // 一律以引擎的 player://nowplaying 事件为准。
-      if (needRelogin) return;
-      // VIP/权益失败熔断：连续 3 首即停止自动跳歌（会员过期不是曲目问题，
-      // 跳完整个队列也一首都播不出，反而每首都浪费一次取链请求）
-      if (vipRelated) {
-        const vipStreak = incVipFailStreak();
-        if (vipStreak >= 3) {
-          api.stop().catch(() => {});
-          set({ playing: false, pos: 0 });
-          get().toast(
-            tr(
-              `已连续 ${vipStreak} 首 VIP/付费曲目无法播放——账号会员可能已过期，已停止自动跳歌（续费或换免费曲目后继续）`,
-              `${vipStreak} VIP/paid tracks failed in a row — membership may have expired, auto-skip stopped (renew or switch to free tracks)`
-            ),
-            "error"
-          );
-          return;
-        }
-      }
-      // 连跳上限：队列长度与 8 取小——自动续页会让队列越跳越长，
-      // 只按长度上限会表现为"无限跳下一首"（issue#8-3）
-      if (streak < Math.min(queue.length, 8)) {
-        // 失败自动跳歌必须绕过单曲循环：repeat-one 下 next(true) 会重播
-        // 刚失败的同一首，坏歌被反复重试直到 failStreak 追平队列长度
-        get().next(true, false, true);
-      } else {
-        api.stop().catch(() => {});
-        set({ playing: false, pos: 0 });
-        get().toast(
-          tr(
-            `已连续 ${streak} 首无法播放——已停止自动跳歌，请检查网络或登录状态后重试`,
-            `${streak} tracks failed to play — auto-skip stopped; check your network or login status and retry`
-          ),
-          "error"
-        );
-      }
-    };
-    // 开播成功则清零连跳计数（含 VIP 熔断计数），并自愈清除本曲历史置灰标记
-    //（元数据后补/状态恢复后同一曲目仍可正常播放，kugou 等无登录态
-    // 刷新路径的来源也由此恢复；登录刷新的前缀清理只作兜底）
-    const ok = () => {
-      if (myPlayGen !== playRequestGen) return;
-      resetVipFailStreak();
-      const resumeMs = consumePendingColdSeekMs();
-      set((s) => {
-        const key = `${item.kind}:${item.id}`;
-        if (s.unavailable[key] == null)
-          return { failStreak: 0, failToastId: null };
-        const { [key]: _cleared, ...rest } = s.unavailable;
-        return { unavailable: rest, failStreak: 0, failToastId: null };
-      });
-      if (resumeMs != null && resumeMs > 1000) {
-        get().seek(resumeMs);
+      if (myPlayGen === playRequestGen && msg !== "PLAY_SUPERSEDED" && get().queue[get().qIndex] === item) {
+        get().reportPlaybackFailure(msg);
       }
     };
 
     if (item.kind === "track") {
-      api.playTrack(item.id).then(ok).catch((e) => fail(String(e)));
+      api.playTrack(item.id).catch((e) => fail(String(e)));
     } else if (item.kind === "netease") {
       const t = get().neteaseCache[item.id];
       if (!t) {
@@ -647,7 +511,6 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
           cover: t.al?.picUrl ?? "",
           durationMs: t.dt,
         })
-        .then(ok)
         .catch((e) => fail(String(e)));
     } else if (item.kind === "qq") {
       const t = get().qqCache[item.id];
@@ -666,7 +529,6 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
           durationMs: t.durationMs,
           vip: t.vip ?? false,
         })
-        .then(ok)
         .catch((e) => fail(String(e)));
     } else if (item.kind === "kugou") {
       const t = get().kugouCache[item.id];
@@ -689,7 +551,6 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
           sqHash: t.sqHash ?? "",
           superHash: t.superHash ?? "",
         })
-        .then(ok)
         .catch((e) => fail(String(e)));
     } else if (item.kind === "navidrome") {
       const t = get().ndCache[item.id as string];
@@ -708,7 +569,6 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
           cover: t.cover,
           durationMs: t.durationMs,
         })
-        .then(ok)
         .catch((e) => fail(String(e)));
     } else if (item.kind === "bilibili") {
       const t = get().biliCache[item.id as string];
@@ -725,10 +585,9 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
           cover: t.cover,
           durationMs: t.durationMs,
         })
-        .then(ok)
         .catch((e) => fail(String(e)));
     } else if (item.kind === "url") {
-      api.playSource(item.id).then(ok).catch((e) => fail(String(e)));
+      api.playSource(item.id).catch((e) => fail(String(e)));
     }
   },
   togglePlay() {
@@ -746,7 +605,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       setColdRestoredSession(false);
       const savedPos = get().pos;
       setPendingColdSeekMs(savedPos > 1000 ? savedPos : null);
-      get().playQueueIndex(Math.max(0, Math.min(qIndex, queue.length - 1)));
+      get().playQueueIndex(Math.max(0, Math.min(qIndex, queue.length - 1)), true);
       return;
     }
     // 队列已自然播完：按“播放”= 从队列第一首（随机模式为洗牌首项）重新开始
@@ -767,20 +626,18 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   },
 
   next(auto = false, ended = false, bypassRepeatOne = false) {
-    clearColdRestoredSession();
     const st0 = get();
     const { queue } = st0;
     if (!queue.length) return;
 
     const idx = peekNextIdx(st0, auto, bypassRepeatOne);
     if (idx == null) {
-      if (ended || !get().playing) set({ playing: false, pos: 0 });
-      if (ended) {
-        set({ queueFinished: true });
-        api.stop().catch(() => {});
-      }
+      if (!ended && !bypassRepeatOne) return;
+      set({ playing: false, pos: 0, queueFinished: true });
+      api.stop().catch(() => {});
       return;
     }
+    clearColdRestoredSession();
     set((s) => advanceQueue(s, idx));
     get().playQueueIndex(idx);
   },
@@ -800,7 +657,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
           item &&
           get().unavailable[`${item.kind}:${item.id}`] == null
         ) {
-          set({ qIndex: last, history: h });
+          set({ qIndex: last, history: h, upNextCount: 0 });
           get().playQueueIndex(last);
           return;
         }
@@ -815,7 +672,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       idx = idx > 0 ? idx - 1 : queue.length - 1;
     }
     if (get().unavailable[`${queue[idx].kind}:${queue[idx].id}`] != null) return;
-    set((s) => ({ qIndex: idx, history: [...s.history.slice(-50), s.qIndex] }));
+    set((s) => ({ qIndex: idx, upNextCount: 0, history: [...s.history.slice(-50), s.qIndex] }));
     get().playQueueIndex(idx);
   },
 
@@ -836,7 +693,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     const mySeekGen = ++seekRequestGen;
     // scrubbing 保持锁定直到本次后端 seek 完成（FLAC 重建耗时数百 ms）；
     // 若期间开始了新一轮拖动，旧请求的 finally 不会误解新锁
-    set({ pos: ms });
+    set({ pos: ms, scrubbing: true });
     // 暂停中拖动进度条不会有后续 pos 事件帧（引擎只在播放中发）：
     // 主动推一帧，否则桌面歌词停在旧行不动
     pushDesktopLyrics(get());

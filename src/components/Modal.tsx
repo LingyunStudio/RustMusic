@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useStore } from "../store";
@@ -13,6 +13,7 @@ export interface ModalProps {
 }
 
 export default function Modal({ open, onClose, title, width = 400, children }: ModalProps) {
+  const backdrop = useRef<HTMLDivElement>(null);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
@@ -21,7 +22,10 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented) {
+        const layers = document.querySelectorAll("[data-modal-layer]");
+        if (layers[layers.length - 1] !== backdrop.current) return;
+        e.stopImmediatePropagation();
         e.preventDefault();
         onClose();
       }
@@ -77,7 +81,7 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
       : "px-5 pb-5";
 
   return createPortal(
-    <div className={backdropClass} onMouseDown={onClose}>
+    <div ref={backdrop} data-modal-layer className={backdropClass} onMouseDown={onClose}>
       <div
         className={cardClass}
         style={cardStyle}

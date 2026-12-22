@@ -38,6 +38,7 @@ export default function NowPlaying() {
     syncedLines,
     palette,
     isLiked,
+    canLike,
     handleToggleLike,
     platformBadge,
   } = useNowPlayingController({
@@ -213,7 +214,7 @@ export default function NowPlaying() {
               </div>
 
               <div className="flex items-center gap-1.5 mt-3 px-2.5 py-1.5 rounded-xl skeuo-well">
-                <button
+                {canLike && <button
                   className="btn-ghost !w-7 !h-7 !rounded-lg relative flex items-center justify-center shrink-0"
                   onClick={handleToggleLike}
                   title={
@@ -228,7 +229,7 @@ export default function NowPlaying() {
                       isLiked ? "fill-[#e0533f] text-[#e0533f]" : "text-[var(--ink-3)]"
                     }
                   />
-                </button>
+                </button>}
 
                 <span className="text-[10.5px] font-medium text-[var(--ink-2)] px-2 py-0.5 rounded-md bg-[var(--shade)] border border-[var(--sk-edge)] max-w-[155px] truncate">
                   {current.album ? `${platformBadge} · ${current.album}` : platformBadge}

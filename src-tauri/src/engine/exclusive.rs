@@ -13,16 +13,22 @@ impl Engine {
     /// 启动 WASAPI 独占播放会话（skip_ms 用于 seek/重建时跳过开头）。
     /// 初始化在会话线程完成，此处阻塞等待协商结果（最多 3s）；
     /// 失败时采样源已被会话线程取走，由调用方重新解码回退共享模式。
-    pub(super) fn start_exclusive(&self, info: &TrackInfo, skip_ms: u64) -> Result<(), String> {
-        self.start_exclusive_inner(info, skip_ms, false, true)
+    pub(super) fn start_exclusive(
+        &self,
+        info: &TrackInfo,
+        skip_ms: u64,
+        source: Option<Box<dyn Source + Send>>,
+    ) -> Result<(), String> {
+        self.start_exclusive_inner(info, skip_ms, false, true, source)
     }
 
-    fn start_exclusive_inner(
+    pub(super) fn start_exclusive_inner(
         &self,
         info: &TrackInfo,
         skip_ms: u64,
         initial_paused: bool,
         bump_seq: bool,
+        source: Option<Box<dyn Source + Send>>,
     ) -> Result<(), String> {
         let _busy = BusyGuard::new(&self.rebuilding);
         let result = (|| -> Result<(), String> {
@@ -37,8 +43,14 @@ impl Engine {
             *self.excl.write() = None;
             // DASH（B 站 fMP4）由 helper 走 symphonia 直连源（rodio 会 panic），
             // 其余格式 rodio 解码 + skip_duration
-            let src = self.open_current_source(&info.path, skip_ms)?;
-            let src_dur = src.total_duration().map(|d| d.as_millis() as u64).unwrap_or(0);
+            let (src, skip_ms) = match source {
+                Some(s) => (s, skip_ms),
+                None => self.open_current_source(&info.path, skip_ms)?,
+            };
+            let src_dur = src
+                .total_duration()
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
             let wrapped = self.wrap_source(src, info, skip_ms);
             let params = wasapi_out::ExclusiveParams {
                 device_pref: self.device_pref.read().clone(),
@@ -48,10 +60,8 @@ impl Engine {
                 speed_bits: self.varispeed.clone(),
                 output_latency_ms: self.output_latency_ms.clone(),
             };
-            let (ctl, rx) = wasapi_out::spawn_exclusive_session(wrapped, params)?;
-            if initial_paused {
-                ctl.paused.store(true, Ordering::Relaxed);
-            }
+            self.shared_broken.store(true, Ordering::Relaxed);
+            let (ctl, rx) = wasapi_out::spawn_exclusive_session(wrapped, params, initial_paused)?;
             // 会话一创建就注册控制句柄：协商期间超时/切歌/关开关也能终止它，
             // 防止孤儿线程晚一步拿到设备后无人可控（表现为其它软件一直无声）
             *self.excl.write() = Some(ctl.clone());
@@ -101,7 +111,7 @@ impl Engine {
             *self.current.write() = Some(info.clone());
             self.notify_smtc();
             if bump_seq {
-                let seq = self.play_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                let seq = self.advance_sequence();
                 let _ = self.app.emit(
                     "player://state",
                     PlayState {
@@ -124,16 +134,21 @@ impl Engine {
         ms: u64,
         was_paused: bool,
     ) -> Result<(), String> {
-        self.start_exclusive_inner(info, ms, was_paused, false)
+        self.start_exclusive_inner(info, ms, was_paused, false, None)
     }
 
     /// 停止独占会话并立即切回共享模式（从当前进度续播，保持暂停状态）。
     /// 用于关闭独占开关时立刻把设备还给系统混音器，恢复其它应用出声。
     pub fn stop_exclusive_resume_shared(self: &Arc<Self>) -> Result<(), String> {
+        let _busy = BusyGuard::new(&self.rebuilding);
         let _tx = self.transition_mu.lock();
+        let was_active = self.excl_active();
+        if was_active {
+            self.cancel_stream_readers();
+        }
         // 没有活跃独占会话、共享流也未被破坏时无需动作：
         // 避免反复拨动开关时无故重启共享播放链（当前曲目会跳一下）
-        if !self.excl_active() && !self.shared_broken.load(Ordering::Relaxed) {
+        if !was_active && !self.shared_broken.load(Ordering::Relaxed) {
             return Ok(());
         }
         let info = self.current.read().clone();
@@ -151,16 +166,17 @@ impl Engine {
         }
         *self.excl.write() = None;
         self.shared_broken.store(true, Ordering::Relaxed);
-        let _busy = BusyGuard::new(&self.rebuilding);
         let result = (|| -> Result<(), String> {
             if self.rebuild_shared_output() {
                 self.shared_broken.store(false, Ordering::Relaxed);
+            } else {
+                return Err("Shared output unavailable".into());
             }
             if let Some(info) = &info {
-                if was_stopped {
+                if was_stopped || !was_active {
                     return Ok(());
                 }
-                let src = self.open_current_source(&info.path, pos)?;
+                let (src, pos) = self.open_current_source(&info.path, pos)?;
                 let wrapped = self.wrap_source(src, info, pos);
                 {
                     let sink = self.sink.read();
@@ -180,7 +196,12 @@ impl Engine {
         })();
         drop(_busy);
         self.notify_smtc();
-        self.emit_state(!was_paused && info.is_some() && !was_stopped);
+        if result.is_err() {
+            self.stopped.store(true, Ordering::Release);
+        }
+        self.emit_state(
+            result.is_ok() && was_active && !was_paused && info.is_some() && !was_stopped,
+        );
         result
     }
 

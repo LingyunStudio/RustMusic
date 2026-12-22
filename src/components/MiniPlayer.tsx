@@ -15,6 +15,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatQualityLabel, useI18n } from "../i18n";
 import { useStore } from "../store";
+import { waitForWindowTransition } from "../store/ui";
 import { useCurrentTrackLike } from "../hooks/useCurrentTrackLike";
 import CoverImg from "./CoverImg";
 import {
@@ -91,15 +92,18 @@ export default function MiniPlayer() {
   );
 
   // 置顶状态
+  const pinGeneration = useRef(0);
   const [pinned, setPinned] = useState(true);
 
   useEffect(() => {
     let disposed = false;
+    const generation = pinGeneration.current;
     import("@tauri-apps/api/window")
       .then(async ({ getCurrentWindow }) => {
+        await waitForWindowTransition();
         const win = getCurrentWindow();
         const top = await win.isAlwaysOnTop().catch(() => true);
-        if (!disposed) setPinned(top);
+        if (!disposed && generation === pinGeneration.current) setPinned(top);
       })
       .catch(() => {});
     return () => {
@@ -109,16 +113,21 @@ export default function MiniPlayer() {
 
   const handleTogglePin = async (e: React.MouseEvent) => {
     e.stopPropagation();
+    const generation = ++pinGeneration.current;
     const nextPin = !pinned;
     setPinned(nextPin);
     try {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      await getCurrentWindow().setAlwaysOnTop(nextPin);
-    } catch {}
+      await waitForWindowTransition();
+      if (generation === pinGeneration.current && useStore.getState().miniPlayer) await getCurrentWindow().setAlwaysOnTop(nextPin);
+    } catch {
+      if (generation === pinGeneration.current) setPinned(!nextPin);
+    }
   };
 
   const handleRestore = (e?: React.MouseEvent) => {
     e?.stopPropagation();
+    if (e?.type === "dblclick" && (e.target as Element).closest("button, input, a, [role=slider]")) return;
     setMiniPlayer(false);
   };
 
@@ -140,7 +149,7 @@ export default function MiniPlayer() {
 
 
   // 收藏/喜欢状态（复用跨源统一 Hook）
-  const { isLiked, handleToggleLike: toggleCurrentLike } = useCurrentTrackLike();
+  const { canLike, isLiked, handleToggleLike: toggleCurrentLike } = useCurrentTrackLike();
   const handleToggleLike = (e: React.MouseEvent) => {
     e.stopPropagation();
     toggleCurrentLike();
@@ -316,7 +325,7 @@ export default function MiniPlayer() {
 
           {/* 底排播控按钮 */}
           <div className="flex items-center" style={{ gap: layout.ctrlGap }}>
-            <button
+            {canLike && <button
               style={{ width: layout.ctrlBtnSize, height: layout.ctrlBtnSize }}
               className="flex items-center justify-center rounded hover:bg-[var(--shade)] transition-colors"
               onClick={handleToggleLike}
@@ -330,7 +339,7 @@ export default function MiniPlayer() {
                     : "text-[var(--ink-3)] hover:text-[var(--ink)]"
                 }
               />
-            </button>
+            </button>}
             <button
               style={{ width: layout.ctrlBtnSize, height: layout.ctrlBtnSize }}
               className="flex items-center justify-center rounded hover:bg-[var(--shade)] text-[var(--ink-2)] hover:text-[var(--ink)] transition-colors"

@@ -3,6 +3,7 @@ import { useStore } from "../store";
 
 export default function ToastContainer() {
   const toasts = useStore((s) => s.toasts);
+  const mini = useStore(s => s.miniPlayer);
   const dismiss = useStore((s) => s.dismissToast);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
@@ -11,10 +12,10 @@ export default function ToastContainer() {
   return (
     <div
       className={`fixed z-[90] flex flex-col gap-2 items-end ${
-        isLiquid ? "right-2 bottom-[104px]" : "right-5 bottom-[112px]"
+        mini ? "right-2 bottom-2 left-2 [&>div]:!max-w-full [&>div]:max-h-[90vh] [&>div]:overflow-auto" : isLiquid ? "right-2 bottom-[104px]" : "right-5 bottom-[112px]"
       }`}
     >
-      {toasts.map((t) => (
+      {(mini ? toasts.slice(-1) : toasts).map((t) => (
         <div
           key={t.id}
           onClick={() => dismiss(t.id)}

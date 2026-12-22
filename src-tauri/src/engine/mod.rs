@@ -184,6 +184,7 @@ pub struct Engine {
     /// 开启 WSOLA 保持原调时恒为 1.0（变速由 EqSource 完成）；关闭时等于 speed。
     pub(super) varispeed: Arc<AtomicU32>,
     play_seq: AtomicU64,
+    seek_generation: AtomicU64,
     intent: Mutex<PlayIntent>,
     /// 正在后台下载的缓存键 → 共享流状态，防止并发写坏 .part，且切回正在缓存中的曲目时可立即流式接管
     downloading: RwLock<HashMap<String, Arc<crate::streaming::StreamingDownload>>>,
@@ -250,7 +251,13 @@ impl Engine {
                     let recognized = ["net-", "qq-", "kug-", "bili-", "nd-", "url-"]
                         .iter()
                         .any(|p| name.starts_with(p));
-                    if !recognized || is_part {
+                    if (!recognized || is_part)
+                        && e.metadata()
+                            .ok()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.elapsed().ok())
+                            .is_some_and(|age| age.as_secs() > 3600)
+                    {
                         let _ = std::fs::remove_file(p);
                     }
                 }
@@ -276,6 +283,7 @@ impl Engine {
             speed: Arc::new(AtomicU32::new(speed.to_bits())),
             varispeed: Arc::new(AtomicU32::new(init_varispeed.to_bits())),
             play_seq: AtomicU64::new(0),
+            seek_generation: AtomicU64::new(0),
             intent: Mutex::new(PlayIntent::default()),
             downloading: RwLock::new(HashMap::new()),
             cache_index: Mutex::new(None),
@@ -292,7 +300,12 @@ impl Engine {
     // ---------- 播放 ----------
 
     pub fn begin_request(&self, id: u64) -> Result<(), String> {
-        self.intent.lock().begin(id)
+        self.intent.lock().begin(id)?;
+        self.seek_generation.fetch_add(1, Ordering::SeqCst);
+        if self.transition_mu.is_locked() || self.rebuilding.load(Ordering::Acquire) != 0 {
+            self.cancel_stream_readers();
+        }
+        Ok(())
     }
 
     pub fn check_request(&self, id: u64) -> Result<(), String> {
@@ -308,6 +321,12 @@ impl Engine {
 
     pub fn has_pending_request(&self) -> bool {
         self.intent.lock().pending
+    }
+
+    fn cancel_stream_readers(&self) {
+        if let Some((_, stream)) = self.active_streaming.read().as_ref() {
+            stream.cancel_readers();
+        }
     }
 
     pub fn play_requested(&self, id: u64, info: TrackInfo) -> Result<(), String> {
@@ -327,13 +346,21 @@ impl Engine {
 
     // 调用方持有 transition_mu，先校验播放意图再切换流和输出设备。
     fn start_file_locked(&self, info: TrackInfo) -> Result<(), String> {
+        self.start_prepared_locked(info, None)
+    }
+
+    fn start_prepared_locked(
+        &self,
+        info: TrackInfo,
+        mut prepared: Option<Box<dyn Source + Send>>,
+    ) -> Result<(), String> {
         // 本地/完整缓存播放：清除流式下载关联（若有）。
         // 边下边播起播也走本函数——此时流式关联正是这首，保留供读取器使用
         let keep_streaming = self
             .active_streaming
             .read()
             .as_ref()
-            .map_or(false, |(p, _)| *p == info.path);
+            .is_some_and(|(p, _)| *p == info.path);
         if !keep_streaming {
             if let Some((_, old)) = self.active_streaming.write().take() {
                 old.cancel_readers();
@@ -347,7 +374,7 @@ impl Engine {
         };
         self.eq.set_track_replay_gain(rg_db);
         if self.exclusive_enabled.load(Ordering::Relaxed) {
-            match self.start_exclusive(&info, 0) {
+            match self.start_exclusive(&info, 0, prepared.take()) {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     eprintln!("[engine] WASAPI 独占模式不可用，本次回退共享模式: {e}");
@@ -360,7 +387,10 @@ impl Engine {
             }
         }
         self.ensure_shared_output();
-        let src = self.open_current_source(&info.path, 0)?;
+        let src = match prepared {
+            Some(src) => src,
+            None => self.open_current_source(&info.path, 0)?.0,
+        };
         self.start(src, info)
     }
     /// 按当前曲目打开采样源：若该曲目正由流式下载供数（边下边播），
@@ -369,48 +399,64 @@ impl Engine {
         &self,
         path: &str,
         skip_ms: u64,
-    ) -> Result<Box<dyn Source + Send>, String> {
+    ) -> Result<(Box<dyn Source + Send>, u64), String> {
         let streaming = self.active_streaming.read().clone();
         if let Some((spath, shared)) = streaming {
             if spath == path {
-                if shared.is_mp4() {
-                    return crate::symdec::SymphoniaSource::open_streaming(shared, skip_ms)
-                        .map(|s| Box::new(s) as Box<dyn Source + Send>);
-                }
-                // 非 MP4 容器的流式文件（mp3/flac 等）走 rodio，同样喂流读取器
-                let mut builder = Decoder::builder().with_seekable(true);
-                let (ready, total, done, _) = shared.snapshot();
-                if total > 0 {
-                    builder = builder.with_byte_len(total);
-                }
-                let file = crate::streaming::StreamingFile::open(shared).map_err(|e| {
-                    crate::i18n::pick(
-                        format!("打开下载缓存失败: {e}"),
-                        format!("Failed to open download cache: {e}"),
-                    )
-                })?;
-                let mut decoder = builder.with_data(file).build().map_err(|e| {
-                    crate::i18n::pick(
-                        format!("无法解码该音频文件: {e}"),
-                        format!("Unable to decode audio file: {e}"),
-                    )
-                })?;
-                if skip_ms > 0 {
-                    // 缓存已完整落盘时直接走 Symphonia O(1) 帧索引跳转，免去全量软解码丢弃
-                    if (done || (total > 0 && ready >= total))
-                        && decoder.try_seek(Duration::from_millis(skip_ms)).is_ok()
-                    {
-                        return Ok(Box::new(decoder));
-                    }
-                    return Ok(Box::new(
-                        decoder.skip_duration(Duration::from_millis(skip_ms)),
-                    ));
-                }
-                return Ok(Box::new(decoder));
+                return Self::open_stream_source(shared, skip_ms);
             }
         }
         open_playable_source(path, skip_ms)
     }
+
+    fn open_stream_source(
+        shared: Arc<crate::streaming::StreamingDownload>,
+        skip_ms: u64,
+    ) -> Result<(Box<dyn Source + Send>, u64), String> {
+        if shared.is_mp4() {
+            return crate::symdec::SymphoniaSource::open_streaming(shared, skip_ms).map(|s| {
+                let actual = s.start_ms();
+                (Box::new(s) as Box<dyn Source + Send>, actual)
+            });
+        }
+        // 非 MP4 容器的流式文件（mp3/flac 等）走 rodio，同样喂流读取器
+        let (ready, total, done, _) = shared.snapshot();
+        let mut builder = Decoder::builder().with_seekable(done);
+        if total > 0 {
+            builder = builder.with_byte_len(total);
+        }
+        let file = (if done {
+            crate::streaming::StreamingFile::open(shared)
+        } else {
+            crate::streaming::StreamingFile::open_unseekable(shared)
+        })
+        .map_err(|e| {
+            crate::i18n::pick(
+                format!("打开下载缓存失败: {e}"),
+                format!("Failed to open download cache: {e}"),
+            )
+        })?;
+        let mut decoder = builder.with_data(file).build().map_err(|e| {
+            crate::i18n::pick(
+                format!("无法解码该音频文件: {e}"),
+                format!("Unable to decode audio file: {e}"),
+            )
+        })?;
+        if skip_ms > 0 {
+            // 缓存已完整落盘时直接走 Symphonia O(1) 帧索引跳转，免去全量软解码丢弃
+            if (done || (total > 0 && ready >= total))
+                && decoder.try_seek(Duration::from_millis(skip_ms)).is_ok()
+            {
+                return Ok((Box::new(decoder), skip_ms));
+            }
+            return Ok((
+                Box::new(decoder.skip_duration(Duration::from_millis(skip_ms))),
+                skip_ms,
+            ));
+        }
+        Ok((Box::new(decoder), skip_ms))
+    }
+
     fn wrap_source<S: Source>(&self, src: S, info: &TrackInfo, ms: u64) -> EqSource<S> {
         EqSource::with_base(
             src,
@@ -465,7 +511,7 @@ impl Engine {
             info.kind, info.path, diag_dur, diag_sr, diag_ch,
         );
         self.notify_smtc();
-        let seq = self.play_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let seq = self.advance_sequence();
         let _ = self.app.emit(
             "player://state",
             PlayState {
@@ -478,6 +524,12 @@ impl Engine {
     }
 
     // 预载解析可能乱序返回，且同一首歌能在队列中出现多次。
+    fn advance_sequence(&self) -> u64 {
+        let mut plan = self.preload.lock();
+        plan.track = None;
+        self.play_seq.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
     pub fn set_preload(&self, revision: u64, seq: u64, track: Option<TrackInfo>) {
         let mut plan = self.preload.lock();
         if revision > plan.revision && seq == self.play_seq.load(Ordering::Relaxed) {
@@ -488,7 +540,7 @@ impl Engine {
     pub fn take_preload(&self) -> Option<(u64, TrackInfo)> {
         let mut plan = self.preload.lock();
         let track = plan.track.take()?;
-        Some((plan.revision, track))
+        (plan.seq == self.play_seq.load(Ordering::Acquire)).then_some((plan.revision, track))
     }
 
     pub fn play_preloaded(&self, revision: u64, info: TrackInfo) -> Result<(), String> {
@@ -576,6 +628,7 @@ impl Engine {
     }
 
     pub fn stop(&self) {
+        self.seek_generation.fetch_add(1, Ordering::SeqCst);
         self.intent.lock().cancel();
         self.preload.lock().track.take();
         // 先置 stopped 并取消流式阻塞读取器，确保即便 play_file 正在等待流式缓冲也能立刻退出
@@ -604,17 +657,67 @@ impl Engine {
         self.emit_state(false);
     }
 
-    pub fn seek(&self, ms: u64) -> Result<(), String> {
+    pub fn reserve_seek(&self) -> (u64, u64) {
+        let generation = self.seek_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        (generation, self.play_seq.load(Ordering::Acquire))
+    }
+
+    pub fn seek(&self, ms: u64, ticket: (u64, u64)) -> Result<(), String> {
+        let valid = || {
+            !self.stopped.load(Ordering::Acquire)
+                && self.seek_generation.load(Ordering::SeqCst) == ticket.0
+                && self.play_seq.load(Ordering::Acquire) == ticket.1
+        };
+        if !valid() {
+            return Ok(());
+        }
+        let _busy = BusyGuard::new(&self.rebuilding);
+        if self.transition_mu.is_locked() && valid() {
+            self.cancel_stream_readers();
+        }
+        let _tx = self.transition_mu.lock();
+        if !valid() {
+            return Ok(());
+        }
+        // 网络定位可能一直等到远端发来目标数据，等待期间不得占用切换锁。
+        // 旧读取器被取消后 sink 可能已空，连续定位仍按当前流重建。
+        let stream = self.active_streaming.read().clone();
+        if let Some((path, stream)) = stream {
+            let info = self.current.read().clone().filter(|t| t.path == path);
+            if let Some(info) = info {
+                let exclusive = self.excl_active() || self.excl.read().is_some();
+                stream.cancel_readers();
+                drop(_tx);
+                let prepared = Self::open_stream_source(stream.clone(), ms);
+                let _commit = self.transition_mu.lock();
+                if !valid()
+                    || !self
+                        .active_streaming
+                        .read()
+                        .as_ref()
+                        .is_some_and(|(_, current)| Arc::ptr_eq(current, &stream))
+                {
+                    return Ok(());
+                }
+                let (src, actual) = prepared?;
+                if exclusive && self.exclusive_enabled.load(Ordering::Acquire) {
+                    return self.start_exclusive_inner(
+                        &info,
+                        actual,
+                        self.user_paused.load(Ordering::Acquire),
+                        false,
+                        Some(src),
+                    );
+                }
+                if exclusive {
+                    self.ensure_shared_output();
+                }
+                return self.replace_shared_source(&info, src, actual);
+            }
+        }
         // 独占模式：解码器在会话线程内，seek 走会话重建（同 FLAC 策略）
         if self.excl_active() {
-            let _tx = self.transition_mu.lock();
-            if !self.excl_active() {
-                return Err(crate::i18n::pick(
-                    "当前没有正在播放的曲目",
-                    "No track currently playing",
-                )
-                .into());
-            }
+            self.cancel_stream_readers();
             let info = self.current.read().clone().ok_or_else(|| {
                 crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
             })?;
@@ -633,28 +736,12 @@ impl Engine {
         // 本地/完整缓存的 FLAC、MP3、WAV、OGG 等优先走 rodio 0.22 (Symphonia) 原地 O(1) try_seek，
         // 仅当无索引流原地定位失败时自动回退 O(1) 重建路径，彻底消除旧版 skip_duration 线性解码数百 ms 卡顿
         let info_opt = self.current.read().clone();
-        let is_streaming = info_opt
-            .as_ref()
-            .map(|i| {
-                self.active_streaming
-                    .read()
-                    .as_ref()
-                    .map_or(false, |(p, _)| *p == i.path)
-            })
-            .unwrap_or(false);
-        let needs_rebuild = info_opt
-            .as_ref()
-            .map(|i| is_mp4_container(&i.path))
-            .unwrap_or(false)
-            || is_streaming;
-        if needs_rebuild {
+        if info_opt.as_ref().is_some_and(|i| is_mp4_container(&i.path)) {
             drop(sink);
-            let _tx = self.transition_mu.lock();
-            let info = self.current.read().clone().ok_or_else(|| {
-                crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
-            })?;
-            let _busy = BusyGuard::new(&self.rebuilding);
-            return self.rebuild_at(&info, ms);
+            if let Some(info) = info_opt {
+                return self.rebuild_at(&info, ms, ticket);
+            }
+            return Ok(());
         }
         // 原地 O(1) 帧索引定位；边界包偶发失败回退 300ms 重试，仍失败则回退重建定位
         match sink.try_seek(Duration::from_millis(ms)) {
@@ -666,9 +753,7 @@ impl Engine {
                     Err(_) => {
                         drop(sink);
                         if let Some(info) = info_opt {
-                            let _tx = self.transition_mu.lock();
-                            let _busy = BusyGuard::new(&self.rebuilding);
-                            if self.rebuild_at(&info, ms).is_ok() {
+                            if self.rebuild_at(&info, ms, ticket).is_ok() {
                                 return Ok(());
                             }
                         }
@@ -684,11 +769,27 @@ impl Engine {
 
     /// FLAC / MP4 容器（m4a、B 站 DASH 缓存等）专用：重开文件并丢弃到目标时长，重建播放链。
     /// 边下边播中的曲目同样适用（流读取器按包跳转到目标位置，缺失数据阻塞等待）。
-    fn rebuild_at(&self, info: &TrackInfo, ms: u64) -> Result<(), String> {
-        let src = self.open_current_source(&info.path, ms)?;
-        let src_dur = src.total_duration().map(|d| d.as_millis() as u64).unwrap_or(0);
+    fn rebuild_at(&self, info: &TrackInfo, ms: u64, ticket: (u64, u64)) -> Result<(), String> {
+        let (src, ms) = self.open_current_source(&info.path, ms)?;
+        if self.stopped.load(Ordering::Acquire)
+            || self.seek_generation.load(Ordering::SeqCst) != ticket.0
+        {
+            return Ok(());
+        }
+        self.replace_shared_source(info, src, ms)
+    }
+
+    fn replace_shared_source(
+        &self,
+        info: &TrackInfo,
+        src: Box<dyn Source + Send>,
+        ms: u64,
+    ) -> Result<(), String> {
+        let src_dur = src
+            .total_duration()
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
         let wrapped = self.wrap_source(src, info, ms);
-        self.pos_ms.store(ms, Ordering::Relaxed);
         let dur = if info.duration_ms > 0 {
             info.duration_ms
         } else if src_dur > 0 {
@@ -699,6 +800,10 @@ impl Engine {
         self.dur_ms.store(dur, Ordering::Relaxed);
         let sink = self.sink.read();
         sink.clear();
+        if self.stopped.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.pos_ms.store(ms, Ordering::Relaxed);
         sink.append(wrapped);
         sink.set_volume(f32::from_bits(self.volume.load(Ordering::Relaxed)));
         sink.set_speed(self.effective_varispeed());
@@ -864,11 +969,19 @@ fn is_mp4_container(path: &str) -> bool {
     n == 8 && head[4..8] == *b"ftyp"
 }
 
-fn open_playable_source(path: &str, skip_ms: u64) -> Result<Box<dyn rodio::Source + Send>, String> {
+pub(crate) fn has_audio_frame(path: &Path) -> bool {
+    open_playable_source(&path.to_string_lossy(), 0)
+        .is_ok_and(|(mut source, _)| source.next().is_some())
+}
+
+fn open_playable_source(
+    path: &str,
+    skip_ms: u64,
+) -> Result<(Box<dyn rodio::Source + Send>, u64), String> {
     if is_mp4_container(path) {
-        return Ok(Box::new(crate::symdec::SymphoniaSource::open_at(
-            path, skip_ms,
-        )?));
+        let src = crate::symdec::SymphoniaSource::open_at(path, skip_ms)?;
+        let actual = src.start_ms();
+        return Ok((Box::new(src), actual));
     }
     let file = File::open(path).map_err(|e| {
         crate::i18n::pick(
@@ -894,13 +1007,14 @@ fn open_playable_source(path: &str, skip_ms: u64) -> Result<Box<dyn rodio::Sourc
         // 优先走 Symphonia FormatReader::seek（FLAC SEEKTABLE / 二分帧同步、MP3 Xing/VBRI，耗时 ~1ms），
         // 仅在极端畸形无索引流报错时回退 skip_duration 线性解码跳过
         if decoder.try_seek(Duration::from_millis(skip_ms)).is_ok() {
-            return Ok(Box::new(decoder));
+            return Ok((Box::new(decoder), skip_ms));
         }
-        return Ok(Box::new(
-            decoder.skip_duration(Duration::from_millis(skip_ms)),
+        return Ok((
+            Box::new(decoder.skip_duration(Duration::from_millis(skip_ms))),
+            skip_ms,
         ));
     }
-    Ok(Box::new(decoder))
+    Ok((Box::new(decoder), 0))
 }
 
 fn subtract_output_latency(pos_ms: u64, latency_ms: u64, speed: f32) -> u64 {

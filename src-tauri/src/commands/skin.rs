@@ -9,7 +9,7 @@ use crate::AppState;
 /// 运行时放行 asset 协议路径：仅允许真实存在的常规图片文件，防止放行任意敏感文件。
 #[tauri::command]
 pub async fn asset_scope_allow(app: AppHandle, path: String) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
+    let p = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
     if !p.is_file() {
         return Err(crate::i18n::pick("文件不存在", "File does not exist").into());
     }
@@ -20,10 +20,16 @@ pub async fn asset_scope_allow(app: AppHandle, path: String) -> Result<(), Strin
         .unwrap_or_default();
     if !matches!(
         ext.as_str(),
-        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "avif" | "svg"
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
     ) {
         return Err(crate::i18n::pick("仅允许放行图片文件", "Only image files are allowed").into());
     }
+    image::ImageReader::open(&p)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .into_dimensions()
+        .map_err(|e| e.to_string())?;
     app.asset_protocol_scope()
         .allow_file(p)
         .map_err(|e| e.to_string())
@@ -69,7 +75,7 @@ fn prepare_skin_image_task(app_data: std::path::PathBuf, path: String) -> Result
         .unwrap_or_default();
     if !matches!(
         ext.as_str(),
-        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "avif"
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
     ) {
         return Err(crate::i18n::pick("不支持的图片格式", "Unsupported image format").into());
     }
@@ -93,6 +99,19 @@ fn prepare_skin_image_task(app_data: std::path::PathBuf, path: String) -> Result
     let dir = app_data.join("skins");
     let _ = std::fs::create_dir_all(&dir);
 
+    let reader = image::ImageReader::open(src)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let ext = match reader.format() {
+        Some(image::ImageFormat::Jpeg) => "jpg",
+        Some(image::ImageFormat::Png) => "png",
+        Some(image::ImageFormat::WebP) => "webp",
+        Some(image::ImageFormat::Bmp) => "bmp",
+        Some(image::ImageFormat::Gif) => "gif",
+        _ => return Err(crate::i18n::pick("不支持的图片格式", "Unsupported image format").into()),
+    };
+    let (w, h) = reader.into_dimensions().map_err(|e| e.to_string())?;
     if ext == "gif" {
         let dest = dir.join(format!("{stem}.gif"));
         if !dest.exists() {
@@ -101,27 +120,25 @@ fn prepare_skin_image_task(app_data: std::path::PathBuf, path: String) -> Result
         return Ok(dest.to_string_lossy().into_owned());
     }
 
-    for candidate_ext in ["png", "jpg", ext.as_str()] {
+    for candidate_ext in ["png", "jpg", ext] {
         let hit = dir.join(format!("{stem}.{candidate_ext}"));
         if hit.exists() {
             return Ok(hit.to_string_lossy().into_owned());
         }
     }
 
-    let (w, h) = image::ImageReader::open(src)
-        .ok()
-        .and_then(|r| r.with_guessed_format().ok())
-        .and_then(|r| r.into_dimensions().ok())
-        .ok_or_else(|| {
-            crate::i18n::pick("读取图片信息失败", "Failed to read image dimensions").to_string()
-        })?;
     if w <= 1920 && h <= 1920 {
         let dest = dir.join(format!("{stem}.{ext}"));
         std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
         return Ok(dest.to_string_lossy().into_owned());
     }
 
-    let img = image::open(src).map_err(|e| e.to_string())?;
+    let img = image::ImageReader::open(src)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .decode()
+        .map_err(|e| e.to_string())?;
     let small = img.thumbnail(1920, 1920);
     let hit = dir.join(format!("{stem}.png"));
     let hit_jpg = dir.join(format!("{stem}.jpg"));

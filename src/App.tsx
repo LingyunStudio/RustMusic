@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api } from "./api";
 import { useStore } from "./store";
@@ -290,7 +291,7 @@ export default function App() {
         return;
       }
 
-      // Esc 退出全屏保持系统级默认行为
+      if (e.defaultPrevented || document.querySelector("[data-modal-layer], [data-popup-menu]")) return;
       if (e.key === "Escape" && useStore.getState().fullscreen) {
         useStore.getState().toggleFullscreen(false);
         return;
@@ -381,7 +382,6 @@ export default function App() {
     let disposed = false;
     (async () => {
       try {
-        const { getCurrentWebview } = await import("@tauri-apps/api/webview");
         const u = await getCurrentWebview().onDragDropEvent((ev) => {
           if (ev.payload.type === "enter" || ev.payload.type === "over") {
             setIsDragging(true);

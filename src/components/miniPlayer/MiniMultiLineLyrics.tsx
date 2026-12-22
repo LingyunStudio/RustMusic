@@ -418,7 +418,7 @@ export function MiniMultiLineLyrics({
                       window.clearTimeout(resumeTimerRef.current);
                       resumeTimerRef.current = null;
                     }
-                    seek(l.timeMs);
+                    seek(Math.max(0, l.timeMs - useStore.getState().lyricOffsetMs));
                   }}
                   onDoubleClick={(e) => e.stopPropagation()}
                   style={{

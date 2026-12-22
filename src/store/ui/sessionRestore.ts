@@ -36,15 +36,9 @@ export function restoreColdPlaySession(
     let adjustedQIdx = 0;
     rawQueue.forEach((q, idx) => {
       if (!q || typeof q.kind !== "string") return;
-      if (q.kind === "track" && !trackIdSet.has(q.id as number)) {
-        if (idx < origQIdx) adjustedQIdx--;
-        return;
-      }
-      if (q.kind === "url" && !sourceIdSet.has(q.id as number)) {
-        if (idx < origQIdx) adjustedQIdx--;
-        return;
-      }
-      if (idx === origQIdx) adjustedQIdx = filteredQueue.length;
+      if (q.kind === "track" && !trackIdSet.has(q.id as number)) return;
+      if (q.kind === "url" && !sourceIdSet.has(q.id as number)) return;
+      if (idx < origQIdx) adjustedQIdx++;
       filteredQueue.push(q);
     });
     const clampedIdx =
@@ -52,10 +46,10 @@ export function restoreColdPlaySession(
         ? Math.max(0, Math.min(adjustedQIdx, filteredQueue.length - 1))
         : 0;
     const caches = saved.caches ?? {};
-    const restoredPos = Math.max(0, Number(saved.pos) || 0);
+    const originalSurvived = rawQueue[origQIdx] === filteredQueue[clampedIdx];
     const head = filteredQueue[clampedIdx];
     let restoredCurrent = saved.current ?? null;
-    if (restoredCurrent && head) {
+    if (restoredCurrent && head && originalSurvived) {
       const headMatches =
         (head.kind === "track" &&
           restoredCurrent.kind === "track" &&
@@ -77,6 +71,8 @@ export function restoreColdPlaySession(
     } else {
       restoredCurrent = null;
     }
+    const keepProgress = !!restoredCurrent;
+    const restoredPos = keepProgress ? Math.max(0, Number(saved.pos) || 0) : 0;
     if (!restoredCurrent && head?.kind === "track") {
       const lt = tracks.find((t) => t.id === head.id);
       if (lt) {
@@ -96,7 +92,7 @@ export function restoreColdPlaySession(
       const lt = tracks.find((t) => t.id === restoredCurrent.id);
       if (lt) restoredCurrent = { ...restoredCurrent, liked: lt.liked, cover: lt.cover };
     }
-    const restoredDur = Math.max(0, Number(saved.dur) || restoredCurrent?.durationMs || 0);
+    const restoredDur = Math.max(0, (keepProgress ? Number(saved.dur) : 0) || restoredCurrent?.durationMs || 0);
 
     set((s) => ({
       repeat: savedRepeat,
@@ -109,7 +105,7 @@ export function restoreColdPlaySession(
       queue: filteredQueue,
       qIndex: clampedIdx,
       upNextCount: Math.min(
-        Math.max(0, Number(saved.upNextCount) || 0),
+        Math.max(0, keepProgress ? Number(saved.upNextCount) || 0 : 0),
         Math.max(0, filteredQueue.length - 1 - clampedIdx),
       ),
       shuffleOrder:
@@ -157,15 +153,8 @@ export function setupSessionPersistence(
         st.queue[0] === prev.queue[0] &&
         st.qIndex === prev.qIndex;
       const patch: Partial<Store> = {};
-      if (
-        !isAppend &&
-        st.upNextCount > 0 &&
-        st.upNextCount === prev.upNextCount &&
-        st.history !== prev.history &&
-        st.history.length === 0
-      ) {
-        patch.upNextCount = 0;
-      }
+      const available = Math.max(0, st.queue.length - st.qIndex - 1);
+      if (st.upNextCount > available) patch.upNextCount = available;
       if (
         st.shuffle &&
         (st.shuffleOrder === prev.shuffleOrder || st.shuffleOrder.length !== st.queue.length)

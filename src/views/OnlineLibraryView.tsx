@@ -34,7 +34,8 @@ import { QrLoginModal } from "./online/QrLoginModal";
 import { RowMenu } from "./online/RowMenu";
 import type { LyricResultRow } from "./online/SearchCategoryResults";
 import type { SearchSuggestHandle } from "./online/SearchSuggestDropdown";
-import { useOnlineBrowse } from "./online/useOnlineBrowse";
+import { cacheRecSongs } from "./online/mappers";
+import { useOnlineBrowse, fetchChart } from "./online/useOnlineBrowse";
 
 export default function OnlineLibraryView({ source }: { source: Source }) {
   const { tr } = useI18n();
@@ -149,6 +150,8 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     typedState: typed,
     neteaseResults,
     neteaseTotal,
+    neteaseReqCount: useStore.getState().neteaseReqCount,
+    qqHasMore, kugouHasMore,
     neteaseSearched,
     qqResults,
     qqSearched,
@@ -242,23 +245,30 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     cancelPendingRec();
     setRec(prev.rec);
     setKw(prev.kw);
+    useStore.setState(s => ({ lastKw: { ...s.lastKw, [source]: prev.kw } }));
     setSel(new Set());
     if (prev.typedState) restoreOnlineTypedSearch(source, prev.typedState);
     else if (prev.category) setOnlineSearchCategory(source, prev.category);
     if (source === "netease") {
       useStore.setState({
+        neteaseReqCount: prev.neteaseReqCount,
+        neteaseSearching: false,
         neteaseResults: prev.neteaseResults,
         neteaseTotal: prev.neteaseTotal,
         neteaseSearched: prev.neteaseSearched,
       });
     } else if (source === "qq") {
       useStore.setState({
+        qqHasMore: prev.qqHasMore,
+        qqSearching: false,
         qqResults: prev.qqResults,
         qqSearched: prev.qqSearched,
         qqPage: prev.qqPage,
       });
     } else {
       useStore.setState({
+        kugouHasMore: prev.kugouHasMore,
+        kugouSearching: false,
         kugouResults: prev.kugouResults,
         kugouSearched: prev.kugouSearched,
         kugouPage: prev.kugouPage,
@@ -386,11 +396,6 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
 
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const recRef = useRef(rec);
-  recRef.current = rec;
-  const loadToplistRef = useRef(loadToplist);
-  loadToplistRef.current = loadToplist;
-
   const registerQueueExtender = () => {
     const tail = rowsRef.current[rowsRef.current.length - 1];
     if (!tail) return;
@@ -398,25 +403,29 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
     const tailKind = tail.kind;
     const kwAtPlay = useStore.getState().lastKw[source] || kw;
     const srcAtPlay = source;
+    let curRec = rec;
     useStore.getState().setQueueExtender(async () => {
       const st = useStore.getState();
       const last = st.queue[st.queue.length - 1];
       if (!last || last.kind !== tailKind || String(last.id) !== expectedTail) return null;
-      const curRec = recRef.current;
       if (curRec) {
         if (curRec.origin !== "top" || !curRec.recHasMore || curRec.topId == null) return null;
-        const fresh = await loadToplistRef.current(
+        const { next, fresh } = await fetchChart(srcAtPlay,
           { id: curRec.topId, name: curRec.title, cover: curRec.cover },
-          (curRec.recPage ?? 1) + 1,
-        );
-        if (!fresh.length) return null;
+          (curRec.recPage ?? 1) + 1, curRec.subtitle ?? "", curRec);
+        if (!fresh.length || st.queueExtender !== useStore.getState().queueExtender) return null;
+        cacheRecSongs(next);
+        if (useStore.getState().onlineRec[srcAtPlay] === curRec) st.setOnlineRec(srcAtPlay, next);
+        curRec = next;
         expectedTail = String(fresh[fresh.length - 1].id);
         return fresh;
       }
+      if (st.lastKw[srcAtPlay] !== kwAtPlay) return null;
       if (srcAtPlay === "netease") {
-        if (st.neteaseResults.length >= st.neteaseTotal) return null;
+        if (st.neteaseReqCount >= st.neteaseTotal) return null;
         const before = st.neteaseResults.length;
         await neteaseSearch(kwAtPlay, true);
+        if (useStore.getState().lastKw[srcAtPlay] !== kwAtPlay) return null;
         const fresh = useStore.getState().neteaseResults.slice(before);
         if (!fresh.length) return null;
         expectedTail = String(fresh[fresh.length - 1].id);
@@ -426,6 +435,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
         if (!st.qqHasMore) return null;
         const before = st.qqResults.length;
         await qqSearch(kwAtPlay, true);
+        if (useStore.getState().lastKw[srcAtPlay] !== kwAtPlay) return null;
         const fresh = useStore.getState().qqResults.slice(before);
         if (!fresh.length) return null;
         expectedTail = String(fresh[fresh.length - 1].id);
@@ -434,6 +444,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
       if (!st.kugouHasMore) return null;
       const before = st.kugouResults.length;
       await kugouSearch(kwAtPlay, true);
+      if (useStore.getState().lastKw[srcAtPlay] !== kwAtPlay) return null;
       const fresh = useStore.getState().kugouResults.slice(before);
       if (!fresh.length) return null;
       expectedTail = String(fresh[fresh.length - 1].id);

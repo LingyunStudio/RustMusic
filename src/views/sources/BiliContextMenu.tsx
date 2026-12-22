@@ -1,3 +1,4 @@
+import { MenuSurface } from "../../components/MenuSurface";
 import { createPortal } from "react-dom";
 import { Heart, ListMusic, Play, Users } from "lucide-react";
 import { useI18n } from "../../i18n";
@@ -40,11 +41,11 @@ export function BiliContextMenu({
 
   const p = clampMenuPos(menu.x, menu.y, 215, menu.row.mid ? 236 : 200);
   return createPortal(
-    <div
+    <MenuSurface
       className="fixed z-[75] w-[215px] glass-strong rounded-xl p-1.5 shadow-2xl anim-menu"
       style={{ left: p.x, top: p.y }}
       onMouseDown={(e) => e.stopPropagation()}
-      onMouseLeave={onClose}
+      onDismiss={onClose}
     >
       <button
         className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
@@ -118,7 +119,7 @@ export function BiliContextMenu({
           </button>
         </>
       )}
-    </div>,
+    </MenuSurface>,
     document.body,
   );
 }

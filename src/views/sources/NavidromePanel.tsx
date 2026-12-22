@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MenuSurface } from "../../components/MenuSurface";
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { api } from "../../api";
 import { useStore } from "../../store";
+import { capOnlineCache, pinnedIdsOf } from "../../store/onlineCache";
 import { useI18n } from "../../i18n";
 import { useLocatePill } from "../../hooks/useLocatePill";
 import { useVirtualWindow } from "../../hooks/useVirtualWindow";
@@ -353,10 +355,6 @@ export default function NavidromePanel() {
   });
   const allSongsLenRef = useRef(allSongs.length);
   allSongsLenRef.current = allSongs.length;
-  const totalRef = useRef(total);
-  totalRef.current = total;
-  const loadMoreSongsRef = useRef(loadMoreSongs);
-  loadMoreSongsRef.current = loadMoreSongs;
   const locatedRef = useRef(false);
 
   // 首页歌曲加载完成后：正在播放的 Navidrome 歌曲若在列表中，定位到它
@@ -371,17 +369,33 @@ export default function NavidromePanel() {
 
   const registerQueueExtender = (expectedTail: string) => {
     let tail = expectedTail;
+    let offset = allSongs.length;
+    let count = total;
+    const seen = new Set(allSongs.map(s => s.id));
     useStore.getState().setQueueExtender(async () => {
       const st = useStore.getState();
       const last = st.queue[st.queue.length - 1];
       if (!last || last.kind !== "navidrome" || String(last.id) !== tail) {
         return null; // 队列尾部已变：上下文过期
       }
-      if (allSongsLenRef.current >= totalRef.current) return null;
-      const fresh = await loadMoreSongsRef.current();
-      if (!fresh?.length) return null;
+      if (offset >= count) return null;
+      const page = await api.navidromeAllSongs(server, username, offset);
+      if (st.queueExtender !== useStore.getState().queueExtender) return null;
+      count = page.total;
+      offset += page.songs.length;
+      const fresh = page.songs.filter(song => !seen.has(song.id) && seen.add(song.id));
+      if (!fresh.length) return null;
       tail = String(fresh[fresh.length - 1].id);
-      return fresh.map(queueItemOf);
+      useStore.setState(st => {
+        const ndCache = { ...st.ndCache };
+        for (const s of fresh) ndCache[s.id] = {
+          title: s.title, artist: s.artist, album: s.album, cover: s.coverUrl, durationMs: s.duration * 1000,
+        };
+        const pinned = pinnedIdsOf("navidrome", st);
+        for (const song of fresh) pinned.add(song.id);
+        return { ndCache: capOnlineCache("nd", ndCache, st.ndCache, pinned) };
+      });
+      return fresh.map(s => ({ kind: "navidrome" as const, id: s.id }));
     });
   };
 
@@ -756,19 +770,19 @@ export default function NavidromePanel() {
       {/* 右键菜单 */}
       {menu &&
         createPortal(
-          <div
+          <MenuSurface
             className="fixed z-[75] w-[215px] glass-strong rounded-xl p-1.5 shadow-2xl anim-menu"
             style={(() => {
               const p = clampMenuPos(menu.x, menu.y, 215, 220);
               return { left: p.x, top: p.y };
             })()}
             onMouseDown={(e) => e.stopPropagation()}
-            onMouseLeave={() => setMenu(null)}
+            onDismiss={() => setMenu(null)}
           >
             <button
               className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
               onClick={() => {
-                playSong(menu.song);
+                playSong(menu.song, view.page === "songs" ? allSongs : albumSongs);
                 setMenu(null);
               }}
             >
@@ -820,7 +834,7 @@ export default function NavidromePanel() {
             >
               <Download size={13} /> {tr("下载到资料库", "Download to Library")}
             </button>
-          </div>,
+          </MenuSurface>,
           document.body
         )}
 

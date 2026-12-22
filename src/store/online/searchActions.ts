@@ -13,10 +13,6 @@ const searchGen: Record<"netease" | "qq" | "kugou", number> = {
   qq: 0,
   kugou: 0,
 };
-/** 网易云搜索已请求条数（去重后 results.length 会小于服务端已消费数，
- *  直接用 length 当 offset 会基准漂移、反复拉同一批重复条目） */
-let neteaseReqCount = 0;
-
 /** 分页追加按 id 去重：服务端结果集在两次请求间变动会返回重叠条目 */
 function dedupeAppend<T extends { id: string | number }>(old: T[], add: T[]): T[] {
   const seen = new Set(old.map((t) => String(t.id)));
@@ -178,6 +174,8 @@ export function createSearchActions(set: SetFn, get: GetFn): Pick<Store, SearchA
   },
 
   restoreOnlineTypedSearch(source, snapshot) {
+    searchGen[source]++;
+    loadMoreBusy[source] = false;
     typedSearchGen[source] += 1;
     typedLoadMoreBusy[source] = false;
     set((s) => ({
@@ -403,6 +401,7 @@ export function createSearchActions(set: SetFn, get: GetFn): Pick<Store, SearchA
         ? {
             neteaseResults: [],
             neteaseTotal: 0,
+            neteaseReqCount: 0,
             neteaseSearched: false,
             neteaseSearching: false,
           }
@@ -439,9 +438,8 @@ export function createSearchActions(set: SetFn, get: GetFn): Pick<Store, SearchA
         ? { neteaseSearching: true }
         : { neteaseSearching: true, neteaseSearched: true, neteaseResults: [], neteaseTotal: 0 }
     );
-    if (!append) neteaseReqCount = 0;
     try {
-      const offset = append ? neteaseReqCount : 0;
+      const offset = append ? get().neteaseReqCount : 0;
       const r = await api.neteaseSearch(keyword, offset);
       if (gen !== searchGen.netease) return;
       const cache = { ...get().neteaseCache };
@@ -452,9 +450,9 @@ export function createSearchActions(set: SetFn, get: GetFn): Pick<Store, SearchA
         neteaseTotal: r.total,
         neteaseSearching: false,
         // 计数用服务端返回的原始条数（去重前的已消费量）
+        neteaseReqCount: offset + r.songs.length,
         neteaseCache: capOnlineCache("netease", cache, get().neteaseCache, pinnedIdsOf("netease", get())),
       }));
-      neteaseReqCount += r.songs.length;
     } catch (e) {
       if (gen === searchGen.netease) {
         set({ neteaseSearching: false });

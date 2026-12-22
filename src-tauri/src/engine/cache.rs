@@ -178,8 +178,15 @@ impl Engine {
     /// 运行时热切换音频缓存目录（迁移完成后调用，无需重启）
     pub fn set_downloads_dir(&self, dir: PathBuf) {
         let _ = std::fs::create_dir_all(&dir);
-        let mut current = self.downloads_dir.write();
-        *current = dir;
+        let old = std::mem::replace(&mut *self.downloads_dir.write(), dir.clone());
+        if let Some(track) = self.current.write().as_mut() {
+            if let Ok(name) = std::path::Path::new(&track.path).strip_prefix(&old) {
+                let moved = dir.join(name);
+                if moved.is_file() {
+                    track.path = moved.to_string_lossy().into_owned();
+                }
+            }
+        }
         *self.cache_index.lock() = None;
     }
 
@@ -209,6 +216,21 @@ impl Engine {
         }
         let (key, ext) = self.cache_key_for(&url, &info);
         let cache = self.cache_path_for(&key, &ext);
+        let replay = self
+            .active_streaming
+            .read()
+            .as_ref()
+            .and_then(|(_, active)| {
+                let (_, _, done, failed) = active.snapshot();
+                (done && !failed && active.dest == cache && active.part.exists())
+                    .then(|| active.clone())
+            });
+        if let Some(active) = replay {
+            let mut info = info;
+            info.path = cache.to_string_lossy().into_owned();
+            active.cancel_readers();
+            return self.play_requested(request_id, info);
+        }
         if cache.exists() && cache.metadata().map(|m| m.len() > 0).unwrap_or(false) {
             // 命中缓存：更新访问时间（LRU 依据），当前曲目直接播放
             let _ = filetime::set_file_mtime(
@@ -229,7 +251,6 @@ impl Engine {
             intent.check(request_id)?;
             intent.waiting = Some(key.clone());
         }
-        let is_bili = info.kind == "bilibili";
         let prebuffer_bytes: u64 = if ext == "flac" || ext == "wav" {
             256 * 1024
         } else {
@@ -246,9 +267,16 @@ impl Engine {
                 (Arc::clone(shared), true)
             } else {
                 let shared = crate::streaming::StreamingDownload::new(
-                    cache.with_extension("part"),
+                    cache.with_extension(format!("{}.{}.part", std::process::id(), request_id)),
                     cache.clone(),
                 );
+                let weak = Arc::downgrade(self);
+                shared.on_rename(move |path| {
+                    if let Some(engine) = weak.upgrade() {
+                        engine.update_index(&path, true);
+                        engine.evict_cache();
+                    }
+                });
                 dl.insert(key.clone(), Arc::clone(&shared));
                 (shared, false)
             }
@@ -258,7 +286,7 @@ impl Engine {
         {
             let engine = Arc::clone(&engine);
             let shared = Arc::clone(&shared);
-            let url = url.clone();
+            let progress_key = key.clone();
             let key = key.clone();
             let mut info = info.clone();
             info.path = cache.to_string_lossy().into_owned();
@@ -276,6 +304,18 @@ impl Engine {
                     return;
                 }
                 // 完整文件和预缓冲争用同一把切歌锁。锁内认领，失败时交还给完整文件。
+                // 探测可能等网络，先准备解码器，提交时才持有切换锁。
+                if engine
+                    .active_streaming
+                    .read()
+                    .as_ref()
+                    .is_some_and(|(_, old)| Arc::ptr_eq(old, &shared))
+                {
+                    shared.cancel_readers();
+                }
+                let Ok((source, _)) = Engine::open_stream_source(shared.clone(), 0) else {
+                    return;
+                };
                 let _tx = engine.transition_mu.lock();
                 {
                     let mut intent = engine.intent.lock();
@@ -283,10 +323,16 @@ impl Engine {
                         return;
                     }
                 }
-                if let Some((_, old)) = engine.active_streaming.write().replace((info.path.clone(), shared)) {
-                    old.cancel_readers();
+                if let Some((_, old)) = engine
+                    .active_streaming
+                    .write()
+                    .replace((info.path.clone(), shared.clone()))
+                {
+                    if !Arc::ptr_eq(&old, &shared) {
+                        old.cancel_readers();
+                    }
                 }
-                let result = engine.start_file_locked(info);
+                let result = engine.start_prepared_locked(info, Some(source));
                 let mut intent = engine.intent.lock();
                 if result.is_err() {
                     engine.active_streaming.write().take();
@@ -300,7 +346,7 @@ impl Engine {
                     drop(intent);
                     let _ = engine.app.emit(
                         "download://progress",
-                        serde_json::json!({ "url": url, "done": true, "stream": true }),
+                        serde_json::json!({ "url": progress_key, "done": true, "stream": true }),
                     );
                 }
             });
@@ -310,7 +356,7 @@ impl Engine {
         }
 
         std::thread::spawn(move || {
-            let result = download_to(&app, &engine, &key, &url, &cache, is_bili, Some(&shared));
+            let result = download_inner(&app, &engine, &key, &url, &cache, &info, Some(&shared));
             if result.is_err() {
                 // 取流或创建缓存文件提前失败也必须唤醒预缓冲线程。
                 shared.finish(false, 0);
@@ -333,9 +379,11 @@ impl Engine {
                 }
                 Ok(()) => {
                     let failure = waiting.and_then(|id| {
-                        let part = cache.with_extension("part");
-                        let path = if !cache.exists() && part.exists()
-                            && std::fs::rename(&part, &cache).is_err() {
+                        let part = shared.part.clone();
+                        let path = if !cache.exists()
+                            && part.exists()
+                            && std::fs::rename(&part, &cache).is_err()
+                        {
                             part
                         } else {
                             cache.clone()
@@ -360,7 +408,7 @@ impl Engine {
             if engine.finish_request(id).is_ok() {
                 let _ = app.emit(
                     "download://progress",
-                    serde_json::json!({ "url": url, "done": true, "stream": true, "error": error }),
+                    serde_json::json!({ "url": key, "done": true, "stream": true, "error": error }),
                 );
                 crate::webview_suspend::emit_to_frontend(
                     &app,
@@ -429,11 +477,23 @@ impl Engine {
             .as_ref()
             .map(|c| c.path.clone())
             .unwrap_or_default();
-        let active_dl: std::collections::HashSet<String> =
-            self.downloading.read().keys().cloned().collect();
+        let active_dl: std::collections::HashSet<PathBuf> = self
+            .downloading
+            .read()
+            .values()
+            .map(|s| s.part.clone())
+            .collect();
+        let active_part = self
+            .active_streaming
+            .read()
+            .as_ref()
+            .map(|(_, s)| s.part.clone());
         let mut n = 0u32;
         for (p, _, _) in self.cache_entries() {
-            if !playing.is_empty() && p == PathBuf::from(&playing) {
+            if p.extension().is_some_and(|x| x == "rm_migrating") {
+                continue;
+            }
+            if !playing.is_empty() && p == Path::new(&playing) {
                 continue;
             }
             if std::fs::remove_file(&p).is_ok() {
@@ -449,8 +509,11 @@ impl Engine {
                 if p.extension().and_then(|x| x.to_str()) != Some("part") {
                     continue;
                 }
-                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-                if active_dl.contains(stem) {
+                if active_dl.contains(&p)
+                    || active_part.as_ref() == Some(&p)
+                    || p == Path::new(&playing)
+                    || self.downloading.read().values().any(|s| s.part == p)
+                {
                     continue;
                 }
                 if std::fs::remove_file(&p).is_ok() {
@@ -514,35 +577,18 @@ fn probe_duration(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 /// 下载 URL 到本地缓存文件，通过 download://progress 事件回报进度
-fn download_to(
-    app: &AppHandle,
-    engine: &Engine,
-    key: &str,
-    url: &str,
-    dest: &Path,
-    with_bili_headers: bool,
-    stream: Option<&Arc<crate::streaming::StreamingDownload>>,
-) -> Result<(), String> {
-    let r = download_inner(app, engine, key, url, dest, with_bili_headers, stream);
-    if let Some(s) = stream {
-        // 保证失败时读取端也能立即终止（成功路径已在 inner 内 finish）
-        if r.is_err() {
-            s.finish(false, 0);
-        }
-    }
-    r
-}
-
 fn download_inner(
     app: &AppHandle,
     engine: &Engine,
     key: &str,
     url: &str,
     dest: &Path,
-    with_bili_headers: bool,
+    info: &TrackInfo,
     stream: Option<&Arc<crate::streaming::StreamingDownload>>,
 ) -> Result<(), String> {
-    let part = dest.with_extension("part");
+    let part = stream
+        .map(|s| s.part.clone())
+        .unwrap_or_else(|| dest.with_extension("part"));
     // 复用共享直连连接池（国内音源一律直连）；Navidrome 自建服可能部署在海外，
     // 按「直连优先 → 传输失败自动切系统代理」处理。
     let resp = if key.starts_with("nd-") {
@@ -561,7 +607,7 @@ fn download_inner(
             let mut req = crate::net::shared_agent()
                 .get(url)
                 .timeout(Duration::from_secs(600));
-            if with_bili_headers {
+            if info.kind == "bilibili" {
                 req = req
                     .set("Referer", "https://www.bilibili.com/")
                     .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
@@ -593,7 +639,7 @@ fn download_inner(
         })
         .unwrap_or_default();
 
-    let mut file = File::create(&part).map_err(|e| {
+    let mut file = File::create_new(&part).map_err(|e| {
         crate::i18n::pick(
             format!("创建缓存文件失败: {e}"),
             format!("Failed to create cache file: {e}"),
@@ -644,13 +690,13 @@ fn download_inner(
                     };
                     let _ = app.emit(
                         "download://progress",
-                        serde_json::json!({ "url": url, "received": received, "total": total, "pct": pct, "done": false, "stream": true }),
+                        serde_json::json!({ "url": key, "title": info.title, "received": received, "total": total, "pct": pct, "done": false, "stream": true }),
                     );
                 }
             }
         }
         // 校验完整性：服务端提前关闭连接（received < Content-Length）不能当成完整缓存落盘
-        if total > 0 && received < total {
+        if received == 0 || (total > 0 && received < total) {
             return Err(crate::i18n::pick(
                 format!("下载数据流不完整（{received}/{total} 字节）"),
                 format!("Incomplete audio stream ({received}/{total} bytes)"),
@@ -688,7 +734,7 @@ fn download_inner(
     if engine.intent.lock().waiting.as_deref() == Some(key) {
         let _ = app.emit(
             "download://progress",
-            serde_json::json!({ "url": url, "received": received, "total": if total == 0 { received } else { total }, "pct": 100, "done": true, "stream": true }),
+            serde_json::json!({ "url": key, "received": received, "total": if total == 0 { received } else { total }, "pct": 100, "done": true, "stream": true }),
         );
     }
     if !title_hint.is_empty() {

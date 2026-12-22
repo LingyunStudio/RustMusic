@@ -519,11 +519,13 @@ html[data-ui="skeuo"] .skin-picker-fixed {
   --ink-2: var(--ink-2-t);
   --ink-3: var(--ink-3-t);
 }
+html[data-ui="skeuo"][data-skin="on"][data-skin-key="custom"][data-skin-tone="dark"]:not([data-custom-text]),
 html[data-ui="skeuo"][data-skin="on"][data-custom-text="light"] {
   --ink: #ffffff;
   --ink-2: rgba(255, 255, 255, 0.88);
   --ink-3: rgba(255, 255, 255, 0.68);
 }
+html[data-ui="skeuo"][data-skin="on"][data-skin-key="custom"][data-skin-tone="light"]:not([data-custom-text]),
 html[data-ui="skeuo"][data-skin="on"][data-custom-text="dark"] {
   --ink: #1a202c;
   --ink-2: rgba(26, 32, 44, 0.86);

@@ -458,6 +458,15 @@ fn download_to_dest(
     } else {
         dest.to_path_buf()
     };
+    if !crate::engine::has_audio_frame(part) {
+        return finish_err(
+            crate::i18n::pick(
+                "下载内容没有可解码的音频帧",
+                "Download contains no decodable audio frame",
+            )
+            .into(),
+        );
+    }
     if let Err(e) = std::fs::rename(part, &final_dest) {
         return finish_err(crate::i18n::pick(
             format!("保存文件失败: {e}"),
@@ -480,7 +489,7 @@ fn download_to_dest(
         .ok()
         .flatten()
         .map(|t| {
-            let mut p = crate::lyrics::parse(&t.lrc);
+            let mut p = crate::lyrics::parse_online(&t.lrc);
             if let Some(tr) = &t.trans {
                 crate::lyrics::attach_translations(&mut p, tr);
             }
@@ -490,7 +499,7 @@ fn download_to_dest(
             .ok()
             .flatten()
             .map(|ql| {
-                let mut p = crate::lyrics::parse(&ql.lrc);
+                let mut p = crate::lyrics::parse_online(&ql.lrc);
                 if let Some(tr) = &ql.trans {
                     crate::lyrics::attach_translations(&mut p, tr);
                 }
@@ -498,7 +507,7 @@ fn download_to_dest(
             })
             .or_else(|| {
                 crate::qq::lyric(&req.id).ok().flatten().map(|lt| {
-                    let mut p = crate::lyrics::parse(&lt.lrc);
+                    let mut p = crate::lyrics::parse_online(&lt.lrc);
                     if let Some(tr) = &lt.trans {
                         crate::lyrics::attach_translations(&mut p, tr);
                     }
@@ -506,7 +515,7 @@ fn download_to_dest(
                 })
             }),
         "kugou" => crate::kugou::lyric(&req.id).ok().flatten().map(|kl| {
-            let mut p = crate::lyrics::parse(&kl.lrc);
+            let mut p = crate::lyrics::parse_online(&kl.lrc);
             if let Some(trans_lines) = &kl.trans_lines {
                 crate::lyrics::attach_translation_lines(&mut p, trans_lines);
             }
@@ -525,6 +534,7 @@ fn download_to_dest(
             title,
             &req.artist,
             &req.album,
+            &req.cover_url,
             &resolved_cover,
             lyrics.as_deref(),
         );
@@ -535,7 +545,7 @@ fn download_to_dest(
     //    静默入库——空/半截文件曾以 0 秒坏曲目的身份混进资料库
     let parsed = crate::library::parse_track(&final_dest, &state.app_data);
     let mut track = match parsed {
-        Some(t) if t.duration > 0.0 || req.duration_ms > 0 || received >= 64 * 1024 => t,
+        Some(t) if t.duration > 0.0 || crate::engine::has_audio_frame(&final_dest) => t,
         _ => {
             let _ = std::fs::remove_file(&final_dest);
             return Err(crate::i18n::pick(

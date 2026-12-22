@@ -215,7 +215,7 @@ fn parse_mini_pos(raw: &str) -> Option<(i32, i32)> {
     Some((p[0], p[1]))
 }
 
-fn is_rect_visible_on_monitors(
+pub(crate) fn is_rect_visible_on_monitors(
     app: &AppHandle,
     x: i32,
     y: i32,
@@ -411,13 +411,17 @@ pub(crate) fn restore_main_geom(app: &AppHandle, conn: &rusqlite::Connection) {
         return;
     }
     if !is_rect_visible_on_monitors(app, x, y, width, height, 120, 80) {
+        let _ = w.center();
         return;
     }
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
     let sf = w.scale_factor().unwrap_or(1.0);
     let min_w = (880.0 * sf).round() as u32;
     let min_h = (600.0 * sf).round() as u32;
-    let _ = w.set_size(tauri::PhysicalSize::new(width.max(min_w), height.max(min_h)));
-    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    let _ = w.set_size(tauri::PhysicalSize::new(
+        width.max(min_w),
+        height.max(min_h),
+    ));
     if is_max {
         let _ = w.maximize();
     }
@@ -470,8 +474,12 @@ pub(crate) fn enter_mini_mode(app: &AppHandle) {
 
     run_on_ui_sync(app, move || {
         if let Some(w) = app_ui.get_webview_window("main") {
+            let fullscreen = w.is_fullscreen().unwrap_or(false);
+            if fullscreen {
+                let _ = w.set_fullscreen(false);
+            }
             let is_max = w.is_maximized().unwrap_or(false);
-            if !was_mini {
+            if !was_mini && !fullscreen {
                 if let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) {
                     let sf = w.scale_factor().unwrap_or(1.0);
                     let lw = size.width as f64 / sf;
@@ -549,7 +557,19 @@ pub(crate) fn exit_mini_mode(app: &AppHandle) {
                 let p: Vec<f64> = s.split(',').filter_map(|v| v.parse().ok()).collect();
                 if p.len() == 5 {
                     let (x, y, width, height, is_max) = (p[0], p[1], p[2], p[3], p[4] > 0.5);
-                    if width >= 600.0 && height >= 400.0 {
+                    if width >= 600.0
+                        && height >= 400.0
+                        && is_rect_visible_on_monitors(
+                            &app_ui,
+                            x as i32,
+                            y as i32,
+                            width as u32,
+                            height as u32,
+                            120,
+                            80,
+                        )
+                    {
+                        let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
                         let sf = w.scale_factor().unwrap_or(1.0);
                         let min_w = (880.0 * sf).round();
                         let min_h = (600.0 * sf).round();
@@ -558,7 +578,6 @@ pub(crate) fn exit_mini_mode(app: &AppHandle) {
                             width.max(min_w) as u32,
                             height.max(min_h) as u32,
                         ));
-                        let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
                         if is_max {
                             let _ = w.maximize();
                         }

@@ -158,7 +158,7 @@ pub async fn qq_lyric(app: AppHandle, songmid: String) -> Result<LyricsPayload, 
             crate::qq::play_lyric_info(&songmid, None)
         };
         if let Ok(Some(ql)) = play_res {
-            let mut p = lyrics::parse(&ql.lrc);
+            let mut p = lyrics::parse_online(&ql.lrc);
             if p.synced {
                 if let Some(t) = &ql.trans {
                     lyrics::attach_translations(&mut p, t);
@@ -173,7 +173,7 @@ pub async fn qq_lyric(app: AppHandle, songmid: String) -> Result<LyricsPayload, 
         let Some(lt) = lt else {
             return Ok(LyricsPayload::new(false, vec![]));
         };
-        let mut p = lyrics::parse(&lt.lrc);
+        let mut p = lyrics::parse_online(&lt.lrc);
         if let Some(t) = &lt.trans {
             lyrics::attach_translations(&mut p, t);
         }
@@ -231,7 +231,8 @@ pub async fn qq_status(app: AppHandle) -> Result<serde_json::Value, String> {
     let task_app = app.clone();
     super::blocking(move || {
         let state = task_app.state::<AppState>();
-        let Some(sess) = load_qq_session(&state) else {
+        let (generation, session) = crate::provider_auth::session_snapshot(&state);
+        let Some(sess) = session else {
             return Ok(json!({ "loggedIn": false, "nickname": "" }));
         };
         let now = crate::qq::now_secs();
@@ -250,21 +251,24 @@ pub async fn qq_status(app: AppHandle) -> Result<serde_json::Value, String> {
                         if crate::qq::check_session_expired(&sess.musicid, &sess.musickey)
                             == Some(true)
                         {
-                            clear_qq_session(Some(&task_app), &state, false);
-                            return Ok(json!({ "loggedIn": false, "nickname": "" }));
+                            if crate::provider_auth::clear_qq_if_current(Some(&task_app), &state, generation, false) {
+                                return Ok(json!({ "loggedIn": false, "nickname": "" }));
+                            }
                         }
                     }
                     Err(_) => {}
                 }
             } else if crate::qq::check_session_expired(&sess.musicid, &sess.musickey) == Some(true)
             {
-                clear_qq_session(Some(&task_app), &state, false);
-                return Ok(json!({ "loggedIn": false, "nickname": "" }));
+                if crate::provider_auth::clear_qq_if_current(Some(&task_app), &state, generation, false) {
+                    return Ok(json!({ "loggedIn": false, "nickname": "" }));
+                }
             }
         } else if sess.needs_proactive_refresh(now) {
             maybe_spawn_proactive_refresh(task_app.clone(), sess.musickey.clone());
         }
-        Ok(json!({ "loggedIn": true, "nickname": sess.nickname }))
+        let current = load_qq_session(&state);
+        Ok(json!({ "loggedIn": current.is_some(), "nickname": current.map(|s| s.nickname).unwrap_or_default() }))
     })
     .await
 }

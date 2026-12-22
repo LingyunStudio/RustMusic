@@ -251,19 +251,27 @@ mod imp {
             let Some(listener) = active.listener.take() else {
                 return;
             };
+            if listener.set_nonblocking(true).is_err() {
+                return;
+            }
             let shutdown = Arc::clone(&active.shutdown);
             let handle = std::thread::Builder::new()
                 .name("single-instance-watcher".into())
-                .spawn(move || loop {
-                    match listener.accept() {
-                        Ok((_stream, _)) => {
-                            if shutdown.load(Ordering::SeqCst) {
-                                break;
+                .spawn(move || {
+                    while !shutdown.load(Ordering::SeqCst) {
+                        match listener.accept() {
+                            Ok((_stream, _)) => {
+                                if shutdown.load(Ordering::SeqCst) {
+                                    break;
+                                }
+                                on_activate();
                             }
-                            on_activate();
+                            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                                std::thread::park_timeout(std::time::Duration::from_millis(150));
+                            }
+                            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                            Err(_) => break,
                         }
-                        Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                        Err(_) => break,
                     }
                 })
                 .ok();
@@ -368,19 +376,27 @@ mod imp {
             let Some(listener) = active.listener.take() else {
                 return;
             };
+            if listener.set_nonblocking(true).is_err() {
+                return;
+            }
             let shutdown = Arc::clone(&active.shutdown);
             let handle = std::thread::Builder::new()
                 .name("single-instance-watcher".into())
-                .spawn(move || loop {
-                    match listener.accept() {
-                        Ok((_stream, _)) => {
-                            if shutdown.load(Ordering::SeqCst) {
-                                break;
+                .spawn(move || {
+                    while !shutdown.load(Ordering::SeqCst) {
+                        match listener.accept() {
+                            Ok((_stream, _)) => {
+                                if shutdown.load(Ordering::SeqCst) {
+                                    break;
+                                }
+                                on_activate();
                             }
-                            on_activate();
+                            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                                std::thread::park_timeout(std::time::Duration::from_millis(150));
+                            }
+                            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                            Err(_) => break,
                         }
-                        Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                        Err(_) => break,
                     }
                 })
                 .ok();
@@ -393,7 +409,7 @@ mod imp {
             };
             active.shutdown.store(true, Ordering::SeqCst);
             if let Some(jh) = active.watcher.take() {
-                let _ = UnixStream::connect(&active.path);
+                jh.thread().unpark();
                 let _ = jh.join();
             }
             drop(active.listener);

@@ -51,10 +51,11 @@ pub fn get(key: &str) -> Option<String> {
     if let Some(hit) = cache().read().get(key) {
         return hit.clone();
     }
-    let val = entry(key)
-        .ok()
-        .and_then(|e| e.get_password().ok())
-        .filter(|s| !s.is_empty());
+    let val = match entry(key).ok()?.get_password() {
+        Ok(value) => Some(value).filter(|s| !s.is_empty()),
+        Err(keyring::Error::NoEntry) => None,
+        Err(_) => return None,
+    };
     cache().write().insert(key.to_string(), val.clone());
     val
 }

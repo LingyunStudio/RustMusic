@@ -204,15 +204,15 @@ pub async fn delete_tracks(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<i64>,
-) -> Result<u32, String> {
+) -> Result<Vec<i64>, String> {
     let _ = state;
     let task_app = app.clone();
     super::blocking(move || delete_tracks_task(&task_app, ids)).await
 }
 
-fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<u32, String> {
+fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<Vec<i64>, String> {
     if ids.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     let state = app.state::<AppState>();
     let engine = super::engine_clone(&state);
@@ -315,7 +315,7 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<u32, String> {
         }
     }
 
-    Ok(successful_ids.len() as u32)
+    Ok(successful_ids)
 }
 
 #[derive(serde::Deserialize)]

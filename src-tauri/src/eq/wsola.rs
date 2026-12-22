@@ -165,7 +165,7 @@ impl WsolaStretcher {
                     }
                 }
                 self.in_start_frame += avail;
-                self.out_src_step = (avail as f64) / (out_rem as f64);
+                self.out_src_step = (rem as f64) / (out_rem as f64);
                 return !self.out_buf.is_empty();
             }
             self.in_start_frame += avail;
@@ -246,6 +246,22 @@ impl WsolaStretcher {
         self.drift = (ideal_need - best_cand as f64).clamp(-(hop as f64), hop as f64);
         self.out_src_step = best_cand as f64 / hop as f64;
         true
+    }
+
+    /// 直通前只排空尚未输出的整帧。合成块的前 hop 帧已经输出。
+    pub(super) fn drain_unplayed(&mut self) {
+        let start = (self.in_start_frame + if self.has_tail { self.hop } else { 0 })
+            .saturating_mul(self.channels)
+            .min(self.in_buf.len());
+        self.in_buf.drain(..start);
+        std::mem::swap(&mut self.in_buf, &mut self.out_buf);
+        self.in_buf.clear();
+        self.in_start_frame = 0;
+        self.has_tail = false;
+        self.out_idx = 0;
+        self.drift = 0.0;
+        self.out_src_step = 1.0;
+        self.input_eof = false;
     }
 
     /// 取一个输出样本，同时在帧边界返回真实推进的源帧数增量

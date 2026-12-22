@@ -50,7 +50,7 @@ export async function pushDesktopLyrics(
     | "desktopLyricsOn"
     | "speed"
     | "lyricOffsetMs"
-  > & { dlyricsColors?: DesktopLyricsColors }
+  > & { dlyricsColors?: DesktopLyricsColors; lyricsShowTrans?: boolean }
 ) {
   syncMenubarLyrics(s);
   syncTaskbarLyrics(s);
@@ -62,13 +62,15 @@ export async function pushDesktopLyrics(
     const lyricOffsetMs = s.lyricOffsetMs ?? 0;
     const colors = s.dlyricsColors ?? loadDesktopLyricsColors();
     const linesChanged = lines !== lastPushedLines;
-    const metaKey = `${synced ? 1 : 0}|${title}|${artist}|${lyricOffsetMs}|${colors.sung}|${colors.unsung}|${colors.next}`;
+    const showTrans = s.lyricsShowTrans !== false;
+    const metaKey = `${showTrans}|${s.playing ? 'playing' : s.pos}|${synced ? 1 : 0}|${title}|${artist}|${lyricOffsetMs}|${colors.sung}|${colors.unsung}|${colors.next}`;
     if (!linesChanged && metaKey === lastMetaKey) return;
     lastPushedLines = lines;
     lastMetaKey = metaKey;
     await api.dlyricsSetState({
       ...(linesChanged ? { lines } : {}),
-      synced,
+      synced, showTrans,
+      pos: s.pos, playing: s.playing, dur: s.dur, speed: s.speed,
       lyricOffsetMs,
       title,
       artist,

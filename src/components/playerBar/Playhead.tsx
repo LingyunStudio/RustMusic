@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "../../store";
 import { fmtTime } from "../../utils";
 import Slider from "../Slider";
@@ -13,6 +13,10 @@ export function Playhead({ fallbackTotal }: { fallbackTotal: number }) {
   const [dragVal, setDragVal] = useState<number | null>(null);
   const shown = dragVal ?? pos;
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
+  const dragging = useRef(false);
+  useEffect(() => () => {
+    if (dragging.current) setScrubbing(false);
+  }, [setScrubbing]);
   const barRef = useRef<HTMLDivElement>(null);
   const ratioOf = (clientX: number) => {
     const el = barRef.current;
@@ -39,16 +43,19 @@ export function Playhead({ fallbackTotal }: { fallbackTotal: number }) {
           max={total || 1}
           onChange={(v) => {
             if (dragVal == null) {
+              dragging.current = true;
               setScrubbing(true);
               setHoverRatio(null);
             }
             setDragVal(v);
           }}
           onCommit={(v) => {
+            dragging.current = false;
             setDragVal(null);
             seek(v);
           }}
           onCancel={() => {
+            dragging.current = false;
             setDragVal(null);
             setScrubbing(false);
           }}

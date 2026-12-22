@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MenuSurface } from "./MenuSurface";
 import { createPortal } from "react-dom";
 import {
   Check,
@@ -509,7 +510,7 @@ export default function LibraryFolderRail({
       {/* 目录右键菜单 */}
       {ctxMenu &&
         createPortal(
-          <div
+          <MenuSurface
             className={`fixed z-[75] w-[178px] glass-strong ${
               isLiquid ? "!rounded-2xl" : "rounded-xl"
             } p-1.5 shadow-2xl anim-menu border border-[var(--line)]`}
@@ -518,7 +519,7 @@ export default function LibraryFolderRail({
               return { left: p.x, top: p.y };
             })()}
             onMouseDown={(ev) => ev.stopPropagation()}
-            onMouseLeave={() => setCtxMenu(null)}
+            onDismiss={() => setCtxMenu(null)}
           >
             <button
               className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
@@ -574,7 +575,7 @@ export default function LibraryFolderRail({
               <FolderOpen size={13} className="text-[var(--ink-3)]" />
               {tr("打开所在目录", "Open Folder")}
             </button>
-          </div>,
+          </MenuSurface>,
           document.body
         )}
     </aside>

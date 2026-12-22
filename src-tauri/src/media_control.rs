@@ -2,11 +2,10 @@
 //! 脱离 `tray` 模块，消除 `smtc -> tray` 和 `commands -> tray` 的越权依赖。
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::webview_suspend::{resume_main_webview, schedule_resuspend, show_main};
+use crate::webview_suspend::{emit_to_frontend, show_main};
 use crate::AppState;
 
 /// 统一的媒体控制转发：
@@ -76,31 +75,10 @@ pub(crate) fn dispatch(app: &AppHandle, action: &str, value: Option<f64>) {
         }
     }
 
-    if !suspended {
-        let _ = app.emit_to(
-            "main",
-            "media://control",
-            serde_json::json!({ "action": action, "value": value }),
-        );
-        let hidden = app
-            .get_webview_window("main")
-            .map(|w| !w.is_visible().unwrap_or(true))
-            .unwrap_or(false);
-        if hidden {
-            schedule_resuspend(app);
-        }
-        return;
-    }
-    resume_main_webview(app, true);
-    let app2 = app.clone();
-    let action = action.to_string();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(400));
-        let _ = app2.emit_to(
-            "main",
-            "media://control",
-            serde_json::json!({ "action": action, "value": value }),
-        );
-        schedule_resuspend(&app2);
-    });
+    emit_to_frontend(
+        app,
+        "media://control",
+        serde_json::json!({ "action": action, "value": value }),
+        true,
+    );
 }

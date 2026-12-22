@@ -1,4 +1,5 @@
 //! B 站 UP 主关注列表、空间/收藏夹查询、视频解析与播放动作。
+import { resetVipFailStreak } from "../playSession";
 import { api } from "../../api";
 import { tr } from "../../i18n";
 import type { BiliFollow, QueueItem } from "../../types";
@@ -90,6 +91,7 @@ export function createBiliActions(set: SetFn, get: GetFn): Pick<Store, BiliActio
 
   playBilibiliList(rows, idx) {
     if (!rows.length) return;
+    resetVipFailStreak();
     const cache = { ...get().biliCache };
     for (const r of rows) {
       cache[r.rid] = {
@@ -112,6 +114,7 @@ export function createBiliActions(set: SetFn, get: GetFn): Pick<Store, BiliActio
       queue,
       qIndex: target,
       history: [],
+      upNextCount: 0,
       failStreak: 0,
       failToastId: null,
       queueExtender: null,
@@ -120,18 +123,18 @@ export function createBiliActions(set: SetFn, get: GetFn): Pick<Store, BiliActio
   },
 
   playSourceId(id) {
+    resetVipFailStreak();
     set(() => ({
       playingSourceId: id,
       queue: [{ kind: "url", id }],
       qIndex: 0,
       history: [],
+      upNextCount: 0,
       failStreak: 0,
       failToastId: null,
       queueExtender: null,
     }));
-    api
-      .playSource(id)
-      .catch((e) => get().toast(tr(`播放音源失败：${e}`, `Failed to play source: ${e}`), "error"));
+    get().playQueueIndex(0);
   },
   async biliSpace(input, order) {
     return api.biliSpace(input, order);

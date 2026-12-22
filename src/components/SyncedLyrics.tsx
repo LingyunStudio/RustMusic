@@ -1,3 +1,4 @@
+import { useStore } from "../store";
 import { memo, type MutableRefObject } from "react";
 import type { LyricLine } from "../types";
 
@@ -20,7 +21,7 @@ export default memo(function SyncedLyrics({
         ref={(el) => { lineRefs.current[i] = el; }}
         onClick={() => {
           if (line.timeMs == null) return;
-          seek(line.timeMs);
+          seek(Math.max(0, line.timeMs - useStore.getState().lyricOffsetMs));
           renderFrameRef.current();
         }}
         className={`lyric-line lyric-fill px-4 py-[9px] text-center cursor-pointer ${skeuo ? "select-none" : ""}`}

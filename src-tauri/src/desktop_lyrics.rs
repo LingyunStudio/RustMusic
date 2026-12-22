@@ -17,12 +17,26 @@ static DLYRICS_GEOM_TX: Mutex<Option<Sender<()>>> = Mutex::new(None);
 fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
     const CTRL_STRIP: f64 = 40.0;
     let w = app.get_webview_window("desktop-lyrics")?;
+    if !w.is_visible().ok()? || w.is_minimized().ok()? {
+        return None;
+    }
     let scale = w.scale_factor().unwrap_or(1.0);
     let (pos, size) = (w.outer_position().ok()?, w.inner_size().ok()?);
+    if !crate::window_geom::is_rect_visible_on_monitors(
+        app,
+        pos.x,
+        pos.y,
+        size.width,
+        size.height,
+        80,
+        48,
+    ) {
+        return None;
+    }
     Some(format!(
-        "{},{},{},{}",
-        pos.x as f64 / scale,
-        pos.y as f64 / scale + CTRL_STRIP,
+        "v2,{},{},{},{}",
+        pos.x,
+        pos.y,
         size.width as f64 / scale,
         ((size.height as f64 / scale) - CTRL_STRIP).max(70.0)
     ))
@@ -67,7 +81,16 @@ pub(crate) fn schedule_persist_dlyrics_geom(app: &AppHandle) {
 pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("desktop-lyrics") {
         if w.outer_position().is_ok() {
-            let _ = w.show();
+            let _ = w.unminimize();
+            if let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) {
+                if !crate::window_geom::is_rect_visible_on_monitors(
+                    &app, p.x, p.y, s.width, s.height, 80, 48,
+                ) {
+                    let _ = w.center();
+                }
+            }
+            w.show().map_err(|e| e.to_string())?;
+            let _ = w.emit("dlyrics://state", get_state(&app.state::<AppState>()));
             let want_top = {
                 let st = app.state::<AppState>();
                 let conn = st.db.lock();
@@ -126,10 +149,16 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
         let conn = st.db.lock();
         db::get_setting(&conn, "dlyrics_geom")
     };
+    let physical = saved.as_deref().is_some_and(|s| s.starts_with("v2,"));
     let (x, y, ww, hh) = saved
         .and_then(|s| {
-            let p: Vec<f64> = s.split(',').filter_map(|v| v.parse().ok()).collect();
-            (p.len() == 4).then_some((p[0], p[1], p[2], p[3]))
+            let p: Vec<f64> = s
+                .trim_start_matches("v2,")
+                .split(',')
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .ok()?;
+            (p.len() == 4 && p.iter().all(|n| n.is_finite())).then(|| (p[0], p[1], p[2], p[3]))
         })
         .map(|(x, y, ww, hh)| (x, y, ww.max(320.0), hh.max(70.0)))
         .unwrap_or_else(|| {
@@ -148,7 +177,8 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
         WebviewWindowBuilder::new(&app, "desktop-lyrics", WebviewUrl::App(url.into()))
             .title(crate::i18n::pick("桌面歌词", "Desktop Lyrics"))
             .inner_size(ww, hh + CTRL_STRIP)
-            .position(x, (y - CTRL_STRIP).max(0.0))
+            .visible(false)
+            .position(x, y - CTRL_STRIP)
             .decorations(false)
             .always_on_top(want_top)
             .skip_taskbar(true)
@@ -185,6 +215,18 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
         )
     })?;
 
+    if physical {
+        let _ = win.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+        let _ = win.set_size(tauri::LogicalSize::new(ww, hh + CTRL_STRIP));
+    }
+    if let (Ok(p), Ok(s)) = (win.outer_position(), win.outer_size()) {
+        if !crate::window_geom::is_rect_visible_on_monitors(
+            &app, p.x, p.y, s.width, s.height, 80, 48,
+        ) {
+            let _ = win.center();
+        }
+    }
+    win.show().map_err(|e| e.to_string())?;
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         use windows::Win32::Foundation::HWND;
@@ -223,14 +265,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
 pub(crate) async fn close(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("desktop-lyrics") {
         persist_dlyrics_geom(&app);
-        #[cfg(windows)]
-        {
-            let _ = w.destroy();
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = w.hide();
-        }
+        w.hide().map_err(|e| e.to_string())?;
     }
     app.state::<AppState>()
         .dlyrics_locked
@@ -333,7 +368,12 @@ pub(crate) fn menubar_write_line(line: &str, color: &str) -> Result<(), String> 
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let payload = json!({ "line": line, "ts": ts, "color": color });
-    let tmp = path.with_extension("tmp");
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
     std::fs::write(&tmp, payload.to_string()).map_err(|e| {
         crate::i18n::pick(
             format!("写入菜单栏歌词失败: {e}"),
@@ -400,7 +440,7 @@ pub(crate) fn menubar_extension_install_blocking() -> Result<String, String> {
         )
         .into());
     }
-    let new_val = if cur.is_empty() || cur == "@as []" {
+    let new_val = if cur.is_empty() || cur == "@as []" || cur == "[]" {
         format!("@as ['{UUID}']")
     } else if let Some(stripped) = cur.strip_suffix(']') {
         format!("{stripped}, '{UUID}']")

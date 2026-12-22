@@ -130,7 +130,9 @@ fn space_items(rows: Vec<crate::bilibili::SpaceVideo>, up: &str) -> Vec<BiliSpac
         .map(|v| BiliSpaceItem {
             rid: v.bvid.clone(),
             title: v.title,
-            artist: if up.is_empty() {
+            artist: if !v.artist.is_empty() {
+                v.artist
+            } else if up.is_empty() {
                 crate::i18n::pick("哔哩哔哩", "Bilibili").into()
             } else {
                 up.to_string()
@@ -283,28 +285,7 @@ pub async fn bilibili_space_collection(
     id: i64,
     kind: String,
 ) -> Result<serde_json::Value, String> {
-    let (rows, total, has_more) = super::blocking(move || -> Result<_, String> {
-        match kind.as_str() {
-            "season" => {
-                let c = bili_cookies_opt_blocking();
-                crate::bilibili::space_season_archives(&mid, id, 1, c.as_ref())
-            }
-            "fav" => {
-                let sess = bili_cookies_req_blocking()?;
-                crate::bilibili::fav_folder_videos(id, 1, &sess)
-            }
-            _ => {
-                let c = bili_cookies_opt_blocking();
-                crate::bilibili::space_series_archives(&mid, id, 1, c.as_ref())
-            }
-        }
-    })
-    .await?;
-    Ok(json!({
-        "total": total,
-        "hasMore": has_more,
-        "items": space_items(rows, ""),
-    }))
+    bilibili_space_collection_more(mid, id, kind, 1).await
 }
 
 /// 合集 / 系列视频翻页
@@ -317,7 +298,7 @@ pub async fn bilibili_space_collection_more(
 ) -> Result<serde_json::Value, String> {
     let pn = pn.max(1) as u32;
     let (rows, total, has_more) = super::blocking(move || -> Result<_, String> {
-        match kind.as_str() {
+        let (mut items, total, more) = match kind.as_str() {
             "season" => {
                 let c = bili_cookies_opt_blocking();
                 crate::bilibili::space_season_archives(&mid, id, pn, c.as_ref())
@@ -330,7 +311,15 @@ pub async fn bilibili_space_collection_more(
                 let c = bili_cookies_opt_blocking();
                 crate::bilibili::space_series_archives(&mid, id, pn, c.as_ref())
             }
+        }?;
+        if kind != "fav" && items.iter().any(|r| r.artist.is_empty()) {
+            if let Ok((name, ..)) = crate::bilibili::space_card(&mid) {
+                for row in items.iter_mut().filter(|r| r.artist.is_empty()) {
+                    row.artist.clone_from(&name);
+                }
+            }
         }
+        Ok((items, total, more))
     })
     .await?;
     Ok(json!({

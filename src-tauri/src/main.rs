@@ -600,11 +600,12 @@ fn main() {
                 // macOS 关闭窗口是隐藏（关闭行为=托盘）；Dock 图标始终存在，
                 // 点它就应当把隐藏的主窗口唤回来，否则只能从菜单栏托盘菜单进入
                 #[cfg(target_os = "macos")]
-                tauri::RunEvent::Reopen {
-                    has_visible_windows,
-                    ..
-                } => {
-                    if !has_visible_windows {
+                tauri::RunEvent::Reopen { .. } => {
+                    if !app
+                        .get_webview_window("main")
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false)
+                    {
                         webview_suspend::show_main(app);
                     }
                 }

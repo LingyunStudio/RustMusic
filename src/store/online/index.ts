@@ -15,6 +15,7 @@ type Fields = Pick<
   Store,
   | "neteaseResults"
   | "neteaseTotal"
+  | "neteaseReqCount"
   | "neteaseSearching"
   | "neteaseSearched"
   | "neteaseLoggedIn"
@@ -105,6 +106,7 @@ let likedRefreshDirty = false;
 export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get) => ({
   neteaseResults: [],
   neteaseTotal: 0,
+  neteaseReqCount: 0,
   neteaseSearching: false,
   neteaseSearched: false,
   neteaseLoggedIn: false,
@@ -147,6 +149,7 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
   loadMoreLock: false,
   neteaseLiked: {},
   playNetease(list: NeteaseTrack[], idx: number) {
+    resetVipFailStreak();
     if (!list.length) return;
     const cache = { ...get().neteaseCache };
     for (const t of list) cache[t.id] = t;
@@ -160,6 +163,7 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
       queue,
       qIndex: target,
       history: [],
+      upNextCount: 0,
       failStreak: 0,
       failToastId: null,
       queueExtender: null,
@@ -168,6 +172,7 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
   },
 
   playNdList(songs: NdSong[], idx: number) {
+    resetVipFailStreak();
     if (!songs.length) return;
     const cache = { ...get().ndCache };
     for (const t of songs) {
@@ -189,6 +194,7 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
       queue,
       qIndex: target,
       history: [],
+      upNextCount: 0,
       failStreak: 0,
       failToastId: null,
       queueExtender: null,
@@ -199,6 +205,7 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
   // ---------- 网易云 ----------
 
   playQq(list, idx) {
+    resetVipFailStreak();
     if (!list.length) return;
     const cache = { ...get().qqCache };
     for (const t of list) cache[t.id] = t;
@@ -212,6 +219,7 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
       queue,
       qIndex: target,
       history: [],
+      upNextCount: 0,
       failStreak: 0,
       failToastId: null,
       queueExtender: null,
@@ -220,6 +228,7 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
   },
 
   playKugou(list: KgSong[], idx: number) {
+    resetVipFailStreak();
     if (!list.length) return;
     const cache = { ...get().kugouCache };
     for (const t of list) cache[t.id] = t;
@@ -233,6 +242,7 @@ export const createOnlineSlice: StateCreator<Store, [], [], Fields> = (set, get)
       queue,
       qIndex: target,
       history: [],
+      upNextCount: 0,
       failStreak: 0,
       failToastId: null,
       queueExtender: null,

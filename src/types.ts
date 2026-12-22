@@ -513,13 +513,16 @@ export interface OnlineNavSnapshot {
   typedState?: OnlineTypedSearchState;
   neteaseResults: NeteaseTrack[];
   neteaseTotal: number;
+  neteaseReqCount: number;
   neteaseSearched: boolean;
   qqResults: QqSong[];
   qqSearched: boolean;
   qqPage: number;
+  qqHasMore: boolean;
   kugouResults: KgSong[];
   kugouSearched: boolean;
   kugouPage: number;
+  kugouHasMore: boolean;
 }
 
 export interface ScanState {

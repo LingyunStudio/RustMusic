@@ -239,14 +239,6 @@ pub fn playlist_tracks(
             .cloned()
             .unwrap_or_default();
         let got = list.len() as i64;
-        for t in &list {
-            if let Some(s) = song_from_diss_json(t) {
-                all.push(s);
-            }
-        }
-        if got < 100 || begin > 10000 {
-            break;
-        }
         // 防呆：接口在某个深度开始重复返回同一页（不再前进）时立即停，
         // 避免把同一批歌重复写入导入结果
         let first_mid = list
@@ -262,6 +254,14 @@ pub fn playlist_tracks(
             break;
         }
         last_first_mid = first_mid;
+        for t in &list {
+            if let Some(s) = song_from_diss_json(t) {
+                all.push(s);
+            }
+        }
+        if got < 100 || begin > 10000 {
+            break;
+        }
         begin += 100;
     }
     Ok(all)

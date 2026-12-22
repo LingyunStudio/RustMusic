@@ -13,10 +13,23 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 
 use wasapi::{
-    calculate_period_100ns, initialize_mta, BufferFlags, DeviceCollection, Direction, SampleType,
-    ShareMode, WaveFormat,
+    calculate_period_100ns, initialize_mta, BufferFlags, DeviceEnumerator, Direction, SampleType,
+    StreamMode, WaveFormat,
 };
-use windows51::core::Error as WinError;
+fn error_code(e: &wasapi::WasapiError) -> Option<u32> {
+    if let wasapi::WasapiError::Windows(error) = e { Some(error.code().0 as u32) } else { None }
+}
+
+pub(crate) struct ComGuard(bool);
+impl ComGuard {
+    pub fn new() -> Self { Self(initialize_mta().is_ok()) }
+}
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        // 配对本线程成功的 CoInitializeEx，在所有设备对象释放后调用。
+        if self.0 { unsafe { wasapi::deinitialize() }; }
+    }
+}
 
 /// AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED：周期未按驱动要求对齐，
 /// 触发文档规定的重算流程（失败后 GetBufferSize 返回对齐缓冲值）。
@@ -25,9 +38,9 @@ const AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED: u32 = 0x8889_0019;
 /// 把 wasapi/windows 错误转成安全描述。
 /// 切勿对这类错误调用 Display/message()：AUDCLNT 错误码没有系统消息模板，
 /// FormatMessageW 返回空指针会触发 UB 检查直接闪退（0x01.8 之前的闪退根因）。
-fn wasapi_err(what: &str, e: &(dyn std::error::Error + 'static)) -> String {
-    if let Some(we) = e.downcast_ref::<WinError>() {
-        format!("{what}（HRESULT 0x{:08X}）", we.code().0 as u32)
+fn wasapi_err(what: &str, e: &wasapi::WasapiError) -> String {
+    if let Some(code) = error_code(e) {
+        format!("{what}（HRESULT 0x{:08X}）", code)
     } else {
         what.to_string()
     }
@@ -76,12 +89,13 @@ pub struct ExclusiveParams {
 pub fn spawn_exclusive_session<S>(
     src: S,
     params: ExclusiveParams,
+    initial_paused: bool,
 ) -> Result<(ExclusiveCtl, mpsc::Receiver<Result<(), String>>), String>
 where
     S: Source + Send + 'static,
 {
     let active = Arc::new(AtomicBool::new(true));
-    let paused = Arc::new(AtomicBool::new(false));
+    let paused = Arc::new(AtomicBool::new(initial_paused));
     let stop = Arc::new(AtomicBool::new(false));
     let exited = Arc::new(AtomicBool::new(false));
     let ctl = ExclusiveCtl {
@@ -252,17 +266,17 @@ fn silent_flags() -> BufferFlags {
 /// 选定设备：优先用户偏好（按友好名匹配），否则系统默认
 fn pick_device(pref: Option<&str>) -> Result<wasapi::Device, String> {
     if let Some(name) = pref {
-        if let Ok(collection) = DeviceCollection::new(&Direction::Render) {
+        if let Ok(collection) = DeviceEnumerator::new().and_then(|e| e.get_device_collection(Direction::Render)) {
             if let Ok(dev) = collection.get_device_with_name(name) {
                 return Ok(dev);
             }
         }
         eprintln!("[wasapi] 未找到输出设备「{name}」，回退系统默认");
     }
-    wasapi::get_default_device(&Direction::Render).map_err(|e| {
+    DeviceEnumerator::new().and_then(|e| e.get_default_device(Direction::Render)).map_err(|e| {
         wasapi_err(
             crate::i18n::pick("没有可用的音频输出设备", "No audio output device available"),
-            e.as_ref(),
+            &e,
         )
     })
 }
@@ -299,8 +313,8 @@ fn exclusive_hint(code: u32) -> Option<&'static str> {
     }
 }
 
-fn wasapi_err_hint(what: &str, e: &(dyn std::error::Error + 'static)) -> String {
-    let code = e.downcast_ref::<WinError>().map(|we| we.code().0 as u32);
+fn wasapi_err_hint(what: &str, e: &wasapi::WasapiError) -> String {
+    let code = error_code(e);
     let base = wasapi_err(what, e);
     match code.and_then(exclusive_hint) {
         Some(h) => crate::i18n::pick(format!("{base}；{h}"), format!("{base}; {h}")),
@@ -320,7 +334,7 @@ fn try_initialize(
     rate: i64,
 ) -> Result<(WaveFormat, wasapi::AudioClient), (wasapi::AudioClient, String)> {
     let init = |c: &mut wasapi::AudioClient, p: i64| {
-        c.initialize_client(fmt, p, &Direction::Render, &ShareMode::Exclusive, false)
+        c.initialize_client(fmt, Direction::Render, StreamMode::EventsExclusive { period_hns: p }, None)
     };
     let what = |p: i64| {
         crate::i18n::pick(
@@ -331,15 +345,12 @@ fn try_initialize(
     match init(&mut client, period) {
         Ok(()) => Ok((fmt.clone(), client)),
         Err(e) => {
-            let code = e
-                .downcast_ref::<WinError>()
-                .map(|we| we.code().0 as u32)
-                .unwrap_or(0);
-            let first = wasapi_err_hint(&what(period), e.as_ref());
+            let code = error_code(&e).unwrap_or(0);
+            let first = wasapi_err_hint(&what(period), &e);
             if code != AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED {
                 return Err((client, first));
             }
-            let aligned = match client.get_bufferframecount() {
+            let aligned = match client.get_buffer_size() {
                 Ok(frames) => calculate_period_100ns(frames as i64, rate),
                 Err(e2) => {
                     let msg = wasapi_err_hint(
@@ -347,7 +358,7 @@ fn try_initialize(
                             format!("{first}；随后获取对齐缓冲也失败"),
                             format!("{first}; failed to query aligned buffer"),
                         ),
-                        e2.as_ref(),
+                        &e2,
                     );
                     return Err((client, msg));
                 }
@@ -368,7 +379,7 @@ fn try_initialize(
                                     format!("{first}；重建客户端也失败"),
                                     format!("{first}; recreating client failed"),
                                 ),
-                                e3.as_ref(),
+                                &e3,
                             );
                             return Err((client, msg));
                         }
@@ -382,7 +393,7 @@ fn try_initialize(
                                     format!("独占初始化失败（{}Hz，对齐周期 {aligned}）", rate),
                                     format!("Exclusive init failed ({}Hz, aligned period {aligned})", rate),
                                 ),
-                                e4.as_ref(),
+                                &e4,
                             );
                             Err((fresh, msg))
                         }
@@ -405,13 +416,13 @@ fn run_session<S>(
 where
     S: Source,
 {
-    let _ = initialize_mta();
+    let _com = ComGuard::new();
     let init_result = (|| -> Result<(), String> {
         let device = pick_device(params.device_pref.as_deref())?;
         let mut audio_client = device.get_iaudioclient().map_err(|e| {
             wasapi_err(
                 crate::i18n::pick("获取音频客户端失败", "Failed to get audio client"),
-                e.as_ref(),
+                &e,
             )
         })?;
 
@@ -435,16 +446,16 @@ where
             .get_mixformat()
             .map(|f| f.get_samplespersec())
             .unwrap_or(48_000);
-        let (def_period, min_period) = audio_client.get_periods().map_err(|e| {
+        let (def_period, min_period) = audio_client.get_device_period().map_err(|e| {
             wasapi_err(
                 crate::i18n::pick("独占模式获取周期失败", "Failed to get exclusive device period"),
-                e.as_ref(),
+                &e,
             )
         })?;
 
         let mut fmt_cands: Vec<(usize, usize, SampleType, u32)> = Vec::new();
         for &(store, valid, kind) in &candidates {
-            fmt_cands.push((store, valid, kind, params.src_rate as u32));
+            fmt_cands.push((store, valid, kind, params.src_rate));
         }
         if mix_rate != params.src_rate {
             for &(store, valid, kind) in &candidates {
@@ -460,7 +471,7 @@ where
             if stop.load(Ordering::Relaxed) {
                 break;
             }
-            let wf = WaveFormat::new(store, valid, &kind, rate as usize, ch, None);
+            let wf = WaveFormat::new(store, valid, kind, rate as usize, ch, None);
             let accepted = match audio_client.is_supported_exclusive_with_quirks(&wf) {
                 Ok(f) => f,
                 Err(_) => {
@@ -539,33 +550,33 @@ where
         let h_event = audio_client.set_get_eventhandle().map_err(|e| {
             wasapi_err(
                 crate::i18n::pick("独占模式创建事件失败", "Failed to create exclusive event handle"),
-                e.as_ref(),
+                &e,
             )
         })?;
         let render = audio_client.get_audiorenderclient().map_err(|e| {
             wasapi_err(
                 crate::i18n::pick("独占模式获取渲染端失败", "Failed to get exclusive render client"),
-                e.as_ref(),
+                &e,
             )
         })?;
         audio_client.start_stream().map_err(|e| {
             wasapi_err(
                 crate::i18n::pick("独占模式启动流失败", "Failed to start exclusive stream"),
-                e.as_ref(),
+                &e,
             )
         })?;
         // 独占事件驱动模式的标准喂采样循环：每次事件写满整个缓冲区，
         // 不查询 padding（部分驱动的独占 padding 语义不可靠，按空间写会
         // 超量喂入，表现为进度条倍速 + 采样乱码）。
         let buffer_frames = audio_client
-            .get_bufferframecount()
+            .get_buffer_size()
             .map_err(|e| {
                 wasapi_err(
                     crate::i18n::pick("独占模式获取缓冲大小失败", "Failed to get exclusive buffer size"),
-                    e.as_ref(),
+                    &e,
                 )
             })? as usize;
-        // 全部初始化（含 get_bufferframecount）完成后再回报 Ok(())
+        // 全部初始化（含 get_buffer_size）完成后再回报 Ok(())
         let _ = tx.send(Ok(()));
         eprintln!(
             "[wasapi] 独占播放：{}Hz × {}ch，{} 字节/帧，重采样比 {:.3}",
@@ -594,7 +605,7 @@ where
             if paused.load(Ordering::Relaxed) {
                 // 暂停：写静音帧，不消耗采样源（进度冻结）
                 if render
-                    .write_to_device(buffer_frames, blockalign, &silence, Some(silent_flags()))
+                    .write_to_device(&silence, Some(silent_flags()))
                     .is_err()
                 {
                     break;
@@ -624,7 +635,7 @@ where
                 bytes.resize(buf_bytes, 0);
             }
             if render
-                .write_to_device(buffer_frames, blockalign, &bytes, None)
+                .write_to_device(&bytes, None)
                 .is_err()
             {
                 break;
@@ -689,6 +700,7 @@ mod tests {
                 speed_bits: Arc::new(AtomicU32::new(1.0f32.to_bits())),
                 output_latency_ms: Arc::new(AtomicU64::new(0)),
             },
+            false,
         )?;
         match rx.recv_timeout(std::time::Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(ctl),
@@ -707,8 +719,8 @@ mod tests {
     #[test]
     #[ignore]
     fn exclusive_lifecycle_and_release() {
-        let _ = initialize_mta();
-        let collection = DeviceCollection::new(&Direction::Render).unwrap();
+        let _com = ComGuard::new();
+        let collection = DeviceEnumerator::new().and_then(|e| e.get_device_collection(Direction::Render)).unwrap();
         let mut tested = false;
         for dev in collection.into_iter().flatten() {
             let name = dev.get_friendlyname().unwrap_or_default();
@@ -732,7 +744,7 @@ mod tests {
             let cpal_dev = host
                 .output_devices()
                 .unwrap()
-                .find(|d| d.name().ok().as_deref() == Some(name.as_str()))
+                .find(|d| d.description().is_ok_and(|desc| desc.name() == name.as_str()))
                 .expect("cpal 侧找不到同名设备");
             rodio::DeviceSinkBuilder::from_device(cpal_dev)
                 .and_then(|b| b.open_stream())

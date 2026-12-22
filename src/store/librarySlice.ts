@@ -4,7 +4,8 @@ import { api } from "../api";
 import { tr } from "../i18n";
 import { normalizeDirPath } from "../utils/libraryFolders";
 import type { Store } from "./contract";
-import { jsonEq } from "./util";
+import { clearColdRestoredSession } from "./playSession";
+import { jsonEq, pushDesktopLyrics } from "./util";
 
 type Fields = Pick<
   Store,
@@ -114,124 +115,49 @@ export const createLibrarySlice: StateCreator<Store, [], [], Fields> = (set, get
   },
 
   async deleteTrack(id) {
-    try {
-      await api.deleteTrack(id);
-      const s = get();
-      const current = s.current;
-      const isCurrentDeleted = current?.kind === "track" && current.id === id;
-      const newQueue = s.queue.filter((q) => !(q.kind === "track" && q.id === id));
-      const newTracks = s.tracks.filter((t) => t.id !== id);
-
-      if (isCurrentDeleted && newQueue.length === 0) {
-        api.stop().catch(() => {});
-        set({
-          queue: [],
-          qIndex: 0,
-          current: null,
-          playing: false,
-          pos: 0,
-          tracks: newTracks,
-        });
-      } else if (isCurrentDeleted) {
-        const target = Math.max(0, Math.min(s.qIndex, newQueue.length - 1));
-        set({
-          queue: newQueue,
-          qIndex: target,
-          tracks: newTracks,
-        });
-        get().playQueueIndex(target);
-      } else if (newQueue.length === 0) {
-        set({
-          queue: [],
-          qIndex: 0,
-          tracks: newTracks,
-        });
-      } else {
-        const newQIndex = newQueue.findIndex((item) => {
-          if (current?.kind === "track") return item.kind === "track" && item.id === current.id;
-          // 在线曲目当前项的重定位：nid/qid/kgid 各源只填自己那一个，
-          // 直链音源三者皆空（用 current.id 兜底）——漏掉 kgid 时酷狗当前曲
-          // 恒匹配失败，qIndex 指向错误行、UI 高亮与“下一首”和实际播放脱节
-          const curId =
-            (current as any)?.nid ?? (current as any)?.qid ?? (current as any)?.kgid ?? current?.id;
-          return item.kind === current?.kind && item.id === curId;
-        });
-        set({
-          queue: newQueue,
-          qIndex: newQIndex >= 0 ? newQIndex : Math.min(s.qIndex, newQueue.length - 1),
-          tracks: newTracks,
-        });
-      }
-      get().refreshPlaylists().catch(() => {});
-      get().toast(tr("歌曲已从硬盘删除", "Deleted track from disk"), "success");
-    } catch (e) {
-      get().toast(tr(`删除失败：${e}`, `Delete failed: ${e}`), "error");
-    }
+    await get().deleteTracks([id]);
   },
 
   async deleteTracks(ids) {
     try {
-      const idSet = new Set(ids);
-      const count = await api.deleteTracks(ids);
+      if (!ids.length) return;
+      const before = get();
+      const deleted = new Set(await api.deleteTracks(ids));
       const s = get();
-      const current = s.current;
-      const isCurrentDeleted =
-        current?.kind === "track" && current.id != null && idSet.has(current.id);
-      const newQueue = s.queue.filter(
-        (q) => !(q.kind === "track" && q.id != null && idSet.has(q.id))
-      );
-      const newTracks = s.tracks.filter((t) => !idSet.has(t.id));
-
-      if (isCurrentDeleted && newQueue.length === 0) {
-        api.stop().catch(() => {});
-        set({
-          queue: [],
-          qIndex: 0,
-          current: null,
-          playing: false,
-          pos: 0,
-          tracks: newTracks,
-        });
-      } else if (isCurrentDeleted) {
-        const target = Math.max(0, Math.min(s.qIndex, newQueue.length - 1));
-        set({
-          queue: newQueue,
-          qIndex: target,
-          tracks: newTracks,
-        });
-        get().playQueueIndex(target);
-      } else if (newQueue.length === 0) {
-        set({
-          queue: [],
-          qIndex: 0,
-          tracks: newTracks,
-        });
-      } else {
-        const newQIndex = newQueue.findIndex((item) => {
-          if (current?.kind === "track") return item.kind === "track" && item.id === current.id;
-          const curId =
-            (current as any)?.nid ?? (current as any)?.qid ?? (current as any)?.kgid ?? current?.id;
-          return item.kind === current?.kind && item.id === curId;
-        });
-        set({
-          queue: newQueue,
-          qIndex: newQIndex >= 0 ? newQIndex : Math.min(s.qIndex, newQueue.length - 1),
-          tracks: newTracks,
-        });
+      const remap = new Map<number, number>();
+      const queue = s.queue.filter((q, i) => {
+        if (q.kind === "track" && deleted.has(q.id)) return false;
+        remap.set(i, remap.size);
+        return true;
+      });
+      const removed = s.current?.kind === "track" && s.current.id != null && deleted.has(s.current.id);
+      const survivingBefore = [...remap.keys()].filter(i => i < s.qIndex).length;
+      const qIndex = s.qIndex < 0 ? -1 : remap.get(s.qIndex) ?? Math.min(survivingBefore, queue.length - 1);
+      const mapIndices = (arr: number[]) => arr.filter(i => remap.has(i)).map(i => remap.get(i)!);
+      const upcoming = [...remap.keys()].filter(i => i > s.qIndex && i <= s.qIndex + s.upNextCount);
+      if (removed) clearColdRestoredSession();
+      set({
+        tracks: s.tracks.filter(t => !deleted.has(t.id)),
+        queue, qIndex,
+        history: mapIndices(s.history),
+        shuffleOrder: mapIndices(s.shuffleOrder),
+        upNextCount: Math.max(0, upcoming.length - (removed ? 1 : 0)),
+        ...(removed ? { current: null, playing: false, pos: 0, dur: 0, scrubbing: false, queueFinished: false, playingSourceId: null, lyrics: null, lyricsFor: null, lyricsLoading: false } : {}),
+      });
+      if (removed) {
+        void pushDesktopLyrics(get());
+        if (queue.length && before.playing && before.current?.id === s.current?.id) get().playQueueIndex(qIndex);
       }
       get().refreshPlaylists().catch(() => {});
-      get().toast(
-        tr(
-          `已从硬盘删除 ${count} 首歌曲`,
-          `Deleted ${count} track${count === 1 ? "" : "s"} from disk`
-        ),
-        "success"
-      );
+      const failed = new Set(ids).size - deleted.size;
+      get().toast(failed
+        ? tr(`已删除 ${deleted.size} 首，${failed} 首未删除`, `Deleted ${deleted.size}, skipped ${failed}`)
+        : tr(`已从硬盘删除 ${deleted.size} 首歌曲`, `Deleted ${deleted.size} tracks from disk`),
+        failed ? "error" : "success");
     } catch (e) {
       get().toast(tr(`删除失败：${e}`, `Delete failed: ${e}`), "error");
     }
   },
-  // ---------- 在线音源 ----------
 
   async addSource(url, title) {
     try {

@@ -3,7 +3,7 @@ import type { StoreApi } from "zustand";
 import { api, type ListenerUnbind } from "../../api";
 import type { PlayState, QueueItem, RepeatMode } from "../../types";
 import type { Store } from "../contract";
-import { advanceQueue, peekNextIdx } from "../playSession";
+import { advanceQueue, peekNextIdx, consumePendingColdSeekMs, isColdRestoredSession, maybeExtendQueue, resetVipFailStreak } from "../playSession";
 import { pushDesktopLyrics } from "../util";
 
 export type SetFn = (partial: Partial<Store> | ((s: Store) => Partial<Store>)) => void;
@@ -43,6 +43,11 @@ export function applyPlayState(
       : false;
   const isFreshStart =
     p.seq != null ? p.seq > prev.playSeq : p.playing && !prev.playing;
+  const resumeItem = prev.queue[prev.qIndex];
+  const resumeId = p.kind === "track" ? p.id : p.kind === "netease" ? p.nid
+    : p.kind === "kugou" ? p.kgid : p.qid;
+  const resumeMatches = resumeItem?.kind === p.kind &&
+    (p.kind === "url" || String(resumeItem.id) === String(resumeId));
   const cur = prev.current;
   const sameTrack =
     cur != null &&
@@ -88,8 +93,11 @@ export function applyPlayState(
     };
 
     if (isFreshStart) {
-      const id = p.kind === "track" ? p.id : p.kind === "netease" ? p.nid
-        : p.kind === "kugou" ? p.kgid : p.qid;
+      patch.queueFinished = false;
+      patch.failStreak = 0;
+      patch.failToastId = null;
+      if (p.kind !== "url" && s.queue[s.qIndex]?.kind !== "url") patch.playingSourceId = null;
+      const id = resumeId;
       const matches = (q?: QueueItem) => id != null && q?.kind === p.kind && String(q.id) === String(id);
       if (p.preloadIndex != null) {
         const next = matches(s.queue[p.preloadIndex]) ? p.preloadIndex : peekNextIdx(s, true);
@@ -97,6 +105,15 @@ export function applyPlayState(
       } else if (id != null && !matches(s.queue[s.qIndex])) {
         const index = s.queue.findIndex(matches);
         if (index >= 0) patch.qIndex = index;
+      }
+      const item = s.queue[patch.qIndex ?? s.qIndex];
+      if (item && (matches(item) || item.kind === "url")) {
+        patch.playingSourceId = item.kind === "url" ? item.id : null;
+        const key = `${item.kind}:${item.id}`;
+        if (s.unavailable[key] != null) {
+          const { [key]: _removed, ...rest } = s.unavailable;
+          patch.unavailable = rest;
+        }
       }
     }
     if (isFreshStart && p.id != null && p.kind === "track") {
@@ -114,6 +131,15 @@ export function applyPlayState(
 
   const key = lyricKeyOf(p);
   if (key) get().loadLyricsByKey(key);
+  else if (get().lyricsFor || get().lyrics) set({ lyrics: null, lyricsFor: null, lyricsLoading: false });
+  if (isFreshStart) {
+    resetVipFailStreak();
+    if (resumeMatches && p.playing && !isColdRestoredSession()) {
+      const resume = consumePendingColdSeekMs();
+      if (resume != null && p.preloadIndex == null) get().seek(resume);
+    }
+    if (p.preloadIndex != null) maybeExtendQueue(set, get);
+  }
   if (isFreshStart && p.kind !== "track") get().refreshRecentOnline();
   pushDesktopLyrics(get());
 }
