@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Settings as SettingsIcon } from "lucide-react";
+import { ArrowUpRight, Settings as SettingsIcon } from "lucide-react";
 import { api } from "../api";
 import ShortcutsSection from "../components/ShortcutsSection";
 import { SheepHeaderScenic, SheepSealBadge } from "../components/sheep/SheepArt";
@@ -12,6 +12,12 @@ import { AudioHardwareSections } from "./settings/AudioHardwareSections";
 import { GeneralSection } from "./settings/GeneralSection";
 import { PlaybackSection } from "./settings/PlaybackSection";
 import { StorageSections } from "./settings/StorageSections";
+
+const AUTHOR_URL = "https://github.com/LingyunStudio";
+const PROJECT_LINKS = [
+  { zh: "作者", en: "Author", name: "LingyunStudio", url: AUTHOR_URL },
+  { zh: "仓库", en: "Repository", name: "RustMusic", url: `${AUTHOR_URL}/RustMusic` },
+];
 
 export default function SettingsView() {
   const { tr } = useI18n();
@@ -64,18 +70,37 @@ export default function SettingsView() {
             <SheepSealBadge zh="祥羊主题" en="RAM THEME" />
           </div>
         )}
-        <h1
-          className={
-            isLiquid
-              ? "text-[24px] font-bold flex items-center gap-3 mb-5 text-[var(--ink)] tracking-tight"
-              : isSheep
-                ? "sheep-display-title text-[26px] font-bold flex items-center gap-2.5 mb-5"
-                : "text-[22px] font-bold flex items-center gap-2.5 mb-5"
-          }
-        >
-          <SettingsIcon size={isLiquid ? 22 : 20} className="text-[var(--accent)] shrink-0" />
-          {tr("设置", "Settings")}
-        </h1>
+        <div className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-1">
+          <h1
+            className={
+              isLiquid
+                ? "text-[24px] font-bold flex items-center gap-3 text-[var(--ink)] tracking-tight"
+                : isSheep
+                  ? "sheep-display-title text-[26px] font-bold flex items-center gap-2.5"
+                  : "text-[22px] font-bold flex items-center gap-2.5"
+            }
+          >
+            <SettingsIcon size={isLiquid ? 22 : 20} className="text-[var(--accent)] shrink-0" />
+            {tr("设置", "Settings")}
+          </h1>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+            {PROJECT_LINKS.map(({ zh, en, name, url }) => (
+              <button
+                key={url}
+                type="button"
+                title={url}
+                onClick={() => api.openUrl(url).catch((err) => useStore.getState().toast(String(err), "error"))}
+                className="group inline-flex items-center gap-1 rounded-md py-1.5 text-[var(--ink-2)] transition-colors hover:text-[var(--accent-strong)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              >
+                {tr(zh, en)}
+                <span className="font-medium text-[var(--accent-strong)] underline-offset-2 group-hover:underline">
+                  {name}
+                </span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="grid grid-cols-1 min-[1300px]:grid-cols-2 gap-4 items-stretch">
           <GeneralSection sectionClass={sectionClass} labelClass={labelClass} />
