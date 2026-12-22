@@ -6,7 +6,7 @@ dist/
 
 # Rust / Tauri
 src-tauri/target/
-src-tauri/gen/schemas/
+src-tauri/gen/
 
 # Installer build output
 installer/output/
@@ -19,11 +19,23 @@ scripts/icon-tool/preview-*.png
 
 # Logs
 *.log
+*.log.bak
 
 # OS / editor
 .DS_Store
 Thumbs.db
 desktop.ini
+.vscode/
+.idea/
+*.swp
+*.tmp
+
+# Local env & private keys
+.env
+.env.*
+*.key
+*.pem
+installer/signing.key
 
 # Scratch & debug dumps（根目录下划线开头的临时文件 / 参考资料目录）
 /_*
@@ -33,7 +45,5 @@ src-tauri/_*.rs
 /testdata/
 .tmp-test/
 src-tauri/rust_url.txt
-*.log.bak
 .zcodeignore
 .zcode/
-installer/signing.key
