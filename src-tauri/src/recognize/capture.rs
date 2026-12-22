@@ -171,6 +171,8 @@ where
             )
         })?;
 
+    // IAudioClient::SetEventHandle 契约要求事件句柄晚于 IAudioClient 释放（Rust 逆序 Drop）
+    let mut h_event_slot: Option<wasapi::Handle> = None;
     let mut audio_client = device
         .get_iaudioclient()
         .map_err(|e| safe_err("打开音频设备客户端失败", &e))?;
@@ -222,9 +224,11 @@ where
         }
     };
 
-    let h_event = audio_client
-        .set_get_eventhandle()
-        .map_err(|e| safe_err("创建音频采集事件句柄失败", &e))?;
+    let h_event = h_event_slot.insert(
+        audio_client
+            .set_get_eventhandle()
+            .map_err(|e| safe_err("创建音频采集事件句柄失败", &e))?,
+    );
     let capture_client = audio_client
         .get_audiocaptureclient()
         .map_err(|e| safe_err("获取音频采集接口失败", &e))?;

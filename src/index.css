@@ -97,13 +97,12 @@ html[data-np-open="on"] .sheep-ambient-anim {
   animation-play-state: paused !important;
 }
 
-/* 尊重系统“减弱动画”偏好：关闭大面积背景/装饰动画，保留正在播放曲目 .eq-bars 状态指示 */
+/* 尊重系统“减弱动画”偏好：关闭大面积背景/装饰动画，保留正在播放曲目 .eq-bars 与拟物黑胶唱盘状态指示 */
 @media (prefers-reduced-motion: reduce) {
   .dynamic-gradient-layer,
   .np-ambient-blob,
   .glass-sheen,
   .marquee-inner,
-  .skeuo-vinyl-spin,
   .sheep-ambient-anim,
   .sheep-orbit-spin:not([data-stage-motion] *),
   .sheep-disc-spin:not([data-stage-motion] *),

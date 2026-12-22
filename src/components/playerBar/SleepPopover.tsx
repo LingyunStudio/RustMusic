@@ -43,18 +43,23 @@ export function SleepPopover({
       onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      if (document.querySelector("[data-modal-layer]")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onClose();
     };
     window.addEventListener("mousedown", onDown, true);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("mousedown", onDown, true);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [anchorRef, onClose]);
 
   return (
     <div
+      data-popup-menu
       className={`absolute ${
         isLiquid ? "bottom-[46px] min-w-[200px] p-2" : "bottom-[44px] min-w-[196px] p-1.5"
       } right-0 z-[61] rounded-2xl flex flex-col glass-strong anim-menu`}

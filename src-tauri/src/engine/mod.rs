@@ -146,6 +146,37 @@ impl PlayIntent {
     }
 }
 
+struct PrefetchedSource<S> {
+    first: Option<f32>,
+    inner: S,
+}
+
+impl<S: Iterator<Item = f32>> Iterator for PrefetchedSource<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        self.first.take().or_else(|| self.inner.next())
+    }
+}
+
+impl<S: Source<Item = f32>> Source for PrefetchedSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
+    }
+
+    fn channels(&self) -> rodio::ChannelCount {
+        self.inner.channels()
+    }
+
+    fn sample_rate(&self) -> rodio::SampleRate {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+}
+
 #[derive(Default)]
 struct PreloadPlan {
     revision: u64,
@@ -360,7 +391,7 @@ impl Engine {
             .active_streaming
             .read()
             .as_ref()
-            .is_some_and(|(p, _)| *p == info.path);
+            .is_some_and(|(p, s)| *p == info.path && !s.dest.exists());
         if !keep_streaming {
             if let Some((_, old)) = self.active_streaming.write().take() {
                 old.cancel_readers();
@@ -449,8 +480,15 @@ impl Engine {
             {
                 return Ok((Box::new(decoder), skip_ms));
             }
+            let mut skipped = decoder.skip_duration(Duration::from_millis(skip_ms));
+            let Some(first) = skipped.next() else {
+                return Err(crate::i18n::pick("没有有效音频帧", "No valid audio frames").into());
+            };
             return Ok((
-                Box::new(decoder.skip_duration(Duration::from_millis(skip_ms))),
+                Box::new(PrefetchedSource {
+                    first: Some(first),
+                    inner: skipped,
+                }),
                 skip_ms,
             ));
         }
@@ -672,9 +710,6 @@ impl Engine {
             return Ok(());
         }
         let _busy = BusyGuard::new(&self.rebuilding);
-        if self.transition_mu.is_locked() && valid() {
-            self.cancel_stream_readers();
-        }
         let _tx = self.transition_mu.lock();
         if !valid() {
             return Ok(());
@@ -699,15 +734,42 @@ impl Engine {
                 {
                     return Ok(());
                 }
-                let (src, actual) = prepared?;
+                let (src, actual) = match prepared {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.stopped.store(true, Ordering::Release);
+                        self.notify_smtc();
+                        self.emit_state(false);
+                        return Err(e);
+                    }
+                };
                 if exclusive && self.exclusive_enabled.load(Ordering::Acquire) {
-                    return self.start_exclusive_inner(
-                        &info,
-                        actual,
-                        self.user_paused.load(Ordering::Acquire),
-                        false,
-                        Some(src),
-                    );
+                    let was_paused = self.user_paused.load(Ordering::Acquire);
+                    match self.start_exclusive_inner(&info, actual, was_paused, false, Some(src)) {
+                        Ok(()) => return Ok(()),
+                        Err(reason) => {
+                            let _ = self.app.emit(
+                                "player://exclusive-fallback",
+                                serde_json::json!({ "reason": reason }),
+                            );
+                            self.ensure_shared_output();
+                            match Self::open_stream_source(stream, actual) {
+                                Ok((fallback_src, fallback_pos)) => {
+                                    return self.replace_shared_source(
+                                        &info,
+                                        fallback_src,
+                                        fallback_pos,
+                                    );
+                                }
+                                Err(err) => {
+                                    self.stopped.store(true, Ordering::Release);
+                                    self.notify_smtc();
+                                    self.emit_state(false);
+                                    return Err(err);
+                                }
+                            }
+                        }
+                    }
                 }
                 if exclusive {
                     self.ensure_shared_output();
@@ -722,7 +784,23 @@ impl Engine {
                 crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
             })?;
             let was_paused = self.user_paused.load(Ordering::Relaxed);
-            return self.rebuild_exclusive_at(&info, ms, was_paused);
+            match self.rebuild_exclusive_at(&info, ms, was_paused) {
+                Ok(()) => return Ok(()),
+                Err(reason) => {
+                    let _ = self.app.emit(
+                        "player://exclusive-fallback",
+                        serde_json::json!({ "reason": reason }),
+                    );
+                    self.ensure_shared_output();
+                    if let Err(err) = self.rebuild_at(&info, ms, ticket) {
+                        self.stopped.store(true, Ordering::Release);
+                        self.notify_smtc();
+                        self.emit_state(false);
+                        return Err(err);
+                    }
+                    return Ok(());
+                }
+            }
         }
         let sink = self.sink.read();
         if sink.empty() {

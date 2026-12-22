@@ -73,18 +73,22 @@ export function Select<T extends string | number>({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopImmediatePropagation();
         setOpen(false);
         btnRef.current?.focus();
       } else if (e.key === "ArrowDown" && options.length > 0) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         highlight((indexRef.current + 1) % options.length, true);
       } else if (e.key === "ArrowUp" && options.length > 0) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         highlight((indexRef.current + options.length - 1) % options.length, true);
       } else if (e.key === "Enter") {
         const picked = options[indexRef.current];
         if (picked) {
           e.preventDefault();
+          e.stopImmediatePropagation();
           onChange(picked.value);
           setOpen(false);
           btnRef.current?.focus();
@@ -94,12 +98,12 @@ export function Select<T extends string | number>({
     window.addEventListener("mousedown", onDocDown);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("mousedown", onDocDown);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open, options, indexRef, highlight, onChange]);
 
@@ -129,6 +133,7 @@ export function Select<T extends string | number>({
         createPortal(
           <div
             ref={popRef}
+            data-popup-menu
             className={`fixed z-[75] glass-strong p-1.5 shadow-2xl anim-menu overflow-y-auto ${
               isLiquid ? "!rounded-2xl" : "rounded-xl"
             }`}

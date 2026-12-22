@@ -72,7 +72,14 @@ pub(super) fn sanitize_dir_name(raw: &str) -> String {
         name = crate::i18n::pick("未命名歌单", "Untitled Playlist").to_string();
     }
     if is_windows_reserved_name(&name) {
-        name.push('_');
+        // 必须在首个 '.' 之前的主干末尾加下划线（否则 "CON.mix" 末尾加 '_' 后主干仍是 "CON"）
+        if let Some(dot) = name.find('.') {
+            let stem = name[..dot].trim_end();
+            let rest = &name[dot..];
+            name = format!("{stem}_{rest}");
+        } else {
+            name.push('_');
+        }
     }
     name
 }
@@ -203,9 +210,16 @@ mod tests {
         assert_eq!(d3, "周杰伦 精选 (3)");
         assert!(p3.is_dir());
 
-        // Windows 保留设备名规避
+        // Windows 保留设备名规避（含带扩展名/主干尾部空格的变体）
         let (d4, _) = allocate_unique_subdir(&root, "CON").unwrap();
         assert_eq!(d4, "CON_");
+        assert!(validate_sub_dir(&d4).is_ok());
+        let (d5, _) = allocate_unique_subdir(&root, "CON.mix").unwrap();
+        assert_eq!(d5, "CON_.mix");
+        assert!(validate_sub_dir(&d5).is_ok());
+        let (d6, _) = allocate_unique_subdir(&root, "CON .txt").unwrap();
+        assert_eq!(d6, "CON_.txt");
+        assert!(validate_sub_dir(&d6).is_ok());
 
         let _ = std::fs::remove_dir_all(&root);
     }

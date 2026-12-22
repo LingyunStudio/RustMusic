@@ -410,7 +410,12 @@ pub async fn set_cache_dir(
         if is_subpath(&new_root_task, &old_dl) || is_subpath(&new_root_task, &old_cv) {
             return Err(crate::i18n::pick("不能嵌套缓存目录", "Nested cache directory").into());
         }
-        let probe = new_root_task.join(".rustmusic_write_probe");
+        static PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let probe_seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let probe = new_root_task.join(format!(
+            ".rustmusic_write_probe.{}.{probe_seq}",
+            std::process::id()
+        ));
         std::fs::File::create_new(&probe).map_err(|e| {
             crate::i18n::pick(
                 format!("目标目录不可写，请检查权限: {e}"),

@@ -4,6 +4,7 @@ import { ListMusic, Play, Tag, Trash2 } from "lucide-react";
 import { useI18n } from "../../i18n";
 import type { PlaylistEntryMeta, TrackMeta } from "../../types";
 import { clampMenuPos, refineMenuPos } from "../../utils";
+import { MenuSurface } from "../MenuSurface";
 
 export interface LocalMenuState {
   x: number;
@@ -62,10 +63,8 @@ export function TrackContextMenus({
 
   useEffect(() => {
     if (!menu && !onlineMenu) return;
-    window.addEventListener("mousedown", onClose);
     window.addEventListener("wheel", onClose);
     return () => {
-      window.removeEventListener("mousedown", onClose);
       window.removeEventListener("wheel", onClose);
     };
   }, [menu, onlineMenu, onClose]);
@@ -91,12 +90,12 @@ export function TrackContextMenus({
   if (onlineMenu) {
     const entry = onlineMenu.entry;
     return createPortal(
-      <div
+      <MenuSurface
         ref={menuRef}
+        onDismiss={onClose}
         className={boxClass}
         style={{ left: menuPos.x, top: menuPos.y }}
         onMouseDown={(ev) => ev.stopPropagation()}
-        onMouseLeave={onClose}
       >
         <button
           className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
@@ -153,19 +152,19 @@ export function TrackContextMenus({
         >
           <Play size={13} /> {onlineLiked ? tr("取消喜欢", "Unlike") : tr("喜欢", "Like")}
         </button>
-      </div>,
+      </MenuSurface>,
       document.body,
     );
   }
 
   const track = menu!.track;
   return createPortal(
-    <div
+    <MenuSurface
       ref={menuRef}
+      onDismiss={onClose}
       className={boxClass}
       style={{ left: menuPos.x, top: menuPos.y }}
       onMouseDown={(ev) => ev.stopPropagation()}
-      onMouseLeave={onClose}
     >
       <button
         className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left"
@@ -227,7 +226,7 @@ export function TrackContextMenus({
           </button>
         </>
       )}
-    </div>,
+    </MenuSurface>,
     document.body,
   );
 }

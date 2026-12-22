@@ -241,11 +241,9 @@ impl Drop for StreamingFile {
         self.file.take();
         let (_, _, done, failed) = self.shared.snapshot();
         if done && self.shared.part.exists() {
-            if failed {
+            if failed || self.shared.dest.exists() {
                 let _ = fs::remove_file(&self.shared.part);
-            } else if !self.shared.dest.exists()
-                && fs::rename(&self.shared.part, &self.shared.dest).is_ok()
-            {
+            } else if fs::rename(&self.shared.part, &self.shared.dest).is_ok() {
                 if let Some(callback) = self.shared.after_rename.lock().unwrap().take() {
                     let path = self.shared.dest.clone();
                     let _ = std::thread::Builder::new().spawn(move || callback(path));
@@ -540,5 +538,23 @@ mod tests {
         writer.join().unwrap();
         let _ = std::fs::remove_file(&part);
         let _ = std::fs::remove_file(&dest);
+    }
+
+    #[test]
+    fn drop_cleans_part_when_dest_already_exists() {
+        let dir = std::env::temp_dir().join(format!("rustmusic-stream-drop-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let part = dir.join("song.part");
+        let dest = dir.join("song.mp3");
+        std::fs::write(&part, b"part-bytes").unwrap();
+        std::fs::write(&dest, b"dest-bytes").unwrap();
+        let shared = StreamingDownload::new(part.clone(), dest.clone());
+        shared.finish(true, 10);
+        {
+            let _reader = StreamingFile::open(Arc::clone(&shared)).unwrap();
+        }
+        assert!(!part.exists(), ".part should be removed when dest already exists");
+        assert!(dest.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

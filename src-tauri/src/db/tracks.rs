@@ -85,12 +85,25 @@ pub fn remove_folder(conn: &Connection, id: i64) {
         // 跨平台目录前缀匹配：使用当前平台分隔符且不重复追加（兼容 Linux/macOS 的 `/`
         // 以及 Windows 盘符根 `D:\`）
         let sep = std::path::MAIN_SEPARATOR;
-        let pl = path_key(&p);
-        let pref = if pl.ends_with('/') || pl.ends_with('\\') {
-            pl.clone()
-        } else {
-            format!("{pl}{sep}")
+        let folder_prefix = |raw: &str| -> (String, String) {
+            let key = path_key(raw);
+            let pref = if key.ends_with('/') || key.ends_with('\\') {
+                key.clone()
+            } else {
+                format!("{key}{sep}")
+            };
+            (key, pref)
         };
+        let (pl, pref) = folder_prefix(&p);
+        // 排除仍被其他剩余监控目录覆盖的曲目（例如同时监控 D:\Music 与 D:\Music\Downloads 时移除其中之一）
+        let remaining: Vec<(String, String)> = conn
+            .prepare("SELECT path FROM folders WHERE id != ?1")
+            .map(|mut s| {
+                s.query_map(params![id], |r| r.get::<_, String>(0))
+                    .map(|rows| rows.filter_map(|x| x.ok()).map(|fp| folder_prefix(&fp)).collect())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
         let paths: Vec<String> = conn
             .prepare("SELECT path FROM tracks WHERE missing = 0")
             .map(|mut s| {
@@ -103,7 +116,11 @@ pub fn remove_folder(conn: &Connection, id: i64) {
             .into_iter()
             .filter(|x| {
                 let l = path_key(x);
-                l == pl || l.starts_with(&pref)
+                let in_removed = l == pl || l.starts_with(&pref);
+                let in_remaining = remaining
+                    .iter()
+                    .any(|(rk, rp)| l == *rk || l.starts_with(rp));
+                in_removed && !in_remaining
             })
             .collect();
         if !hit.is_empty() {

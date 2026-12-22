@@ -436,7 +436,7 @@ export function createSearchActions(set: SetFn, get: GetFn): Pick<Store, SearchA
     set(
       append
         ? { neteaseSearching: true }
-        : { neteaseSearching: true, neteaseSearched: true, neteaseResults: [], neteaseTotal: 0 }
+        : { neteaseSearching: true, neteaseSearched: true, neteaseResults: [], neteaseTotal: 0, neteaseReqCount: 0 }
     );
     try {
       const offset = append ? get().neteaseReqCount : 0;

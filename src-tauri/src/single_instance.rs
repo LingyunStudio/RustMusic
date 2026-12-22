@@ -224,7 +224,6 @@ mod imp {
 
     struct Active {
         listener: Option<UnixListener>,
-        addr: SocketAddr,
         shutdown: Arc<AtomicBool>,
         watcher: Option<JoinHandle<()>>,
     }
@@ -248,12 +247,15 @@ mod imp {
             if active.watcher.is_some() {
                 return;
             }
-            let Some(listener) = active.listener.take() else {
+            let Some(listener) = active.listener.as_ref() else {
                 return;
             };
             if listener.set_nonblocking(true).is_err() {
                 return;
             }
+            let Some(listener) = active.listener.take() else {
+                return;
+            };
             let shutdown = Arc::clone(&active.shutdown);
             let handle = std::thread::Builder::new()
                 .name("single-instance-watcher".into())
@@ -284,7 +286,7 @@ mod imp {
             };
             active.shutdown.store(true, Ordering::SeqCst);
             if let Some(jh) = active.watcher.take() {
-                let _ = UnixStream::connect_addr(&active.addr);
+                jh.thread().unpark();
                 let _ = jh.join();
             }
             drop(active.listener);
@@ -319,7 +321,6 @@ mod imp {
             Ok(listener) => Some(Guard {
                 active: Mutex::new(Some(Active {
                     listener: Some(listener),
-                    addr,
                     shutdown: Arc::new(AtomicBool::new(false)),
                     watcher: None,
                 })),
@@ -373,12 +374,15 @@ mod imp {
             if active.watcher.is_some() {
                 return;
             }
-            let Some(listener) = active.listener.take() else {
+            let Some(listener) = active.listener.as_ref() else {
                 return;
             };
             if listener.set_nonblocking(true).is_err() {
                 return;
             }
+            let Some(listener) = active.listener.take() else {
+                return;
+            };
             let shutdown = Arc::clone(&active.shutdown);
             let handle = std::thread::Builder::new()
                 .name("single-instance-watcher".into())

@@ -5,8 +5,12 @@ import { lyricLineProgress, resolveCurrentLyricText } from "../src/utils/lyrics.
 
 // 只替换 WebView 桥接层，测试实际队列、持久化、歌词和更新状态机。
 const calls = [];
+let bridgeOverride = null;
 globalThis.bridge = new Proxy({}, {
-  get: (_, key) => async (...args) => { calls.push([key, ...args]); },
+  get: (_, key) => async (...args) => {
+    calls.push([key, ...args]);
+    if (bridgeOverride) return bridgeOverride(key, ...args);
+  },
 });
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -31,6 +35,7 @@ const { applyPlayState } = await import("../src/store/ui/playStateSync.ts");
 const { useUpdateStore } = await import("../src/store/updateDialog.ts");
 const session = await import("../src/store/playSession.ts");
 const { createLibrarySlice } = await import("../src/store/librarySlice.ts");
+const { createSearchActions } = await import("../src/store/online/searchActions.ts");
 hooks.deregister();
 
 const tracks = [1, 2, 3, 4].map(id => ({ id, title: "T" + id, duration: id * 60 }));
@@ -183,3 +188,65 @@ for (const action of ["cancel", "close"]) {
     assert.equal(store().phase, "available");
   });
 }
+
+test("清空后再入队（qIndex=-1）点播放失败时仍上报错误并跳下一首", async () => {
+  const toasts = [];
+  bridgeOverride = (key, ...args) => {
+    if (key === "neteasePlay" && args[0]?.id === 1) throw new Error("vip required");
+  };
+  try {
+    const { get } = fixture({
+      current: null,
+      queue: [online[0], online[1]],
+      qIndex: -1,
+      toast: (msg, type) => toasts.push([msg, type]),
+    });
+    get().togglePlay();
+    await tick();
+    await tick();
+    assert.equal(get().qIndex, 1);
+    assert.equal(calls.filter((c) => c[0] === "neteasePlay").length, 2);
+    assert.ok(toasts.length >= 1);
+  } finally {
+    bridgeOverride = null;
+  }
+});
+
+test("冷启恢复加载中途手动 seek 取消旧的待恢复定位，开播后不回弹", async () => {
+  const { get, set } = cold(online, { kind: "netease", nid: 4 });
+  get().togglePlay();
+  await tick();
+  // 曲目尚在加载中，用户主动定位到 12000ms
+  get().seek(12000);
+  await tick();
+  // 真正开播事件到达：不应再用旧的 45000ms 覆盖用户刚做的 12000ms 定位
+  applyPlayState(set, get, { kind: "netease", nid: 4, playing: true, seq: 1, durationMs: 240000 });
+  assert.deepEqual(
+    calls.filter((c) => c[0] === "seek"),
+    [["seek", 12000]],
+  );
+});
+
+test("网易云新搜索在发出请求时立即重置 neteaseReqCount 为 0", async () => {
+  let rejectSearch;
+  bridgeOverride = (key) => {
+    if (key === "neteaseSearch") return new Promise((_, rej) => { rejectSearch = rej; });
+  };
+  try {
+    const { get, set } = fixture({
+      neteaseReqCount: 60,
+      neteaseResults: [{ id: 1, name: "old", ar: [], dt: 1000 }],
+      neteaseTotal: 60,
+      queue: [],
+      qIndex: -1,
+    });
+    const search = createSearchActions(set, get);
+    const pending = search.neteaseSearch("new-kw", false);
+    assert.equal(get().neteaseReqCount, 0);
+    rejectSearch(new Error("offline"));
+    await pending;
+    assert.equal(get().neteaseReqCount, 0);
+  } finally {
+    bridgeOverride = null;
+  }
+});

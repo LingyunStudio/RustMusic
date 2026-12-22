@@ -594,7 +594,9 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     const { current, queue, qIndex, tracks } = get();
     if (!current) {
       if (queue.length) {
-        get().playQueueIndex(Math.max(0, qIndex));
+        const target = Math.max(0, Math.min(qIndex, queue.length - 1));
+        if (target !== qIndex) set({ qIndex: target });
+        get().playQueueIndex(target);
       } else if (tracks.length) {
         get().playTracks(tracks, 0);
       }
@@ -690,6 +692,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       persistPlaySession(get());
       return;
     }
+    // 冷启恢复加载中途若用户主动拖动/跳转进度，取消旧的待恢复定位，避免 player://state 到达后回弹旧点
+    setPendingColdSeekMs(null);
     const mySeekGen = ++seekRequestGen;
     // scrubbing 保持锁定直到本次后端 seek 完成（FLAC 重建耗时数百 ms）；
     // 若期间开始了新一轮拖动，旧请求的 finally 不会误解新锁

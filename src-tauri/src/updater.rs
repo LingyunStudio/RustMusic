@@ -310,8 +310,6 @@ pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String>
         .to_string()
     })?;
     let asset = pick_platform_asset(&assets);
-    // 没有本平台附件也照常提示新版本，前端会引导去发布页手动下载
-    let can_install = asset.is_some() && can_install_in_app();
     let (asset_name, asset_url, asset_size, asset_digest) = match asset {
         Some((name, url, size, digest)) => (Some(name), Some(url), size, digest),
         None => (None, None, 0, None),
@@ -325,6 +323,8 @@ pub fn fetch_latest(current_version: &str) -> Result<Option<UpdateInfo>, String>
                 .flatten()
         })
     });
+    // 没有本平台附件或缺少 .sig 签名时也提示新版本，但关闭应用内直装，由前端引导去发布页手动下载
+    let can_install = asset_url.is_some() && asset_sig_url.is_some() && can_install_in_app();
 
     let offer = UpdateInfo {
         version: tag
@@ -406,6 +406,18 @@ pub fn download(
 ) -> Result<PathBuf, String> {
     use sha2::Digest as _;
     let prefix = format!("https://github.com/{}/releases/download/", update_repo());
+    let has_release_prefix = |target: &str| {
+        target
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+    };
+    if sig_url.is_none() {
+        return Err(crate::i18n::pick(
+            "更新包未签名，已取消安装；请前往发布页手动下载",
+            "Update package is unsigned, install canceled; please download manually from releases",
+        )
+        .into());
+    }
     let matches_offer = OFFER.lock().as_ref().is_some_and(|o| {
         o.can_install
             && o.asset_url.as_deref() == Some(url)
@@ -415,8 +427,8 @@ pub fn download(
             && o.asset_sig_url.as_deref() == sig_url
     });
     if !matches_offer
-        || !url.starts_with(&prefix)
-        || !sig_url.is_some_and(|s| s.starts_with(&prefix))
+        || !has_release_prefix(url)
+        || !sig_url.is_some_and(has_release_prefix)
         || expected_size > MAX_UPDATE_SIZE
     {
         return Err(crate::i18n::pick(

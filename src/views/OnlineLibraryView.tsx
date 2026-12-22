@@ -537,6 +537,7 @@ export default function OnlineLibraryView({ source }: { source: Source }) {
   useEffect(() => {
     if (!batchMode) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector("[data-modal-layer], [data-popup-menu]")) return;
       const el = e.target as HTMLElement | null;
       if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.isContentEditable) return;
       if (e.key === "Escape") {

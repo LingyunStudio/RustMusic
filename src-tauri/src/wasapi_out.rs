@@ -418,6 +418,9 @@ where
 {
     let _com = ComGuard::new();
     let init_result = (|| -> Result<(), String> {
+        // IAudioClient::SetEventHandle 契约要求事件句柄必须晚于 IAudioClient 释放：
+        // 在 audio_client 之前声明槽位，使 Rust 逆序 Drop 先 Release IAudioClient 再 CloseHandle。
+        let mut h_event_slot: Option<wasapi::Handle> = None;
         let device = pick_device(params.device_pref.as_deref())?;
         let mut audio_client = device.get_iaudioclient().map_err(|e| {
             wasapi_err(
@@ -547,27 +550,22 @@ where
             return Ok(());
         }
 
-        let h_event = audio_client.set_get_eventhandle().map_err(|e| {
+        let h_event = h_event_slot.insert(audio_client.set_get_eventhandle().map_err(|e| {
             wasapi_err(
                 crate::i18n::pick("独占模式创建事件失败", "Failed to create exclusive event handle"),
                 &e,
             )
-        })?;
+        })?);
         let render = audio_client.get_audiorenderclient().map_err(|e| {
             wasapi_err(
                 crate::i18n::pick("独占模式获取渲染端失败", "Failed to get exclusive render client"),
                 &e,
             )
         })?;
-        audio_client.start_stream().map_err(|e| {
-            wasapi_err(
-                crate::i18n::pick("独占模式启动流失败", "Failed to start exclusive stream"),
-                &e,
-            )
-        })?;
         // 独占事件驱动模式的标准喂采样循环：每次事件写满整个缓冲区，
         // 不查询 padding（部分驱动的独占 padding 语义不可靠，按空间写会
         // 超量喂入，表现为进度条倍速 + 采样乱码）。
+        // 在 start_stream 之前查询缓冲帧数，避免出错时音频流仍在运行却提前关闭事件句柄。
         let buffer_frames = audio_client
             .get_buffer_size()
             .map_err(|e| {
@@ -576,6 +574,12 @@ where
                     &e,
                 )
             })? as usize;
+        audio_client.start_stream().map_err(|e| {
+            wasapi_err(
+                crate::i18n::pick("独占模式启动流失败", "Failed to start exclusive stream"),
+                &e,
+            )
+        })?;
         // 全部初始化（含 get_buffer_size）完成后再回报 Ok(())
         let _ = tx.send(Ok(()));
         eprintln!(

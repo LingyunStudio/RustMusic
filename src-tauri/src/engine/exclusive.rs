@@ -181,6 +181,7 @@ impl Engine {
                 {
                     let sink = self.sink.read();
                     sink.clear();
+                    self.pos_ms.store(pos, Ordering::Relaxed);
                     sink.append(wrapped);
                     sink.set_volume(f32::from_bits(self.volume.load(Ordering::Relaxed)));
                     sink.set_speed(self.effective_varispeed());
@@ -194,11 +195,11 @@ impl Engine {
             }
             Ok(())
         })();
-        drop(_busy);
-        self.notify_smtc();
         if result.is_err() {
             self.stopped.store(true, Ordering::Release);
         }
+        drop(_busy);
+        self.notify_smtc();
         self.emit_state(
             result.is_ok() && was_active && !was_paused && info.is_some() && !was_stopped,
         );

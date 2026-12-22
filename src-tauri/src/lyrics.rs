@@ -465,7 +465,8 @@ pub fn attach_translations(parsed: &mut Parsed, trans: &str) {
     if trans.trim().is_empty() {
         return;
     }
-    let mut cand: Vec<(u64, String)> = parse(trans)
+    // 译文本身是单语 LRC，不可按双语本地歌词折叠同时间戳次行，避免丢弃双行/合唱第二句译文
+    let mut cand: Vec<(u64, String)> = parse_online(trans)
         .lines
         .into_iter()
         .filter_map(|l| l.time_ms.map(|t| (t, l.text)))
@@ -723,5 +724,16 @@ mod tests {
         assert_eq!(reparsed.lines[0].trans.as_deref(), Some("你好世界"));
         assert_eq!(reparsed.lines[1].text, "Bye");
         assert_eq!(reparsed.lines[1].trans, None);
+    }
+
+    #[test]
+    fn attach_translations_preserves_same_timestamp_duet_lines() {
+        let orig = "[00:10.00]男：第一句\n[00:10.00]女：第二句\n";
+        let trans = "[00:10.00]M: Line one\n[00:10.00]F: Line two\n";
+        let mut parsed = parse_online(orig);
+        assert_eq!(parsed.lines.len(), 2);
+        attach_translations(&mut parsed, trans);
+        assert_eq!(parsed.lines[0].trans.as_deref(), Some("M: Line one"));
+        assert_eq!(parsed.lines[1].trans.as_deref(), Some("F: Line two"));
     }
 }

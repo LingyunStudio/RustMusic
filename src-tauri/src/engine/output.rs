@@ -306,11 +306,11 @@ impl Engine {
         let switching_exclusive = self.excl_active();
         if switching_exclusive {
             self.cancel_stream_readers();
-            let previous = self.device_preference();
-            self.set_device_preference(name);
             let info = self.current.read().clone().ok_or_else(|| {
                 crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing")
             })?;
+            let previous = self.device_preference();
+            self.set_device_preference(name);
             let pos = self.pos_ms.load(Ordering::Relaxed);
             let was_paused = self.user_paused.load(Ordering::Relaxed);
             match self.rebuild_exclusive_at(&info, pos, was_paused) {
@@ -322,7 +322,6 @@ impl Engine {
                         "player://exclusive-fallback",
                         serde_json::json!({ "reason": reason }),
                     );
-                    self.ensure_shared_output();
                 }
             }
         }
@@ -337,6 +336,7 @@ impl Engine {
         let (sink, latency_ms) = self.out.open(name, true).inspect_err(|_| {
             if switching_exclusive {
                 self.stopped.store(true, Ordering::Release);
+                self.notify_smtc();
                 self.emit_state(false);
             }
         })?;
@@ -345,6 +345,7 @@ impl Engine {
             old_sink.stop();
             *old_sink = sink;
         }
+        self.shared_broken.store(false, Ordering::Relaxed);
         self.output_latency_ms.store(latency_ms, Ordering::Relaxed);
         self.set_device_preference(name);
 
@@ -368,6 +369,7 @@ impl Engine {
                     }
                     Err(e) => {
                         self.stopped.store(true, Ordering::Release);
+                        self.notify_smtc();
                         self.emit_state(false);
                         return Err(e);
                     }

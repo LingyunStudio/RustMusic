@@ -223,13 +223,17 @@ export default function QueuePanel() {
       setQueueOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setQueueOpen(false);
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      if (document.querySelector("[data-modal-layer], [data-popup-menu]")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setQueueOpen(false);
     };
     window.addEventListener("mousedown", onDown, true);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("mousedown", onDown, true);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [setQueueOpen, saveModalOpen]);
 

@@ -378,6 +378,9 @@ impl<S: Source> Iterator for EqSource<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
+        if self.cur == 0 {
+            self.refresh();
+        }
         let speed = self.shared.speed();
         // 在帧边界切换，避免半帧错位导致进度增量被丢弃。
         let use_wsola = if self.cur == 0 {
@@ -435,7 +438,6 @@ impl<S: Source> Iterator for EqSource<S> {
 impl<S: Source> EqSource<S> {
     #[inline]
     fn finish_sample(&mut self, x: f32, src_delta: f64) -> Option<f32> {
-        self.refresh();
         let eq_on = self.shared.enabled.load(Ordering::Acquire);
         let gain_active = (self.linear_gain - 1.0).abs() >= 1e-4;
         let out = if eq_on || gain_active {

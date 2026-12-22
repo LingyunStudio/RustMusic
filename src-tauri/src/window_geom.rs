@@ -249,6 +249,36 @@ pub(crate) fn is_rect_visible_on_monitors(
         .unwrap_or(false)
 }
 
+pub(crate) fn monitor_scale_factor_for_rect(
+    app: &AppHandle,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Option<f64> {
+    let mons = app.available_monitors().ok()?;
+    let wx1 = x as i64;
+    let wy1 = y as i64;
+    let wx2 = wx1 + width.max(1) as i64;
+    let wy2 = wy1 + height.max(1) as i64;
+    let mut best: Option<(i64, f64)> = None;
+    for m in mons {
+        let mp = m.position();
+        let ms = m.size();
+        let mx1 = mp.x as i64;
+        let my1 = mp.y as i64;
+        let mx2 = mx1 + ms.width as i64;
+        let my2 = my1 + ms.height as i64;
+        let ov_w = (wx2.min(mx2) - wx1.max(mx1)).max(0);
+        let ov_h = (wy2.min(my2) - wy1.max(my1)).max(0);
+        let area = ov_w * ov_h;
+        if area > 0 && best.map_or(true, |(ba, _)| area > ba) {
+            best = Some((area, m.scale_factor()));
+        }
+    }
+    best.map(|(_, sf)| sf)
+}
+
 /// 采集主窗口当前几何（物理像素 `(x, y, w, h, is_max)`）。
 /// 最小化、全屏或迷你小窗模式时返回 `None`，避免污染主窗口记忆。
 fn capture_main_geom(app: &AppHandle) -> Option<(i32, i32, u32, u32, bool)> {
@@ -414,10 +444,11 @@ pub(crate) fn restore_main_geom(app: &AppHandle, conn: &rusqlite::Connection) {
         let _ = w.center();
         return;
     }
-    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
-    let sf = w.scale_factor().unwrap_or(1.0);
+    let sf = monitor_scale_factor_for_rect(app, x, y, width, height)
+        .unwrap_or_else(|| w.scale_factor().unwrap_or(1.0));
     let min_w = (880.0 * sf).round() as u32;
     let min_h = (600.0 * sf).round() as u32;
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
     let _ = w.set_size(tauri::PhysicalSize::new(
         width.max(min_w),
         height.max(min_h),
@@ -471,11 +502,14 @@ pub(crate) fn enter_mini_mode(app: &AppHandle) {
     let captured_main: std::sync::Arc<Mutex<Option<(i32, i32, u32, u32, bool)>>> =
         std::sync::Arc::new(Mutex::new(None));
     let captured_out = captured_main.clone();
+    let was_fullscreen_flag = std::sync::Arc::new(AtomicBool::new(false));
+    let was_fullscreen_out = was_fullscreen_flag.clone();
 
     run_on_ui_sync(app, move || {
         if let Some(w) = app_ui.get_webview_window("main") {
             let fullscreen = w.is_fullscreen().unwrap_or(false);
             if fullscreen {
+                was_fullscreen_out.store(true, Ordering::SeqCst);
                 let _ = w.set_fullscreen(false);
             }
             let is_max = w.is_maximized().unwrap_or(false);
@@ -526,6 +560,14 @@ pub(crate) fn enter_mini_mode(app: &AppHandle) {
             format!("{x},{y},{width},{height},0")
         };
         db::set_setting(&conn, "main_prev_geom", &geom);
+    } else if !was_mini && was_fullscreen_flag.load(Ordering::SeqCst) {
+        // 从全屏直接进入迷你模式时跳过了全屏窗口采集：用最近的普通主窗几何补写 main_prev_geom，
+        // 避免退出迷你模式时落回旧会话位置或默认居中。
+        let st = app.state::<AppState>();
+        let conn = st.db.lock();
+        if let Some(prev) = db::get_setting(&conn, "main_win_geom") {
+            db::set_setting(&conn, "main_prev_geom", &prev);
+        }
     }
     mark_geom_transition(250);
 }
@@ -535,7 +577,7 @@ pub(crate) fn exit_mini_mode(app: &AppHandle) {
     let saved = {
         let st = app.state::<AppState>();
         let conn = st.db.lock();
-        db::get_setting(&conn, "main_prev_geom")
+        db::get_setting(&conn, "main_prev_geom").or_else(|| db::get_setting(&conn, "main_win_geom"))
     };
 
     mark_geom_transition(700);
@@ -569,10 +611,17 @@ pub(crate) fn exit_mini_mode(app: &AppHandle) {
                             80,
                         )
                     {
-                        let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
-                        let sf = w.scale_factor().unwrap_or(1.0);
+                        let sf = monitor_scale_factor_for_rect(
+                            &app_ui,
+                            x as i32,
+                            y as i32,
+                            width as u32,
+                            height as u32,
+                        )
+                        .unwrap_or_else(|| w.scale_factor().unwrap_or(1.0));
                         let min_w = (880.0 * sf).round();
                         let min_h = (600.0 * sf).round();
+                        let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
                         let _ = w.set_min_size(Some(tauri::LogicalSize::new(880.0, 600.0)));
                         let _ = w.set_size(tauri::PhysicalSize::new(
                             width.max(min_w) as u32,

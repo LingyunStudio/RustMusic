@@ -109,11 +109,13 @@ pub(crate) fn prewarm_main_webview(app: &AppHandle) {
 /// 若此时已有待显窗请求，立刻置前显示并补发状态，无需死等超时。
 pub(crate) fn notify_main_paint_ready(app: &AppHandle) {
     MAIN_PAINT_READY.store(true, Ordering::SeqCst);
-    if MAIN_REVEAL_WANTED.swap(false, Ordering::SeqCst) {
+    let revealed = MAIN_REVEAL_WANTED.swap(false, Ordering::SeqCst);
+    if revealed {
         reveal_main_on_ui_thread(app);
-        if MAIN_RESYNC_PENDING.swap(false, Ordering::SeqCst) {
-            emit_resumed(app, true);
-        }
+    }
+    let need_resync = MAIN_RESYNC_PENDING.swap(false, Ordering::SeqCst);
+    if need_resync || RESUMING.load(Ordering::SeqCst) {
+        emit_resumed(app, revealed || need_resync);
     }
 }
 
@@ -168,6 +170,17 @@ pub(crate) fn show_main(app: &AppHandle) {
         if MAIN_RESYNC_PENDING.swap(false, Ordering::SeqCst) {
             emit_resumed(&app2, true);
         }
+        // 慢机器 WebView2 从换出态恢复可能超过 160ms：若 RESUMING 尚未被 JS 排空清零，继续补发通知
+        for delay in [430, 1000, 2000] {
+            if !RESUMING.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(delay));
+            if WAKE_GEN.load(Ordering::SeqCst) != wake_gen || !RESUMING.load(Ordering::SeqCst) {
+                break;
+            }
+            emit_resumed(&app2, true);
+        }
     });
 }
 /// 挂起主窗口 WebView（WebView2 TrySuspend）：托盘隐藏时冻结并释放渲染进程内存。
@@ -175,8 +188,10 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// 因此即使桌面歌词正在显示，隐藏主窗口后仍可安全挂起主 WebView 回收内存。
 pub(crate) fn suspend_main_webview(app: &AppHandle) {
     WAKE_GEN.fetch_add(1, Ordering::SeqCst);
+    WAKE_NOTIFY_GEN.fetch_add(1, Ordering::SeqCst);
     MAIN_REVEAL_WANTED.store(false, Ordering::SeqCst);
     MAIN_RESYNC_PENDING.store(false, Ordering::SeqCst);
+    RESUMING.store(false, Ordering::SeqCst);
     #[cfg(windows)]
     {
         let st = app.state::<AppState>();
@@ -189,6 +204,7 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
             app.state::<AppState>()
                 .webview_suspended
                 .store(false, Ordering::SeqCst);
+            RESUMING.store(false, Ordering::SeqCst);
             MAIN_PAINT_READY.store(true, Ordering::SeqCst);
             return;
         };
@@ -270,6 +286,7 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
                             if let Some(st) = app_for_done.try_state::<AppState>() {
                                 st.webview_suspended.store(false, Ordering::SeqCst);
                             }
+                            RESUMING.store(false, Ordering::SeqCst);
                             MAIN_PAINT_READY.store(true, Ordering::SeqCst);
                             if let Some(win) = app_for_done.get_webview_window("main") {
                                 let _ = win.with_webview(|wv| {
@@ -285,6 +302,7 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
                     if let Some(st) = app_for_cb.try_state::<AppState>() {
                         st.webview_suspended.store(false, Ordering::SeqCst);
                     }
+                    RESUMING.store(false, Ordering::SeqCst);
                     MAIN_PAINT_READY.store(true, Ordering::SeqCst);
                 }
             }
@@ -293,6 +311,7 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
             app.state::<AppState>()
                 .webview_suspended
                 .store(false, Ordering::SeqCst);
+            RESUMING.store(false, Ordering::SeqCst);
             MAIN_PAINT_READY.store(true, Ordering::SeqCst);
         }
     }
@@ -316,6 +335,15 @@ pub(crate) fn trim_if_main_hidden(app: &AppHandle) {
         .map(|st| st.webview_suspended.load(Ordering::SeqCst))
         .unwrap_or(false);
     if !already_suspended {
+        let busy_waking = RESUMING.load(Ordering::SeqCst)
+            || app
+                .try_state::<AppState>()
+                .map(|st| !st.pending_wake_events.lock().is_empty())
+                .unwrap_or(false);
+        if busy_waking {
+            schedule_resuspend(app);
+            return;
+        }
         suspend_main_webview(app);
     } else {
         #[cfg(windows)]

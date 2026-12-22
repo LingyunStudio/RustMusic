@@ -204,9 +204,8 @@ fn main() {
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                         desktop_lyrics::schedule_persist_dlyrics_geom(window.app_handle());
                     }
-                    // 系统途径关闭（Alt+F4 等）：存几何、回收桌面歌词并同步主窗口与托盘。
-                    // Windows 上直接销毁窗口立刻释放第二 WebView2 渲染进程并在主窗隐藏时裁剪工作集；
-                    // 非 Windows 保持 hide 规避 GTK 销毁/重建竞态。
+                    // 系统途径关闭（Alt+F4 等）：统一采用 hide（与 desktop_lyrics::close 一致），
+                    // 避免 Windows 上异步 destroy 与托盘文案刷新/连按重开竞态；主窗隐藏时仍裁剪工作集。
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         let app = window.app_handle();
@@ -214,14 +213,7 @@ fn main() {
                         app.state::<AppState>()
                             .dlyrics_locked
                             .store(false, Ordering::SeqCst);
-                        #[cfg(windows)]
-                        {
-                            let _ = window.destroy();
-                        }
-                        #[cfg(not(windows))]
-                        {
-                            let _ = window.hide();
-                        }
+                        let _ = window.hide();
                         let _ = app.emit("dlyrics://closed", serde_json::json!({}));
                         tray::update_dlyrics_tray(app);
                         webview_suspend::trim_if_main_hidden(app);

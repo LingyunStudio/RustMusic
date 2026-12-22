@@ -306,6 +306,22 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
     onClose();
   };
 
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      const layers = document.querySelectorAll("[data-modal-layer]");
+      if (layers[layers.length - 1] !== overlayRef.current) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const tabs: { key: TabKey; label: string; count: number }[] = [
@@ -349,6 +365,7 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
 
   return createPortal(
     <div
+      ref={overlayRef}
       data-modal-layer
       className="fixed inset-0 z-[90] flex items-start justify-center pt-[11vh] px-4 bg-black/50 backdrop-blur-[2px]"
       onMouseDown={(e) => {

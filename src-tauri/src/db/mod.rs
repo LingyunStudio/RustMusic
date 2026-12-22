@@ -584,4 +584,57 @@ mod migration_tests {
         assert!(get_lyrics_cache(&conn, "local_auto", "1").is_none());
         assert!(get_lyrics_cache(&conn, "local_manual", "2").is_some());
     }
+
+    #[test]
+    fn remove_folder_preserves_tracks_covered_by_remaining_nested_folder() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        let sep = std::path::MAIN_SEPARATOR;
+        let parent = format!("music_root{sep}lib");
+        let child = format!("music_root{sep}lib{sep}downloads");
+        let (parent_id, _) = add_folder(&conn, &parent).unwrap();
+        let (child_id, _) = add_folder(&conn, &child).unwrap();
+        let in_parent_only = format!("{parent}{sep}a.flac");
+        let in_child = format!("{child}{sep}b.flac");
+        let make_track = |p: &str| NewTrack {
+            path: p.to_string(),
+            title: "t".into(),
+            artist: "a".into(),
+            album: "al".into(),
+            album_artist: String::new(),
+            track_no: 0,
+            disc: 0,
+            year: 0,
+            duration: 180.0,
+            format: "flac".into(),
+            bitrate: 1000,
+            sample_rate: 44100,
+            bit_depth: 16,
+            cover: String::new(),
+            lrc_path: String::new(),
+            size: 1000,
+            mtime: 1,
+        };
+        upsert_track(&conn, &make_track(&in_parent_only));
+        upsert_track(&conn, &make_track(&in_child));
+
+        // 移除子目录：父目录仍在监控，子目录里的曲目不应被标 missing
+        remove_folder(&conn, child_id);
+        let active: Vec<String> = list_tracks(&conn)
+            .into_iter()
+            .filter(|t| !t.missing)
+            .map(|t| t.path)
+            .collect();
+        assert_eq!(active.len(), 2);
+
+        // 再重新加入子目录并移除父目录：仅父目录独占曲目被标 missing，子目录曲目仍存活
+        let _ = add_folder(&conn, &child).unwrap();
+        remove_folder(&conn, parent_id);
+        let active2: Vec<String> = list_tracks(&conn)
+            .into_iter()
+            .filter(|t| !t.missing)
+            .map(|t| t.path)
+            .collect();
+        assert_eq!(active2, vec![in_child]);
+    }
 }

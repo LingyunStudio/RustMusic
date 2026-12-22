@@ -83,17 +83,20 @@ pub fn fetch_remote_cover_bytes(
     // 实际解析地址，重定向也使用同一 resolver，避免先检查再重复解析。
     use std::net::ToSocketAddrs;
     static PUBLIC: OnceLock<ureq::Agent> = OnceLock::new();
-    static LOCAL: OnceLock<ureq::Agent> = OnceLock::new();
     let navidrome = raw_url.trim().starts_with("nd-cover://");
-    let agent = if navidrome {
-        LOCAL.get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
-                .redirects(0)
-                .build()
+    let resp = if navidrome {
+        // 已配置的 Navidrome 封面走与 browse/stream/lyrics 一致的直连优先+代理记忆策略，
+        // 既允许 http→https 重定向，又复用代理缓存避免海外服每张封面硬等 10s 直连超时。
+        crate::net::call_direct_then_proxy(resolved_url, Duration::from_secs(10), |agent| {
+            agent
+                .get(resolved_url)
+                .set("User-Agent", ua)
+                .timeout(Duration::from_secs(10))
+                .call()
         })
+        .map_err(|e| crate::net::sanitize_err(&e))?
     } else {
-        PUBLIC.get_or_init(|| {
+        let agent = PUBLIC.get_or_init(|| {
             ureq::AgentBuilder::new()
                 .try_proxy_from_env(false)
                 .resolver(|name: &str| {
@@ -110,32 +113,18 @@ pub fn fetch_remote_cover_bytes(
                     Ok(addrs)
                 })
                 .build()
-        })
+        });
+        let mut req = agent
+            .get(resolved_url)
+            .set("User-Agent", ua)
+            .timeout(Duration::from_secs(10));
+        if resolved_url.contains("hdslb.com") || resolved_url.contains("bilibili.com") {
+            req = req.set("Referer", "https://www.bilibili.com/");
+        } else if resolved_url.contains("gtimg.cn") || resolved_url.contains("qq.com") {
+            req = req.set("Referer", "https://y.qq.com/");
+        }
+        req.call().map_err(|e| crate::net::sanitize_err(&e))?
     };
-    let mut req = agent
-        .get(resolved_url)
-        .set("User-Agent", ua)
-        .timeout(Duration::from_secs(10));
-    if resolved_url.contains("hdslb.com") || resolved_url.contains("bilibili.com") {
-        req = req.set("Referer", "https://www.bilibili.com/");
-    } else if resolved_url.contains("gtimg.cn") || resolved_url.contains("qq.com") {
-        req = req.set("Referer", "https://y.qq.com/");
-    }
-    let resp = req
-        .call()
-        .or_else(|e| {
-            if navidrome && crate::net::is_transport_err(&e) {
-                if let Some(proxy) = crate::net::navidrome_cover_proxy(resolved_url) {
-                    return proxy
-                        .get(resolved_url)
-                        .set("User-Agent", ua)
-                        .timeout(Duration::from_secs(10))
-                        .call();
-                }
-            }
-            Err(e)
-        })
-        .map_err(|e| crate::net::sanitize_err(&e))?;
     if !(200..300).contains(&resp.status()) {
         return Err("Invalid cover response".into());
     }

@@ -314,7 +314,9 @@ mod imp {
         }
     }
 
-    pub fn init(app: AppHandle) {
+    static HOTKEY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn init_locked(app: AppHandle) {
         if RUNTIME.get().is_some() {
             return;
         }
@@ -379,6 +381,11 @@ mod imp {
         }
     }
 
+    pub fn init(app: AppHandle) {
+        let _guard = HOTKEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_locked(app);
+    }
+
     pub fn current_status(app: &AppHandle) -> GlobalHotkeysStatus {
         if let Some(rt) = RUNTIME.get() {
             return rt.status.lock().clone();
@@ -395,15 +402,14 @@ mod imp {
     }
 
     pub fn update(app: &AppHandle, cfg: GlobalHotkeysConfig) -> GlobalHotkeysStatus {
-        static SAVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = SAVE.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = HOTKEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         {
             let st = app.state::<AppState>();
             let conn = st.db.lock();
             save_config_to_db(&conn, &cfg);
         }
         if RUNTIME.get().is_none() {
-            init(app.clone());
+            init_locked(app.clone());
         }
         let Some(rt) = RUNTIME.get() else {
             return GlobalHotkeysStatus {

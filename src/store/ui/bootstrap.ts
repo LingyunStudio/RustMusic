@@ -221,7 +221,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
     };
     const onDocVis = () => {
       if (!document.hidden) {
-        void syncOnWake();
+        void syncOnWake().then(replayWakeEvents);
         cancelPaintReady();
         paintReadyRaf1 = requestAnimationFrame(() => {
           paintReadyRaf1 = 0;

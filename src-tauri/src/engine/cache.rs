@@ -225,10 +225,9 @@ impl Engine {
                 (done && !failed && active.dest == cache && active.part.exists())
                     .then(|| active.clone())
             });
-        if let Some(active) = replay {
+        if replay.is_some() {
             let mut info = info;
             info.path = cache.to_string_lossy().into_owned();
-            active.cancel_readers();
             return self.play_requested(request_id, info);
         }
         if cache.exists() && cache.metadata().map(|m| m.len() > 0).unwrap_or(false) {
@@ -304,15 +303,7 @@ impl Engine {
                     return;
                 }
                 // 完整文件和预缓冲争用同一把切歌锁。锁内认领，失败时交还给完整文件。
-                // 探测可能等网络，先准备解码器，提交时才持有切换锁。
-                if engine
-                    .active_streaming
-                    .read()
-                    .as_ref()
-                    .is_some_and(|(_, old)| Arc::ptr_eq(old, &shared))
-                {
-                    shared.cancel_readers();
-                }
+                // 探测可能等网络，先准备解码器，提交时才持有切换锁（提交前绝不取消在播读取器）。
                 let Ok((source, _)) = Engine::open_stream_source(shared.clone(), 0) else {
                     return;
                 };
@@ -380,20 +371,27 @@ impl Engine {
                 Ok(()) => {
                     let failure = waiting.and_then(|id| {
                         let part = shared.part.clone();
-                        let path = if !cache.exists()
+                        let deferred = !cache.exists()
                             && part.exists()
-                            && std::fs::rename(&part, &cache).is_err()
-                        {
-                            part
-                        } else {
-                            cache.clone()
-                        };
+                            && std::fs::rename(&part, &cache).is_err();
+                        let probe_path = if deferred { &part } else { &cache };
                         let mut info = info;
-                        info.path = path.to_string_lossy().into_owned();
+                        info.path = cache.to_string_lossy().into_owned();
                         if info.duration_ms == 0 {
-                            info.duration_ms = probe_duration(&path);
+                            info.duration_ms = probe_duration(probe_path);
                         }
                         engine.check_request(id).ok()?;
+                        if deferred {
+                            if let Some((_, old)) = engine
+                                .active_streaming
+                                .write()
+                                .replace((info.path.clone(), shared.clone()))
+                            {
+                                if !Arc::ptr_eq(&old, &shared) {
+                                    old.cancel_readers();
+                                }
+                            }
+                        }
                         let result = engine.start_file_locked(info);
                         engine.finish_request(id).ok()?;
                         result.err().map(|error| (id, false, error))
@@ -433,7 +431,10 @@ impl Engine {
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
                 let p = e.path();
-                if p.extension().and_then(|x| x.to_str()) == Some("part") {
+                if matches!(
+                    p.extension().and_then(|x| x.to_str()),
+                    Some("part" | "rm_migrating")
+                ) {
                     continue;
                 }
                 let Ok(meta) = e.metadata() else { continue };
@@ -512,6 +513,11 @@ impl Engine {
                 if active_dl.contains(&p)
                     || active_part.as_ref() == Some(&p)
                     || p == Path::new(&playing)
+                    || self
+                        .active_streaming
+                        .read()
+                        .as_ref()
+                        .is_some_and(|(_, s)| s.part == p)
                     || self.downloading.read().values().any(|s| s.part == p)
                 {
                     continue;

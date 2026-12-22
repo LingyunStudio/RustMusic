@@ -11,7 +11,7 @@ export default function ToastContainer() {
   if (!toasts.length) return null;
   return (
     <div
-      className={`fixed z-[90] flex flex-col gap-2 items-end ${
+      className={`fixed z-[90] flex flex-col gap-2 items-end pointer-events-none ${
         mini ? "right-2 bottom-2 left-2 [&>div]:!max-w-full [&>div]:max-h-[90vh] [&>div]:overflow-auto" : isLiquid ? "right-2 bottom-[104px]" : "right-5 bottom-[112px]"
       }`}
     >
@@ -21,8 +21,8 @@ export default function ToastContainer() {
           onClick={() => dismiss(t.id)}
           className={
             isLiquid
-              ? "liquid-card !rounded-2xl px-4 py-2.5 flex items-center gap-2.5 text-[13px] shadow-2xl anim-toast cursor-pointer max-w-[380px] hover:scale-102 transition-transform"
-              : "glass-strong rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-[13px] shadow-xl anim-toast cursor-pointer max-w-[380px]"
+              ? "pointer-events-auto liquid-card !rounded-2xl px-4 py-2.5 flex items-center gap-2.5 text-[13px] shadow-2xl anim-toast cursor-pointer max-w-[380px] hover:scale-102 transition-transform"
+              : "pointer-events-auto glass-strong rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-[13px] shadow-xl anim-toast cursor-pointer max-w-[380px]"
           }
         >
           {t.type === "error" ? (

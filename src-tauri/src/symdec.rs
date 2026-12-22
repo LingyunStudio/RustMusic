@@ -64,11 +64,11 @@ impl SymphoniaSource {
             )
         })?;
         let src = Self::open_source(Box::new(file), &ext, skip_ms, true)?;
-        if skip_ms > 0 && src.eos && src.frames_out > 0 && src.sample_rate > 0 {
-            let last_frame = src
-                .total_frames
-                .filter(|n| *n > 0)
-                .unwrap_or(src.frames_out);
+        let last_frame = src
+            .total_frames
+            .filter(|n| *n > 0)
+            .unwrap_or(src.frames_out);
+        if skip_ms > 0 && src.eos && last_frame > 0 && src.sample_rate > 0 {
             let last_ms = last_frame.saturating_mul(1000) / src.sample_rate as u64;
             let fallback_ms = last_ms.saturating_sub(1500);
             if fallback_ms < skip_ms {
@@ -99,29 +99,57 @@ impl SymphoniaSource {
         skip_ms: u64,
     ) -> Result<Self, String> {
         let generation = shared.reader_generation();
-        let unseekable =
-            crate::streaming::StreamingFile::open_generation(shared.clone(), false, generation)
-                .map_err(|e| {
-                    crate::i18n::pick(
-                        format!("打开下载缓存失败: {e}"),
-                        format!("Failed to open download cache: {e}"),
+        let open_once = |target_ms: u64| -> Result<Self, String> {
+            let unseekable = crate::streaming::StreamingFile::open_generation(
+                shared.clone(),
+                false,
+                generation,
+            )
+            .map_err(|e| {
+                crate::i18n::pick(
+                    format!("打开下载缓存失败: {e}"),
+                    format!("Failed to open download cache: {e}"),
+                )
+            })?;
+            match Self::open_source(Box::new(unseekable), "", target_ms, false) {
+                Ok(src) => Ok(src),
+                Err(_) => {
+                    // 回退：例如 moov 在尾部的非 faststart m4a，允许 seek 等待文件尾部 moov
+                    let seekable = crate::streaming::StreamingFile::open_generation(
+                        shared.clone(),
+                        true,
+                        generation,
                     )
-                })?;
-        match Self::open_source(Box::new(unseekable), "", skip_ms, false) {
-            Ok(src) => Ok(src),
-            Err(_) => {
-                // 回退：例如 moov 在尾部的非 faststart m4a，允许 seek 等待文件尾部 moov
-                let seekable =
-                    crate::streaming::StreamingFile::open_generation(shared, true, generation)
-                        .map_err(|e| {
-                            crate::i18n::pick(
-                                format!("打开下载缓存失败: {e}"),
-                                format!("Failed to open download cache: {e}"),
-                            )
-                        })?;
-                Self::open_source(Box::new(seekable), "", skip_ms, true)
+                    .map_err(|e| {
+                        crate::i18n::pick(
+                            format!("打开下载缓存失败: {e}"),
+                            format!("Failed to open download cache: {e}"),
+                        )
+                    })?;
+                    Self::open_source(Box::new(seekable), "", target_ms, true)
+                }
+            }
+        };
+        let src = open_once(skip_ms)?;
+        let last_frame = src
+            .total_frames
+            .filter(|n| *n > 0)
+            .unwrap_or(src.frames_out);
+        if skip_ms > 0 && src.eos && last_frame > 0 && src.sample_rate > 0 {
+            let last_ms = last_frame.saturating_mul(1000) / src.sample_rate as u64;
+            let fallback_ms = last_ms.saturating_sub(1500);
+            if fallback_ms < skip_ms {
+                if let Ok(src2) = open_once(fallback_ms) {
+                    if !src2.buf.is_empty() {
+                        return Ok(src2);
+                    }
+                }
             }
         }
+        if src.eos && src.buf.is_empty() {
+            return Err(crate::i18n::pick("没有有效音频帧", "No valid audio frames").into());
+        }
+        Ok(src)
     }
 
     fn open_source(
@@ -496,5 +524,26 @@ mod tests {
         let seek = SymphoniaSource::open_at(path, 3000).unwrap();
         assert_eq!(seek.start_ms(), 0);
         assert_eq!(seek.count(), 12288);
+    }
+
+    #[test]
+    fn streaming_past_end_seek_falls_back_instead_of_eos() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/silence-mono-alac.m4a"
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let dir = std::env::temp_dir().join(format!("rustmusic-symdec-stream-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let part = dir.join("mono.part");
+        let dest = dir.join("mono.m4a");
+        std::fs::write(&part, &bytes).unwrap();
+        let shared = crate::streaming::StreamingDownload::new(part.clone(), dest.clone());
+        shared.set_mp4(true);
+        shared.finish(true, bytes.len() as u64);
+        let seek = SymphoniaSource::open_streaming(shared, 3000).unwrap();
+        assert_eq!(seek.start_ms(), 0);
+        assert_eq!(seek.count(), 12288);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

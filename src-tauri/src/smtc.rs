@@ -282,8 +282,17 @@ fn cover_uri(p: &str, app: &AppHandle, refresh: Sender<SmtcMsg>) -> Option<Strin
 /// 本地路径 → file:// URI（% 必须编码：路径含 "100% Rock" 之类时
 /// 不编码会让 SMTC 的 URI 解析直接失败）
 fn file_uri(p: &str) -> String {
-    let norm = p.replace('\\', "/");
-    let prefix = if norm.starts_with('/') {
+    let stripped = if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = p.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        p.to_string()
+    };
+    let norm = stripped.replace('\\', "/");
+    let prefix = if norm.starts_with("//") {
+        "file:"
+    } else if norm.starts_with('/') {
         "file://"
     } else {
         "file:///"
@@ -302,3 +311,17 @@ const FRAGMENT: &AsciiSet = &CONTROLS
     .add(b'?')
     .add(b'{')
     .add(b'}');
+
+#[cfg(test)]
+mod tests {
+    use super::file_uri;
+
+    #[test]
+    fn file_uri_handles_drive_unc_extended_and_unix_paths() {
+        assert_eq!(file_uri(r"C:\Music\100% Rock.jpg"), "file:///C:/Music/100%25%20Rock.jpg");
+        assert_eq!(file_uri(r"\\?\C:\Music\a.jpg"), "file:///C:/Music/a.jpg");
+        assert_eq!(file_uri(r"\\nas\music\a.jpg"), "file://nas/music/a.jpg");
+        assert_eq!(file_uri(r"\\?\UNC\nas\music\a.jpg"), "file://nas/music/a.jpg");
+        assert_eq!(file_uri("/home/user/a.jpg"), "file:///home/user/a.jpg");
+    }
+}

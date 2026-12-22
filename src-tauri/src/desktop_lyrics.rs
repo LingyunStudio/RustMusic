@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::json;
@@ -13,6 +13,11 @@ use crate::db;
 use crate::AppState;
 
 static DLYRICS_GEOM_TX: Mutex<Option<Sender<()>>> = Mutex::new(None);
+static DLYRICS_OP_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+
+fn dlyrics_op_lock() -> &'static tauri::async_runtime::Mutex<()> {
+    DLYRICS_OP_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
 
 fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
     const CTRL_STRIP: f64 = 40.0;
@@ -79,13 +84,17 @@ pub(crate) fn schedule_persist_dlyrics_geom(app: &AppHandle) {
 }
 
 pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
+    let _op = dlyrics_op_lock().lock().await;
     if let Some(w) = app.get_webview_window("desktop-lyrics") {
         if w.outer_position().is_ok() {
             let _ = w.unminimize();
             if let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) {
-                if !crate::window_geom::is_rect_visible_on_monitors(
-                    &app, p.x, p.y, s.width, s.height, 80, 48,
-                ) {
+                if s.width >= 80
+                    && s.height >= 48
+                    && !crate::window_geom::is_rect_visible_on_monitors(
+                        &app, p.x, p.y, s.width, s.height, 80, 48,
+                    )
+                {
                     let _ = w.center();
                 }
             }
@@ -144,27 +153,73 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
     };
 
     const CTRL_STRIP: f64 = 40.0;
+    let primary_sf = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .filter(|sf| sf.is_finite() && *sf > 0.0)
+        .unwrap_or(1.0);
     let saved = {
         let st = app.state::<AppState>();
         let conn = st.db.lock();
         db::get_setting(&conn, "dlyrics_geom")
     };
-    let physical = saved.as_deref().is_some_and(|s| s.starts_with("v2,"));
-    let (x, y, ww, hh) = saved
-        .and_then(|s| {
-            let p: Vec<f64> = s
-                .trim_start_matches("v2,")
-                .split(',')
-                .map(str::parse)
-                .collect::<Result<_, _>>()
-                .ok()?;
-            (p.len() == 4 && p.iter().all(|n| n.is_finite())).then(|| (p[0], p[1], p[2], p[3]))
-        })
-        .map(|(x, y, ww, hh)| (x, y, ww.max(320.0), hh.max(70.0)))
-        .unwrap_or_else(|| {
-            let (x, y) = default_pos();
-            (x, y, w, h)
-        });
+    let parsed = saved.and_then(|s| {
+        let (is_v2, rest) = match s.strip_prefix("v2,") {
+            Some(r) => (true, r),
+            None => (false, s.as_str()),
+        };
+        let p: Vec<f64> = rest
+            .split(',')
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .ok()?;
+        (p.len() == 4 && p.iter().all(|n| n.is_finite()))
+            .then_some((p[0], p[1], p[2].max(320.0), p[3].max(70.0), is_v2))
+    });
+    // 在建窗前校验目标物理矩形是否落在任一在线显示器内，避免 Linux/macOS 在未 show 前读取
+    // 异步/未初始化的 outer_position/outer_size 误判越界并重置为居中。
+    let (builder_x, builder_y, ww, hh, physical_pos) = match parsed {
+        Some((x, y, ww, hh, true)) => {
+            let px = x.round() as i32;
+            let py = y.round() as i32;
+            let total_h = hh + CTRL_STRIP;
+            let est_sf = crate::window_geom::monitor_scale_factor_for_rect(
+                &app,
+                px,
+                py,
+                (ww * primary_sf).round() as u32,
+                (total_h * primary_sf).round() as u32,
+            )
+            .unwrap_or(primary_sf);
+            let pw = (ww * est_sf).round() as u32;
+            let ph = (total_h * est_sf).round() as u32;
+            if crate::window_geom::is_rect_visible_on_monitors(&app, px, py, pw, ph, 80, 48) {
+                (px as f64 / primary_sf, py as f64 / primary_sf, ww, hh, Some((px, py)))
+            } else {
+                let (dx, dy) = default_pos();
+                (dx, dy - CTRL_STRIP, ww, hh, None)
+            }
+        }
+        Some((x, y, ww, hh, false)) => {
+            let ly = y - CTRL_STRIP;
+            let px = (x * primary_sf).round() as i32;
+            let py = (ly * primary_sf).round() as i32;
+            let pw = (ww * primary_sf).round() as u32;
+            let ph = ((hh + CTRL_STRIP) * primary_sf).round() as u32;
+            if crate::window_geom::is_rect_visible_on_monitors(&app, px, py, pw, ph, 80, 48) {
+                (x, ly, ww, hh, None)
+            } else {
+                let (dx, dy) = default_pos();
+                (dx, dy - CTRL_STRIP, ww, hh, None)
+            }
+        }
+        None => {
+            let (dx, dy) = default_pos();
+            (dx, dy - CTRL_STRIP, w, h, None)
+        }
+    };
     let want_top = {
         let st = app.state::<AppState>();
         let conn = st.db.lock();
@@ -178,7 +233,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             .title(crate::i18n::pick("桌面歌词", "Desktop Lyrics"))
             .inner_size(ww, hh + CTRL_STRIP)
             .visible(false)
-            .position(x, y - CTRL_STRIP)
+            .position(builder_x, builder_y)
             .decorations(false)
             .always_on_top(want_top)
             .skip_taskbar(true)
@@ -215,16 +270,9 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
         )
     })?;
 
-    if physical {
-        let _ = win.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+    if let Some((px, py)) = physical_pos {
+        let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
         let _ = win.set_size(tauri::LogicalSize::new(ww, hh + CTRL_STRIP));
-    }
-    if let (Ok(p), Ok(s)) = (win.outer_position(), win.outer_size()) {
-        if !crate::window_geom::is_rect_visible_on_monitors(
-            &app, p.x, p.y, s.width, s.height, 80, 48,
-        ) {
-            let _ = win.center();
-        }
     }
     win.show().map_err(|e| e.to_string())?;
     #[cfg(windows)]
@@ -263,6 +311,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
 }
 
 pub(crate) async fn close(app: AppHandle) -> Result<(), String> {
+    let _op = dlyrics_op_lock().lock().await;
     if let Some(w) = app.get_webview_window("desktop-lyrics") {
         persist_dlyrics_geom(&app);
         w.hide().map_err(|e| e.to_string())?;
