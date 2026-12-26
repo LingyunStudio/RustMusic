@@ -6,6 +6,48 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::webview_suspend::emit_to_frontend;
 use crate::AppState;
 
+#[derive(Default)]
+struct OutputProgress {
+    last: Option<(u64, u64)>,
+    unchanged: u8,
+}
+
+impl OutputProgress {
+    fn stalled(&mut self, sample: Option<(u64, u64)>) -> Option<(u64, u64)> {
+        if sample.is_some() && self.last == sample {
+            self.unchanged += 1;
+        } else {
+            self.unchanged = 0;
+        }
+        self.last = sample;
+        // 每两秒一次，持续六秒没有解码进展才尝试修复。
+        if self.unchanged >= 3 {
+            self.unchanged = 0;
+            sample
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::OutputProgress;
+
+    #[test]
+    fn stalled_only_after_three_unchanged_intervals_on_same_track() {
+        let mut checker = OutputProgress::default();
+        for sample in [Some((1, 0)), Some((1, 0)), Some((2, 0)), Some((2, 0)),
+            Some((2, 30)), Some((2, 30)), None, None, Some((2, 30)), Some((2, 30)), Some((2, 30))]
+        {
+            assert_eq!(checker.stalled(sample), None);
+        }
+        assert_eq!(checker.stalled(Some((2, 30))), Some((2, 30)));
+        assert_eq!(checker.stalled(Some((2, 30))), None);
+        assert_eq!(checker.stalled(Some((2, 50))), None);
+    }
+}
+
 /// 监听系统默认输出设备变化（耳机插入/拔出、切换默认设备）：
 /// 用户未固定设备时自动重建输出流跟到新默认设备，并通知前端刷新设置页。
 /// cpal/Windows 无设备变更回调，用轮询实现（2s 间隔，仅查名字开销可忽略）。
@@ -14,30 +56,33 @@ pub(crate) fn device_watcher(app: AppHandle) {
     // 用 WASAPI 完整 FriendlyName 比较（cpal name() 对蓝牙等设备只有「耳机」短词，
     // 不同设备的短名可能相同，会导致变化检测失灵）
     let mut last_default = crate::engine::default_device_display_name();
+    let mut progress = OutputProgress::default();
     loop {
         std::thread::sleep(std::time::Duration::from_secs(2));
         let now_default = crate::engine::default_device_display_name();
-        let default_changed = !now_default.is_empty() && now_default != last_default;
-        if default_changed {
-            last_default = now_default.clone();
+        let stalled = progress.stalled(eng.shared_progress());
+        if now_default.is_empty() {
+            // 显示器或扩展坞离线期间，不覆盖用户首选设备。即使恢复后同名也重新开流。
+            last_default.clear();
+            continue;
         }
         // 用户固定了设备时每轮都检查其是否仍在线（拔掉非默认 USB DAC 时系统默认
         // 设备不变，不能依赖 default_changed 才触发回退）
-        let pinned_missing = match eng.device_preference() {
-            Some(pref) => {
-                if eng.is_known_device(&pref) {
-                    continue;
-                }
-                eprintln!("[engine] 固定设备「{pref}」已不存在，跟随系统默认");
-                true
-            }
-            None => false,
+        let switch = match eng.device_preference() {
+            Some(pref) => !eng.is_known_device(&pref),
+            None => now_default != last_default,
         };
-        if !default_changed && !pinned_missing {
+        if !switch {
+            last_default = now_default;
+            if let Err(err) = eng.recover_shared_output(stalled) {
+                eprintln!("[engine] 输出流恢复失败，将重试: {err}");
+            }
             continue;
         }
         eprintln!("[engine] 默认输出设备变更 → 切到 {now_default}");
         if eng.switch_output_device(None).is_ok() {
+            last_default = now_default;
+            progress = OutputProgress::default();
             let _ = app.emit(
                 "device://changed",
                 serde_json::json!({ "current": eng.current_device_name() }),
@@ -86,7 +131,7 @@ pub(crate) fn monitor(app: AppHandle) {
 
         // 任务栏歌词自动换行：仅在功能开启时推进，且仅无同步歌词时才读取当前曲目标题
         if crate::taskbar_lyric::is_enabled() {
-            crate::taskbar_lyric::auto_tick(played_pos, || {
+            crate::taskbar_lyric::auto_tick(played_pos, eng.dur_ms.load(Ordering::Relaxed), playing, || {
                 eng.current
                     .read()
                     .as_ref()
@@ -96,10 +141,18 @@ pub(crate) fn monitor(app: AppHandle) {
 
         // 桌面歌词实时进度驱动：直接由后端推送到 desktop-lyrics 窗口，
         // 即使主窗口隐藏并 TrySuspend 挂起，桌面歌词依然独立流畅同步
-        let dlyrics_visible = app
-            .get_webview_window("desktop-lyrics")
-            .and_then(|w| w.is_visible().ok())
-            .unwrap_or(false);
+        let dlyrics = app.get_webview_window("desktop-lyrics")
+            .filter(|w| w.is_visible().unwrap_or(false));
+        #[cfg(windows)]
+        if let Some(win) = &dlyrics {
+            crate::desktop_lyrics::keep_above_taskbar(win);
+        }
+        let dlyrics_visible = dlyrics.is_some();
+        #[cfg(windows)]
+        crate::taskbar_lyric::thumbnail::sync(
+            eng.current.read().as_ref(), played_pos, playing, dlyrics_visible,
+            app.state::<AppState>().dlyrics_locked.load(Ordering::Relaxed),
+        );
         if dlyrics_visible
             && (playing != last_dlyrics_playing
                 || (!playing && Some(played_pos) != last_dlyrics_pos)
@@ -221,21 +274,9 @@ pub(crate) fn monitor(app: AppHandle) {
                                 .get("lyricOffsetMs")
                                 .and_then(|v| v.as_i64())
                                 .unwrap_or_default();
-                            let tb_lines: Vec<(u64, String)> = lp
-                                .lines
-                                .iter()
-                                .filter_map(|l| {
-                                    l.time_ms.map(|ms| {
-                                        (
-                                            ms.saturating_add_signed(offset.saturating_neg()),
-                                            l.text.clone(),
-                                        )
-                                    })
-                                })
-                                .collect();
-                            crate::taskbar_lyric::set_lines(tb_lines);
+                            crate::taskbar_lyric::set_lines(lp.lines.clone(), offset);
                         } else {
-                            crate::taskbar_lyric::set_lines(vec![]);
+                            crate::taskbar_lyric::set_lines(vec![], 0);
                         }
                         // 更新 Rust 托管的桌面歌词状态并直推 desktop-lyrics 窗口
                         let st = app.state::<AppState>();

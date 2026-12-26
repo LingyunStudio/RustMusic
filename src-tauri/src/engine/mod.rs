@@ -20,6 +20,8 @@ use crate::smtc::SmtcMsg;
 use crate::wasapi_out;
 
 mod cache;
+mod prebuffer;
+pub(crate) use prebuffer::WarmTarget;
 mod exclusive;
 mod output;
 
@@ -147,7 +149,7 @@ impl PlayIntent {
 }
 
 struct PrefetchedSource<S> {
-    first: Option<f32>,
+    first: std::vec::IntoIter<f32>,
     inner: S,
 }
 
@@ -155,13 +157,23 @@ impl<S: Iterator<Item = f32>> Iterator for PrefetchedSource<S> {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        self.first.take().or_else(|| self.inner.next())
+        self.first.next().or_else(|| self.inner.next())
     }
 }
 
 impl<S: Source<Item = f32>> Source for PrefetchedSource<S> {
     fn current_span_len(&self) -> Option<usize> {
-        self.inner.current_span_len()
+        if self.first.len() > 0 {
+            Some(self.first.len())
+        } else {
+            self.inner.current_span_len()
+        }
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+        self.inner.try_seek(pos)?;
+        self.first = Vec::new().into_iter();
+        Ok(())
     }
 
     fn channels(&self) -> rodio::ChannelCount {
@@ -206,9 +218,9 @@ pub struct Engine {
     /// start() 换曲瞬间（clear 与 append 之间）引用计数 > 0，避免 monitor 误判"播完"
     pub switching: Arc<AtomicU32>,
     pub current: Arc<RwLock<Option<TrackInfo>>>,
-    /// 自然播完后直接续播的预载下一曲（仅本库曲目可预载；前端规划，
-    /// monitor 在播完判定时取出起播，无需唤醒前端做切歌决策）
+    /// 本地与完整缓存可由 monitor 自动续播。片段预热不改变播放意图。
     preload: Mutex<PreloadPlan>,
+    warm: Mutex<prebuffer::WarmQueue>,
     volume: Arc<AtomicU32>,
     speed: Arc<AtomicU32>,
     /// 传给 rodio Player / WASAPI 线性重采样器的采样率倍速：
@@ -310,6 +322,7 @@ impl Engine {
             switching: Arc::new(AtomicU32::new(0)),
             current: Arc::new(RwLock::new(None)),
             preload: Mutex::new(PreloadPlan::default()),
+            warm: Mutex::new(prebuffer::WarmQueue::default()),
             volume: Arc::new(AtomicU32::new(volume.to_bits())),
             speed: Arc::new(AtomicU32::new(speed.to_bits())),
             varispeed: Arc::new(AtomicU32::new(init_varispeed.to_bits())),
@@ -377,7 +390,8 @@ impl Engine {
 
     // 调用方持有 transition_mu，先校验播放意图再切换流和输出设备。
     fn start_file_locked(&self, info: TrackInfo) -> Result<(), String> {
-        self.start_prepared_locked(info, None)
+        let prepared = self.take_warm_file(&info.path);
+        self.start_prepared_locked(info, prepared)
     }
 
     fn start_prepared_locked(
@@ -486,7 +500,7 @@ impl Engine {
             };
             return Ok((
                 Box::new(PrefetchedSource {
-                    first: Some(first),
+                    first: vec![first].into_iter(),
                     inner: skipped,
                 }),
                 skip_ms,
@@ -568,10 +582,17 @@ impl Engine {
         self.play_seq.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    pub fn set_preload(&self, revision: u64, seq: u64, track: Option<TrackInfo>) {
+    pub(crate) fn set_preload(
+        self: &Arc<Self>,
+        revision: u64,
+        seq: u64,
+        track: Option<TrackInfo>,
+        targets: Vec<WarmTarget>,
+    ) {
         let mut plan = self.preload.lock();
         if revision > plan.revision && seq == self.play_seq.load(Ordering::Relaxed) {
             *plan = PreloadPlan { revision, seq, track };
+            self.plan_warmup(targets);
         }
     }
 
@@ -669,6 +690,7 @@ impl Engine {
         self.seek_generation.fetch_add(1, Ordering::SeqCst);
         self.intent.lock().cancel();
         self.preload.lock().track.take();
+        self.warm.lock().clear();
         // 先置 stopped 并取消流式阻塞读取器，确保即便 play_file 正在等待流式缓冲也能立刻退出
         self.stopped.store(true, Ordering::Relaxed);
         self.user_paused.store(false, Ordering::Relaxed);
@@ -713,6 +735,10 @@ impl Engine {
         let _tx = self.transition_mu.lock();
         if !valid() {
             return Ok(());
+        }
+        // rodio 的 try_seek / clear 会等待混音线程消费命令，失效的流不能再接收它们。
+        if !self.excl_active() && self.out.failed() {
+            self.switch_output_locked(self.device_preference().as_deref())?;
         }
         // 网络定位可能一直等到远端发来目标数据，等待期间不得占用切换锁。
         // 旧读取器被取消后 sink 可能已空，连续定位仍按当前流重建。

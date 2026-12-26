@@ -9,11 +9,13 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { PanelBottom } from "lucide-react";
 import type { LyricLine } from "../types";
 import { estimateLyricWidth, findActiveLyricIndex, lyricLineProgress } from "../utils";
 import { initI18n, useI18n } from "../i18n";
 import { initTheme } from "../theme";
 import { PLATFORM } from "../platform";
+import { lyricSizing } from "./sizing";
 import "./desktop-lyrics.css";
 
 initI18n();
@@ -101,7 +103,7 @@ function DesktopLyrics() {
   // 启动 effect 里查询真实值并回写 localStorage
   const [alwaysTop, setAlwaysTop] = useState(true);
   // 窗口内尺寸（缩放时字号等比跟随：以宽度 800 为基准）
-  const [winW, setWinW] = useState(800);
+  const [[winW, winH], setSize] = useState([800, 112]);
   const [activeIdx, setActiveIdx] = useState(-1);
   const posRef = useRef(0);
   const posAtRef = useRef(performance.now());
@@ -254,32 +256,16 @@ function DesktopLyrics() {
     };
   }, []);
 
-  // 窗口尺寸监听（缩放 → 字号基准）。初始尺寸主动查一次：位置记忆恢复的
-  // 窗口宽度未必是 800，等不到第一次 resize 事件的话字号基准会一直错
-  useEffect(() => {
-    let disposed = false;
-    let un: (() => void) | undefined;
-    import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-      if (disposed) return;
-      const w = getCurrentWindow();
-      try {
-        const factor = await w.scaleFactor();
-        const size = await w.innerSize();
-        if (!disposed) setWinW(size.width / factor);
-      } catch {
-        /* 查询失败保持默认基准，resize 后自然纠正 */
-      }
-      return w.onResized(({ payload }) => {
-        setWinW(payload.width / (window.devicePixelRatio || 1));
-      });
-    }).then((u) => {
-      if (disposed) u?.();
-      else un = u as unknown as (() => void) | undefined;
-    });
-    return () => {
-      disposed = true;
-      un?.();
+  // 直接使用容器的 CSS 像素，跨屏缩放、还原尺寸和浏览器预览共用同一布局。
+  useLayoutEffect(() => {
+    const root = document.getElementById("root")!;
+    const measure = () => {
+      if (root.clientWidth && root.clientHeight) setSize([root.clientWidth, root.clientHeight]);
     };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
   }, []);
 
   // hover 判定：mouseenter/mouseleave/mousemove 事件（跟随真实光标）+
@@ -425,18 +411,11 @@ function DesktopLyrics() {
       ? syncedLines[activeIdx + 1]
       : null;
 
-  // 字号随窗口宽度等比缩放（800 为基准）；超宽行再按视觉宽度折减——
-  // 塞不下的行硬裁会切掉半句词，宁可缩小完整显示
-  const scale = Math.max(0.6, Math.min(2, winW / 800));
   const lineUnits = useMemo(
     () => (active ? estimateLyricWidth(active.text) : 0),
     [active?.text]
   );
-  // 一个"半角字宽"约 0.55*fontSize：窗口能容纳的视觉宽度单位数
-  const maxUnits = Math.max(14, (winW - 48) / (34 * scale * 0.55));
-  const fitScale = lineUnits > maxUnits ? Math.max(0.5, maxUnits / lineUnits) : 1;
-  const mainFont = Math.round(34 * scale * fitScale);
-  const nextFont = Math.round(15 * scale);
+  const { compact, smallControls, mainFont, nextFont, headerFont } = lyricSizing(winW, winH, lineUnits);
   // 三色（设置页可改，随 push 载荷实时更新）
   const colors = { ...DEFAULT_COLORS, ...(data.colors ?? {}) };
 
@@ -510,7 +489,7 @@ function DesktopLyrics() {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onMouseMove={() => setHover(true)}
-      className="dl-root"
+      className={`dl-root${smallControls ? " dl-small" : ""}`}
     >
       <div
         data-tauri-drag-region
@@ -575,6 +554,17 @@ function DesktopLyrics() {
           >
             📌
           </button>
+          {PLATFORM === "windows" && (
+            <button
+              className="dl-btn dl-btn-sm"
+              style={{ color: "rgba(255,255,255,0.88)" }}
+              onClick={() => mediaControl("dlyrics_embed")}
+              title={tr("嵌入到任务栏", "Embed in taskbar")}
+              aria-label={tr("嵌入到任务栏", "Embed in taskbar")}
+            >
+              <PanelBottom size={16} />
+            </button>
+          )}
           <button
             className="dl-btn dl-btn-sm"
             style={{ color: "rgba(255,255,255,0.88)" }}
@@ -618,7 +608,7 @@ function DesktopLyrics() {
               </div>
             </div>
             {/* 副行：有翻译优先显示翻译（三行同屏会超高被裁，翻译比预览下一句更有用） */}
-            {data.showTrans !== false && active.trans ? (
+            {compact ? null : data.showTrans !== false && active.trans ? (
               <div
                 className="dl-sub-line"
                 style={{
@@ -646,7 +636,7 @@ function DesktopLyrics() {
           <div
             className="dl-sub-line"
             style={{
-              fontSize: Math.round(26 * scale),
+              fontSize: headerFont,
               fontWeight: 700,
               color: "rgba(255,255,255,0.85)",
               textShadow: "0 1px 2px rgba(0,0,0,0.38)",
@@ -658,7 +648,7 @@ function DesktopLyrics() {
           <div
             className="dl-sub-line"
             style={{
-              fontSize: Math.round(26 * scale),
+              fontSize: headerFont,
               fontWeight: 700,
               color: "rgba(255,255,255,0.85)",
               textShadow: "0 1px 2px rgba(0,0,0,0.38)",

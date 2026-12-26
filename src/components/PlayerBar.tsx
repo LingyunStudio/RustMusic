@@ -139,6 +139,7 @@ export default function PlayerBar({ centered = false }: { centered?: boolean }) 
       <DownloadStrip />
 
       <div
+        data-player-bar
         className={
           isSkeuo
             ? `skeuo-player-bar h-[72px] rounded-[16px] flex items-center px-3.5 gap-3 transition-opacity duration-300 ${

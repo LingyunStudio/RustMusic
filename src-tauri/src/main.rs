@@ -300,7 +300,7 @@ fn main() {
 
             let smtc_tx = smtc::spawn(handle.clone());
             // 任务栏歌词渲染线程（Windows 常驻控制窗口；其它平台桩为空）
-            taskbar_lyric::spawn();
+            taskbar_lyric::spawn(handle.clone());
             let cache_limit: u64 = db::get_setting(&conn, "cache_limit")
                 .and_then(|v| v.parse().ok())
                 // 默认 2GB：无损音质单曲可达几十 MB，无上限会无限膨胀
@@ -357,6 +357,10 @@ fn main() {
                 pending_wake_events: Mutex::new(Vec::new()),
             });
 
+            #[cfg(windows)]
+            if let Some(main) = app.get_webview_window("main") {
+                taskbar_lyric::thumbnail::install(&main);
+            }
             let mhandle = handle.clone();
             std::thread::spawn(move || monitor(mhandle));
 
@@ -545,6 +549,7 @@ fn main() {
             commands::engine_preload_next,
             commands::dlyrics_taskbar_line,
             commands::taskbar_lyrics_set_enabled,
+            commands::taskbar_lyrics_set_mode,
             commands::taskbar_lyrics_list_displays,
             commands::taskbar_lyrics_set_display,
             commands::dlyrics_taskbar_set_lines,

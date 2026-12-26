@@ -4,6 +4,7 @@
  */
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { tr } from "../i18n";
+import { applySkinColors, loadSkinColors } from "./colors";
 import { SKINS, type Skin, type SkinTextTone, type SkinTone } from "./presets";
 import {
   CUSTOM_SKIN,
@@ -116,6 +117,7 @@ export function applySkin(key: string, calm = skinSupportsFx(key)) {
   const root = document.documentElement.style;
   const ds = document.documentElement.dataset;
   const uri = skinUri(key, calm);
+  applySkinColors(uri ? loadSkinColors() : {});
   if (uri) {
     root.setProperty("--skin-url", uri);
     root.removeProperty("--skin-scrim");

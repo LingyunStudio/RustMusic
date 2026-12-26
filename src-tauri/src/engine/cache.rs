@@ -472,6 +472,7 @@ impl Engine {
     /// 强制清理全部缓存（含孤立 .part 临时文件）；正在播放或正在下载的文件跳过。
     /// 返回删除的文件数。
     pub fn clear_cache(&self) -> u32 {
+        self.warm.lock().clear();
         let playing = self
             .current
             .read()
@@ -597,39 +598,45 @@ fn download_inner(
         .unwrap_or_else(|| dest.with_extension("part"));
     // 复用共享直连连接池（国内音源一律直连）；Navidrome 自建服可能部署在海外，
     // 按「直连优先 → 传输失败自动切系统代理」处理。
-    let resp = if key.starts_with("nd-") {
-        crate::net::call_direct_then_proxy(url, Duration::from_secs(30), |agent| {
-            agent.get(url).timeout(Duration::from_secs(600)).call()
-        })
-        .map_err(|e| {
-            if crate::net::is_transport_err(&e) {
-                crate::net::transport_text().to_string()
-            } else {
-                crate::net::sanitize_err(&e)
-            }
-        })
+    let resumed = engine.take_head(info).and_then(|head| head.resume(url, &info.kind));
+    let (prefix, resp) = if let Some(pair) = resumed {
+        pair
     } else {
-        crate::net::with_retry(|| {
-            let mut req = crate::net::shared_agent()
-                .get(url)
-                .timeout(Duration::from_secs(600));
-            if info.kind == "bilibili" {
-                req = req
-                    .set("Referer", "https://www.bilibili.com/")
-                    .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
-            }
-            req.call()
-        })
-    }
-    .map_err(|e| {
-        crate::i18n::pick(
-            format!("下载音源失败: {e}"),
-            format!("Failed to download audio source: {e}"),
-        )
-    })?;
-    let total: u64 = resp
+        let resp = if key.starts_with("nd-") {
+            crate::net::call_direct_then_proxy(url, Duration::from_secs(30), |agent| {
+                agent.get(url).timeout(Duration::from_secs(600)).call()
+            })
+            .map_err(|e| {
+                if crate::net::is_transport_err(&e) {
+                    crate::net::transport_text().to_string()
+                } else {
+                    crate::net::sanitize_err(&e)
+                }
+            })
+        } else {
+            crate::net::with_retry(|| {
+                let mut req = crate::net::shared_agent()
+                    .get(url)
+                    .timeout(Duration::from_secs(600));
+                if info.kind == "bilibili" {
+                    req = req
+                        .set("Referer", "https://www.bilibili.com/")
+                        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+                }
+                req.call()
+            })
+        }
+        .map_err(|e| {
+            crate::i18n::pick(
+                format!("下载音源失败: {e}"),
+                format!("Failed to download audio source: {e}"),
+            )
+        })?;
+        (Vec::new(), resp)
+    };
+    let total: u64 = prefix.len() as u64 + resp
         .header("content-length")
-        .and_then(|v| v.parse().ok())
+        .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
     if let Some(s) = stream {
         s.set_total(total);
@@ -651,7 +658,8 @@ fn download_inner(
             format!("Failed to create cache file: {e}"),
         )
     })?;
-    let mut reader = resp.into_reader();
+    let prefix_len = prefix.len() as u64;
+    let mut reader = std::io::Cursor::new(prefix).chain(resp.into_reader());
     let mut buf = [0u8; 64 * 1024];
     let mut received: u64 = 0;
     let mut last_emit = std::time::Instant::now();
@@ -675,7 +683,11 @@ fn download_inner(
             received += n as u64;
             // 边下边播：推进数据前沿，唤醒阻塞中的播放端读取器
             if let Some(s) = stream {
-                s.publish(received);
+                if prefix_len > 0 && received == prefix_len {
+                    s.publish_prefix(received);
+                } else {
+                    s.publish(received);
+                }
             }
             if last_emit.elapsed() >= Duration::from_millis(300) {
                 // WebView 挂起（托盘隐藏）时跳过进度推送：避免反复唤醒渲染进程。

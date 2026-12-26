@@ -3,6 +3,7 @@ import type { StoreApi } from "zustand";
 import { api, currentPlayRequestId, listenEvent, type ListenerUnbind } from "../../api";
 import { detectSystemLang, normalizeLanguagePref, setLanguagePref, tr } from "../../i18n";
 import { loadSkin } from "../../skins";
+import { PLATFORM } from "../../platform";
 import { loadAccent, loadTheme, loadUiTheme } from "../../theme";
 import type { PlayState, ScanState } from "../../types";
 import type { Store } from "../contract";
@@ -42,6 +43,11 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
   if (initPromise) return initPromise;
   initPromise = (async () => {
     if (initMenubarLyrics()) set({ menubarLyricsOn: true });
+    unbinds.push(store.subscribe((s, prev) => {
+      if (PLATFORM === "windows" && (s.repeat !== prev.repeat || s.shuffle !== prev.shuffle)) {
+        void api.taskbarLyricsSetMode(s.shuffle ? "shuffle" : s.repeat).catch(() => {});
+      }
+    }));
     if (initTaskbarLyrics()) set({ taskbarLyricsOn: true });
     if (localStorage.getItem("rustmusic.miniPlayer") === "1") {
       get().setMiniPlayer(true);

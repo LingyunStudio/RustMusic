@@ -3,8 +3,8 @@ import { forwardRef, useEffect, useRef, type ComponentPropsWithoutRef } from "re
 /** Portal 菜单独立处理外部指针和 Escape，避免快捷键透传到播放页。 */
 export const MenuSurface = forwardRef<
   HTMLDivElement,
-  ComponentPropsWithoutRef<"div"> & { onDismiss: () => void }
->(function MenuSurface({ onDismiss, ...props }, forwardedRef) {
+  ComponentPropsWithoutRef<"div"> & { onDismiss: () => void; region?: "content" | "menu" }
+>(function MenuSurface({ onDismiss, region = "content", ...props }, forwardedRef) {
   const innerRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const outside = (event: PointerEvent) => {
@@ -32,6 +32,8 @@ export const MenuSurface = forwardRef<
         else if (forwardedRef) forwardedRef.current = node;
       }}
       data-popup-menu
+      data-list-menu
+      data-skin-popup={region}
     />
   );
 });

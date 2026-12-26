@@ -39,7 +39,7 @@ export default function SettingsView() {
       .catch(() => {});
   }, []);
 
-  const sectionClass = `anim-row ${
+  const sectionClass = `content-surface anim-row ${
     isLiquid
       ? "liquid-panel !rounded-2xl"
       : isSheep
@@ -49,21 +49,21 @@ export default function SettingsView() {
   const labelClass = "text-[12.5px] text-[var(--ink-2)] min-w-[96px] shrink-0 whitespace-nowrap";
 
   return (
-    <div
-      className={`relative flex-1 min-h-0 overflow-y-auto ${
-        isLiquid
-          ? "pl-4 pr-4 pt-3 pb-[102px]"
-          : isSkeuo
-            ? "px-6 pt-5 pb-[108px]"
-            : isSheep
-              ? "px-7 pt-9 pb-[106px]"
-              : "px-6 pt-5 pb-[96px]"
-      }`}
-    >
+    <div className={`relative flex-1 min-h-0 ${isLiquid ? "px-4" : isSheep ? "px-7" : "px-6"}`}>
       {isSheep && (
         <SheepHeaderScenic className="sheep-view-ram" />
       )}
-      <div className="relative z-10 w-full max-w-[820px] min-[1300px]:max-w-[1440px] min-[1300px]:mx-auto">
+      <div
+        className={`relative z-10 w-full h-full max-w-[820px] min-[1300px]:max-w-[1440px] min-[1300px]:mx-auto overflow-y-auto rounded-2xl ${
+        isLiquid
+          ? "pt-3 pb-[102px]"
+          : isSkeuo
+            ? "pt-5 pb-[108px]"
+            : isSheep
+              ? "pt-9 pb-[106px]"
+              : "pt-5 pb-[96px]"
+        }`}
+      >
         {isSheep && (
           <div className="flex items-center gap-2 text-[11px] font-semibold text-[var(--ink-3)] tracking-[0.18em] mb-1">
             <span>RustMusic</span>

@@ -1,5 +1,6 @@
 // 开发预览专用：在纯浏览器里模拟 Tauri IPC，让 UI 能脱离后端渲染。
 // 仅用于界面设计预览（vite 打开 preview.html），不参与应用构建/打包。
+import type { NetTypedSearchResult, Playlist, PlaylistEntryMeta } from "../types";
 
 const TRACK_TITLES: [string, string, string, number][] = [
   ["Midnight Harbor", "Aria Chen", "City Lights", 214],
@@ -45,13 +46,35 @@ const tracks = TRACK_TITLES.map(([title, artist, album, dur], i) => ({
   missing: false,
 }));
 
-const playlists = [
+const lyricResults = [
+  "港湾的霓虹落在最后一班渡船上",
+  "玻璃窗里，霓虹连成一座城",
+  "细雨把霓虹晕成一抹深紫色",
+  "沿着霓虹的倒影，折一架纸飞机",
+  "街角的霓虹接住最后一缕夕阳",
+  "霓虹悄悄穿过夜色，在屋顶开花",
+].map((lyricSnippet, index) => {
+  const { id, title, artist, album, duration } = tracks[index];
+  return {
+    song: { id, name: title, ar: [{ name: artist }], al: { name: album }, dt: duration * 1000, fee: 0 },
+    lyricSnippet,
+  };
+});
+
+const playlists: Playlist[] = [
   { id: 1, name: "深夜专注", trackIds: [1, 2, 3, 4], entries: [], entryCount: 4, entriesLoaded: true, cover: "", createdAt: Date.now() },
   { id: 2, name: "通勤快歌", trackIds: [5, 6, 7], entries: [], entryCount: 3, entriesLoaded: true, cover: "", createdAt: Date.now() },
   { id: 3, name: "雨天爵士", trackIds: [8, 9], entries: [], entryCount: 2, entriesLoaded: true, cover: "", createdAt: Date.now() },
 ];
 
-const settings = {
+let nextEntry = 1;
+function localEntry(id: number): PlaylistEntryMeta {
+  const { title, artist, album, cover, duration } = tracks[id - 1];
+  return { rowid: nextEntry++, kind: "local", trackId: id, onlineId: null, title, artist, album, cover, duration };
+}
+for (const list of playlists) list.entries = list.trackIds.map(localEntry);
+
+export const previewSettings = {
   volume: 0.72,
   speed: 1,
   eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -88,11 +111,15 @@ const nowPlaying = {
   seq: 1,
 };
 
-export function installMockTauri() {
+type PreviewCommands = Record<string, (args: Record<string, unknown>) => unknown>;
+
+export function installMockTauri(commands?: PreviewCommands) {
   const w = window as unknown as Record<string, unknown>;
+  const listeners = new Map<number, string>();
 
   w.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
     unregisterListener(_event: string, id: number) {
+      listeners.delete(id);
       delete w[`_${id}`];
     },
   };
@@ -106,8 +133,12 @@ export function installMockTauri() {
     metadata: { currentWindow: { label: "main" }, currentWebview: {} },
     plugins: {},
     async invoke(cmd: string, args?: Record<string, unknown>) {
+      if (commands && Object.prototype.hasOwnProperty.call(commands, cmd)) {
+        return commands[cmd](args ?? {});
+      }
       if (cmd === "plugin:event|listen") {
         const handler = (args as { handler?: number } | undefined)?.handler;
+        if (commands && handler != null) listeners.set(handler, String(args?.event));
         if (handler != null && args?.event === "webview://resumed") {
           setTimeout(() => {
             const cb = w[`_${handler}`] as
@@ -120,15 +151,45 @@ export function installMockTauri() {
       }
       switch (cmd) {
         case "get_settings":
-          return settings;
+          return previewSettings;
         case "list_tracks":
           return tracks;
         case "list_folders":
           return [{ id: 1, path: "C:/Music" }];
         case "list_playlists":
-          return playlists;
+          return structuredClone(playlists);
         case "get_playlist_entries":
-          return [];
+          return structuredClone(playlists.find(p => p.id === args?.playlistId)?.entries ?? []);
+        case "create_playlist": {
+          const id = playlists.length + 1;
+          playlists.push({ id, name: String(args?.name), trackIds: [], entries: [], entryCount: 0,
+            entriesLoaded: true, cover: "", createdAt: Date.now() });
+          return id;
+        }
+        case "add_to_playlist":
+        case "add_tracks_to_playlist":
+        case "add_online_to_playlist":
+        case "add_online_tracks_to_playlist": {
+          const list = playlists.find(p => p.id === args?.playlistId);
+          if (!list || !args) return 0;
+          const before = list.entries.length;
+          if (cmd.startsWith("add_online")) {
+            const rows = (args.rows ?? [args]) as Parameters<typeof import("../api").api.addOnlineTracksToPlaylist>[1];
+            for (const row of rows) {
+              if (list.entries.some(e => e.kind === row.kind && e.onlineId === row.rid)) continue;
+              list.entries.push({ ...row, kind: row.kind as PlaylistEntryMeta["kind"], rowid: nextEntry++,
+                trackId: null, onlineId: row.rid, duration: row.durationMs / 1000 });
+            }
+          } else {
+            for (const id of (args.trackIds ?? [args.trackId]) as number[]) {
+              if (!tracks[id - 1] || list.trackIds.includes(id)) continue;
+              list.trackIds.push(id);
+              list.entries.push(localEntry(id));
+            }
+          }
+          list.entryCount = list.entries.length;
+          return list.entryCount - before;
+        }
         case "list_sources":
           return [];
         case "netease_status":
@@ -162,6 +223,21 @@ export function installMockTauri() {
             synced: false,
             lines: [],
           };
+        case "netease_search":
+        case "qq_search":
+        case "kugou_search":
+          return { songs: [], total: 0 };
+        case "bilibili_search":
+          return { items: [], total: 0 };
+        case "netease_search_typed": {
+          if (args?.searchType !== "lyric") return null;
+          const keyword = String(args.keyword);
+          const lyrics = lyricResults.filter((item) => item.lyricSnippet.includes(keyword));
+          return {
+            source: "netease", searchType: "lyric", total: lyrics.length, hasMore: false,
+            songs: [], lyrics, artists: [], albums: [], playlists: [],
+          } satisfies NetTypedSearchResult;
+        }
         case "netease_search_suggest":
         case "qq_search_suggest":
         case "kugou_search_suggest":
@@ -173,5 +249,13 @@ export function installMockTauri() {
           return null;
       }
     },
+  };
+  return (event: string, payload: unknown) => {
+    for (const [id, name] of listeners) {
+      if (name === event) {
+        const callback = w[`_${id}`] as ((e: unknown) => void) | undefined;
+        callback?.({ event, id, payload });
+      }
+    }
   };
 }

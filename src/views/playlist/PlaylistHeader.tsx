@@ -164,7 +164,7 @@ export function PlaylistHeader({
             {moreOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setMoreOpen(false)} />
-                <div className="absolute left-0 top-full mt-1.5 z-50 min-w-[170px] w-max glass-strong rounded-xl p-1.5 shadow-2xl anim-menu border border-[var(--line)]">
+                <div data-skin-popup="content" className="absolute left-0 top-full mt-1.5 z-50 min-w-[170px] w-max glass-strong rounded-xl p-1.5 shadow-2xl anim-menu border border-[var(--line)]">
                   <button
                     className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2 text-[12.5px] text-[var(--ink)] hover:bg-[var(--shade-strong)] text-left whitespace-nowrap"
                     onClick={() => {

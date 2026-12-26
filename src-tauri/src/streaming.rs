@@ -16,6 +16,7 @@ use std::time::Duration;
 struct State {
     /// 已落盘字节数（下载线程每写入一块后推进）
     ready: u64,
+    prefix_ready: bool,
     /// HTTP content-length；0 = 未知（未知长度不做流式开播，回退整段下载）
     total: u64,
     /// 下载成功结束（此时 ready == 实际文件大小）
@@ -46,6 +47,7 @@ impl StreamingDownload {
         Arc::new(Self {
             state: Mutex::new(State {
                 ready: 0,
+                prefix_ready: false,
                 total: 0,
                 done: false,
                 failed: false,
@@ -74,6 +76,14 @@ impl StreamingDownload {
             st.total = total;
             self.cv.notify_all();
         }
+    }
+
+    /// 已校验的歌曲开头已全部写入，即使低码率文件小于常规字节阈值也可以开始解码。
+    pub fn publish_prefix(&self, ready: u64) {
+        let mut st = self.state.lock().unwrap();
+        st.ready = st.ready.max(ready);
+        st.prefix_ready = ready > 0;
+        self.cv.notify_all();
     }
 
     /// 下载线程每写入一块后调用：推进已就绪字节数并唤醒所有等待中的读取器
@@ -116,7 +126,7 @@ impl StreamingDownload {
     pub fn wait_prebuffer(&self, target: u64) -> (u64, bool, bool) {
         let mut st = self.state.lock().unwrap();
         loop {
-            if st.failed || st.done || (st.total > 0 && st.ready >= target.min(st.total)) {
+            if st.failed || st.done || st.prefix_ready || (st.total > 0 && st.ready >= target.min(st.total)) {
                 return (st.ready, st.done, st.failed);
             }
             let (guard, _) = self
@@ -355,6 +365,14 @@ mod tests {
     }
 
     /// 状态机：预缓冲等待在达标/结束/失败三个出口都能返回
+    #[test]
+    fn verified_prefix_can_start_below_the_default_byte_threshold() {
+        let shared = StreamingDownload::new("prefix.part".into(), "prefix.wav".into());
+        shared.set_total(900_000);
+        shared.publish_prefix(48_000);
+        assert_eq!(shared.wait_prebuffer(128 * 1024), (48_000, false, false));
+    }
+
     #[test]
     fn prebuffer_and_finish() {
         let sd = StreamingDownload::new(PathBuf::from("a.part"), PathBuf::from("a"));

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ImagePlus, RefreshCw, X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import Modal from "./Modal";
+import SkinColorControls from "./SkinColorControls";
 import { useI18n } from "../i18n";
 import { scheduleMemoryTrim, useStore } from "../store";
 import { api } from "../api";
@@ -189,9 +190,9 @@ export default function SkinPicker({
 
   if (!open) return null;
   return (
-    <Modal open={open} onClose={onClose} title={tr("皮肤", "Skins")} width={720}>
-      <div className="skin-picker-fixed">
-      <div className="grid grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto p-0.5 pr-1">
+    <Modal fixedPalette open={open} onClose={onClose} title={tr("皮肤", "Skins")} width={720}>
+      <div className="skin-picker-fixed flex flex-col max-h-[calc(100vh-124px)] overflow-y-auto">
+      <div className="grid grid-cols-3 gap-3 min-h-32 max-h-[54vh] overflow-y-auto p-0.5 pr-1">
         {card(
           DEFAULT_SKIN,
           tr("默认", "Default"),
@@ -273,10 +274,10 @@ export default function SkinPicker({
       </div>
       {/* 自带皮肤调节区：透明度（默认 70%，柔和↔通透）+ 表面与文字色系（跟随主题/浅字/深字） */}
       {skin !== DEFAULT_SKIN && skin !== CUSTOM_SKIN && (
-        <div className={`${controlDeckClass} flex flex-col gap-3`}>
+        <div className={`${controlDeckClass} flex flex-col gap-2 shrink-0`}>
           <div className="flex items-center gap-3">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[72px] shrink-0">
-              {tr("透明度", "Transparency")}
+              {tr("背景不透明度", "Background")}
             </span>
             <span className="text-[11px] text-[var(--ink-3)] shrink-0">
               {tr("柔和", "Soft")}
@@ -286,6 +287,7 @@ export default function SkinPicker({
               min={0}
               max={100}
               value={builtinOpacity}
+              aria-label={tr("背景不透明度", "Background opacity")}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 setBuiltinOpacity(v);
@@ -347,14 +349,15 @@ export default function SkinPicker({
               ))}
             </div>
             <span className="text-[11px] text-[var(--ink-3)] ml-auto truncate">
-              {tr("仅调整文字颜色，不改变深/浅色主题", "Adjusts text tone only; keeps dark/light theme")}
+              {tr("独立配色优先于文字色系", "Individual colors override the text tone")}
             </span>
           </div>
+          <SkinColorControls />
         </div>
       )}
       {/* 自定义皮肤设置区 */}
       {skin === CUSTOM_SKIN && activeImg && (
-        <div className={`${controlDeckClass} flex flex-col gap-3.5`}>
+        <div className={`${controlDeckClass} flex flex-col gap-2 shrink-0`}>
           <div className="flex items-center gap-3">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[82px] shrink-0">
               {tr("填充方式", "Fill Mode")}
@@ -395,7 +398,7 @@ export default function SkinPicker({
           </div>
           <div className="flex items-center gap-3">
             <span className="text-[12.5px] text-[var(--ink-2)] min-w-[82px] shrink-0">
-              {tr("透明度", "Transparency")}
+              {tr("背景不透明度", "Background")}
             </span>
             <span className="text-[11px] text-[var(--ink-3)] shrink-0">
               {tr("柔和", "Soft")}
@@ -405,6 +408,7 @@ export default function SkinPicker({
               min={0}
               max={100}
               value={custom.scrim}
+              aria-label={tr("背景不透明度", "Background opacity")}
               onChange={(e) => update({ ...custom, scrim: Number(e.target.value) })}
               className="flex-1 accent-[var(--accent)]"
             />
@@ -455,6 +459,7 @@ export default function SkinPicker({
               ))}
             </div>
           </div>
+          <SkinColorControls />
         </div>
       )}
       {/* 音频律动开关：仅支持律动的皮肤（带基座版）显示 */}

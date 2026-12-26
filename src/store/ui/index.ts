@@ -520,9 +520,14 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
     setMenubarLyricsEnabled(v);
     if (v) syncMenubarLyrics(get());
   },
-  setTaskbarLyrics(v) {
+  async setTaskbarLyrics(v) {
+    try {
+      await setTaskbarLyricsEnabled(v);
+    } catch (e) {
+      get().toast(String(e), "error");
+      return;
+    }
     set({ taskbarLyricsOn: v });
-    setTaskbarLyricsEnabled(v);
     if (v) syncTaskbarLyrics(get());
   },
   setLyricsShowTrans(v) {

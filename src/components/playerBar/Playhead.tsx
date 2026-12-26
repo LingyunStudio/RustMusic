@@ -63,6 +63,7 @@ export function Playhead({ fallbackTotal }: { fallbackTotal: number }) {
         />
         {hoverRatio != null && total > 0 && (
           <span
+            data-skin-popup="player"
             className="pointer-events-none absolute -top-7 -translate-x-1/2 text-[10.5px] px-1.5 py-0.5 rounded-md text-[var(--ink)] glass-strong tabular-nums"
             style={{ left: `${hoverRatio * 100}%` }}
           >

@@ -68,7 +68,6 @@ export function AppearanceLyricsSection({
   const [taskbarDisplays, setTaskbarDisplays] = useState<
     { id: string; name: string; primary: boolean; has_taskbar: boolean }[]
   >([]);
-  const [customHex, setCustomHex] = useState(loadCustomAccentHex);
 
   useEffect(() => {
     api
@@ -220,10 +219,9 @@ export function AppearanceLyricsSection({
               >
                 <input
                   type="color"
-                  value={customHex}
+                  value={loadCustomAccentHex()}
                   onChange={(e) => {
                     const hex = e.target.value;
-                    setCustomHex(hex);
                     saveCustomAccentHex(hex);
                     setAccent(`custom:${hex}`);
                   }}
@@ -452,7 +450,7 @@ export function AppearanceLyricsSection({
                     background: taskbarColor || "var(--shade-strong)",
                     boxShadow: "0 0 0 1px var(--line), inset 0 0 0 1px rgba(0,0,0,0.06)",
                   }}
-                  title={tr("任务栏歌词颜色", "Taskbar lyrics color")}
+                  title={tr("任务栏歌词进度颜色", "Taskbar lyric progress color")}
                 >
                   {!taskbarColor && (
                     <span className="absolute inset-0 flex items-center justify-center text-[9px] text-[var(--ink-3)]">
@@ -461,7 +459,7 @@ export function AppearanceLyricsSection({
                   )}
                   <input
                     type="color"
-                    value={taskbarColor || "#ffffff"}
+                    value={taskbarColor || "#43dfbe"}
                     onChange={(e) => {
                       setTaskbarColorState(e.target.value);
                       setTaskbarLyricsColor(e.target.value);

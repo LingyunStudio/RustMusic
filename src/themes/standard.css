@@ -340,7 +340,7 @@ html[data-ui="standard"][data-skin="on"] {
   --glass-bg: rgba(14, 13, 18, 0.26);
   --glass-bg-strong: rgba(22, 19, 25, 0.92);
   --glass-line: rgba(255, 255, 255, 0.08);
-  --bar-glass: rgba(18, 16, 22, 0.4);
+  --bar-glass: rgba(14, 13, 18, 0.26);
   --bar-blur: 14px;
   --lyric-dim: var(--ink-3);
   --np-skin-veil: linear-gradient(180deg, rgba(12, 10, 18, 0.48) 0%, rgba(8, 8, 14, 0.66) 100%);
@@ -353,7 +353,7 @@ html[data-ui="standard"][data-theme="light"][data-skin="on"] {
   --glass-bg: rgba(255, 255, 255, 0.34);
   --glass-bg-strong: rgba(248, 250, 254, 0.96);
   --glass-line: rgba(255, 255, 255, 0.42);
-  --bar-glass: rgba(255, 255, 255, 0.44);
+  --bar-glass: rgba(255, 255, 255, 0.34);
   --np-skin-veil: linear-gradient(180deg, rgba(248, 250, 254, 0.66) 0%, rgba(242, 246, 252, 0.80) 100%);
 }
 html[data-ui="standard"][data-theme="light"][data-skin="on"] body {

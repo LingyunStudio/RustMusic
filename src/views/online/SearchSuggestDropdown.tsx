@@ -263,6 +263,7 @@ export function SearchSuggestDropdown({
   return createPortal(
     <div
       ref={panelRef}
+      data-skin-popup="content"
       role="listbox"
       className={`fixed z-[120] overflow-hidden shadow-2xl anim-menu ${
         isLiquid ? "liquid-card !rounded-2xl" : "glass-strong rounded-2xl"

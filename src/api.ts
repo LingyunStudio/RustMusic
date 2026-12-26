@@ -25,6 +25,24 @@ function invokePlay(command: string, args: Record<string, unknown>) {
   return invoke<void>(command, { ...args, requestId: ++playRequestId });
 }
 
+export interface PreloadTrack {
+  kind: string;
+  id?: number;
+  onlineId?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  cover?: string;
+  durationMs?: number;
+  mediaMid?: string;
+  vip?: boolean;
+  albumAudioId?: number;
+  albumId?: number;
+  hqHash?: string;
+  sqHash?: string;
+  superHash?: string;
+}
+
 export const api = {
   listTracks: () => invoke<TrackMeta[]>("list_tracks"),
   listFolders: () => invoke<Folder[]>("list_folders"),
@@ -587,25 +605,15 @@ export const api = {
    *  color 为空 = 随任务栏深浅取默认色 */
   dlyricsTaskbarLine: (line: string, color: string) =>
     invoke<void>("dlyrics_taskbar_line", { line, color }),
-  /** 预载"自然播完后的下一曲"（本库曲目直接起播；已命中本地缓存的在线曲目同样免唤醒续播；null = 清除） */
-  enginePreloadNext: (
-    item: {
-      id?: number;
-      kind?: string;
-      onlineId?: string;
-      title?: string;
-      artist?: string;
-      album?: string;
-      cover?: string;
-      durationMs?: number;
-    } | null,
-    seq: number,
-    queueIndex: number | null,
-  ) => invoke<void>("engine_preload_next", { item, seq, queueIndex, revision: ++preloadRevision }),
+  /** 首项可用于自动续播，其余项仅预热，空数组清除计划。 */
+  enginePreloadNext: (items: PreloadTrack[], seq: number, queueIndex: number | null) =>
+    invoke<void>("engine_preload_next", { items, seq, queueIndex, revision: ++preloadRevision }),
   /** 整包推送同步歌词行（歌词加载/切歌时一次）；行推进由 Rust monitor
    *  按播放位置自动完成——挂起期间前端停摆也能继续更新 */
-  dlyricsTaskbarSetLines: (lines: { timeMs: number; text: string }[]) =>
-    invoke<void>("dlyrics_taskbar_set_lines", { lines }),
+  dlyricsTaskbarSetLines: (lines: LyricsPayload["lines"], offset: number) =>
+    invoke<void>("dlyrics_taskbar_set_lines", { lines, offset }),
+  taskbarLyricsSetMode: (mode: "off" | "all" | "one" | "shuffle") =>
+    invoke<void>("taskbar_lyrics_set_mode", { mode }),
   /** 任务栏歌词颜色变更（无需随行携带） */
   dlyricsTaskbarColor: (color: string) =>
     invoke<void>("dlyrics_taskbar_color", { color }),

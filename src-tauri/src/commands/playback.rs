@@ -7,6 +7,42 @@ use crate::db;
 use crate::AppState;
 
 use super::engine_clone;
+
+// 只解析已排入队列的音源，不触发播放记录、状态推送、登录弹窗或音质切换提示。
+pub(crate) fn preload_url(app: &tauri::AppHandle, q: &PreloadTrack) -> Option<String> {
+    use tauri::Manager;
+    use crate::provider_auth;
+    let state = app.state::<AppState>();
+    let kind = q.kind.as_deref()?;
+    let id = q.online_id.as_deref()?;
+    let quality = super::resolve_quality(kind, &super::source_quality(&state.db.lock(), kind));
+    match kind {
+        "netease" => Some(crate::netease::song_url(id.parse().ok()?, provider_auth::netease_cookie().as_deref(), &quality).ok()??.0),
+        "qq" => {
+            let session = provider_auth::load_qq_session(&state)?;
+            Some(crate::qq::song_url(id, q.media_mid.as_deref().unwrap_or(""), &session.musicid,
+                &session.musickey, &quality, q.vip.unwrap_or(false)).ok()?.0)
+        }
+        "kugou" => {
+            let (token, user) = provider_auth::kg_credential(&state);
+            Some(crate::kugou::song_url(id, q.album_audio_id.unwrap_or(0), q.album_id.unwrap_or(0),
+                q.hq_hash.as_deref().unwrap_or(""), q.sq_hash.as_deref().unwrap_or(""),
+                q.super_hash.as_deref().unwrap_or(""), q.vip.unwrap_or(false), &token, &user, &quality).ok()?.0)
+        }
+        "bilibili" => {
+            let (bvid, cid) = crate::bilibili::parse_rid(id).ok()?;
+            Some(crate::bilibili::audio_stream(&bvid, cid, provider_auth::bili_cookies_opt().as_ref()).ok()?.0)
+        }
+        "navidrome" => {
+            let (server, username) = {
+                let db = state.db.lock();
+                (db::get_setting(&db, "navidrome_server")?, db::get_setting(&db, "navidrome_username")?)
+            };
+            crate::navidrome::stream_url(&server, &username, id).ok()
+        }
+        _ => None,
+    }
+}
 // ---------- 输出设备 ----------
 
 /// 枚举输出设备 + 当前生效的设备名
@@ -62,14 +98,17 @@ fn track_info_from_meta(
     }
 }
 
-/// 预载"自然播完后的下一曲"：
-/// - 本地曲目（kind="track"）直接查库获取路径；
-/// - 已完整落盘缓存的在线曲目（netease/qq/kugou/bilibili/navidrome）自动命中本地缓存文件，
-///   主窗口在托盘 TrySuspend 挂起期间同样免唤醒、零网络开销无缝续播！
-/// - 未缓存的在线曲目仍传 None（由引擎返回空预载），自然播完时走唤醒前端取链编排路径。
-#[derive(serde::Deserialize)]
+/// 队列前瞻，首项保留原先的本地自动续播语义。
+#[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreloadTrack {
+    pub media_mid: Option<String>,
+    pub vip: Option<bool>,
+    pub album_audio_id: Option<u64>,
+    pub album_id: Option<u64>,
+    pub hq_hash: Option<String>,
+    pub sq_hash: Option<String>,
+    pub super_hash: Option<String>,
     #[serde(default)]
     pub id: Option<i64>,
     #[serde(default)]
@@ -91,13 +130,13 @@ pub struct PreloadTrack {
 #[tauri::command]
 pub async fn engine_preload_next(
     state: State<'_, AppState>,
-    item: Option<PreloadTrack>,
+    items: Vec<PreloadTrack>,
     revision: u64,
     seq: u64,
     queue_index: Option<usize>,
 ) -> Result<(), String> {
     let eng = engine_clone(&state);
-    let info = match item {
+    let info = match items.first().filter(|_| queue_index.is_some()).cloned() {
         Some(q) => {
             let kind = q.kind.as_deref().unwrap_or("track");
             if kind == "track" {
@@ -159,10 +198,27 @@ pub async fn engine_preload_next(
         }
         None => None,
     };
+    let mut targets = Vec::new();
+    for (index, item) in items.into_iter().take(5).enumerate() {
+        let path = if index == 0 && info.is_some() {
+            info.as_ref().map(|t| t.path.clone())
+        } else if item.kind.as_deref() == Some("track") {
+            item.id.and_then(|id| db::get_track_path(&state.db.lock(), id))
+        } else {
+            item.kind.as_deref().zip(item.online_id.as_deref())
+                .and_then(|(kind, id)| eng.find_cached_online_file(kind, id))
+                .map(|p| p.to_string_lossy().into_owned())
+        };
+        if let Some(path) = path {
+            targets.push(crate::engine::WarmTarget::File(path));
+        } else if item.online_id.is_some() {
+            targets.push(crate::engine::WarmTarget::Online(item));
+        }
+    }
     eng.set_preload(revision, seq, info.map(|mut track| {
         track.preload_index = queue_index;
         track
-    }));
+    }), targets);
     Ok(())
 }
 

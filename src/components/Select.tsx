@@ -111,6 +111,7 @@ export function Select<T extends string | number>({
     <>
       <button
         ref={btnRef}
+        data-skin-popup="content"
         type="button"
         disabled={disabled}
         aria-expanded={open}
@@ -134,6 +135,7 @@ export function Select<T extends string | number>({
           <div
             ref={popRef}
             data-popup-menu
+            data-skin-popup="content"
             className={`fixed z-[75] glass-strong p-1.5 shadow-2xl anim-menu overflow-y-auto ${
               isLiquid ? "!rounded-2xl" : "rounded-xl"
             }`}

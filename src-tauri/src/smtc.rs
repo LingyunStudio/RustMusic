@@ -192,6 +192,18 @@ fn cover_cache() -> &'static Mutex<HashMap<String, std::path::PathBuf>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(windows)]
+pub(crate) fn cached_cover(source: &str) -> Option<std::path::PathBuf> {
+    if source.is_empty() {
+        return None;
+    }
+    if source.contains("://") {
+        let key = crate::cover::cover_cache_key(source);
+        return cover_cache().lock().ok()?.get(&key).cloned();
+    }
+    Some(source.into())
+}
+
 /// 清理 SMTC 内存封面缓存（用户点击"清空缓存"时同步调用）
 pub fn clear_cover_cache() {
     if let Ok(mut c) = cover_cache().lock() {
@@ -267,8 +279,10 @@ fn cover_uri(p: &str, app: &AppHandle, refresh: Sender<SmtcMsg>) -> Option<Strin
                 if cache.len() >= 512 {
                     cache.clear();
                 }
-                cache.insert(cache_key.clone(), path);
+                cache.insert(cache_key.clone(), path.clone());
                 drop(cache);
+                #[cfg(windows)]
+                crate::taskbar_lyric::thumbnail::fallback_ready(&url, &path);
                 cover_inflight().lock().unwrap().remove(&cache_key);
                 let _ = refresh.send(SmtcMsg::RefreshCover);
             } else {

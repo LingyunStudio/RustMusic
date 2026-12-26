@@ -53,7 +53,7 @@ html[data-ui="sheep"][data-theme="light"] {
   flex-direction: column;
   user-select: none;
   position: relative;
-  padding: 4px;
+  padding: 2px;
 }
 
 /* 悬停桌面歌词窗口时浮现高对比度深色半透明圆角框与柔和阴影：
@@ -95,8 +95,8 @@ html[data-ui="sheep"][data-theme="light"] {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  padding: 4px 12px 10px;
+  justify-content: center;
+  padding: 1px 6px;
   pointer-events: none;
 }
 
@@ -111,11 +111,11 @@ html[data-ui="sheep"][data-theme="light"] {
 }
 
 .dl-controls {
-  margin-bottom: 8px;
+  margin-bottom: 3px;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 4px 8px;
+  padding: 3px 6px;
   border-radius: 16px;
   pointer-events: auto;
   z-index: 10;
@@ -162,8 +162,8 @@ html[data-ui="sheep"][data-theme="light"] {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 10px 20px;
+  gap: 2px;
+  padding: 0 14px;
   border-radius: 16px;
   pointer-events: none;
   max-width: 100%;
@@ -189,6 +189,8 @@ html[data-ui="sheep"][data-theme="light"] {
 }
 
 .dl-sub-line {
+  line-height: 1.2;
+  text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
@@ -196,10 +198,10 @@ html[data-ui="sheep"][data-theme="light"] {
 
 .dl-resize {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
-  width: 24px;
-  height: 24px;
+  right: 2px;
+  bottom: 2px;
+  width: 19px;
+  height: 19px;
   border-radius: 8px;
   cursor: nwse-resize;
   z-index: 12;
@@ -223,4 +225,24 @@ html[data-ui="sheep"][data-theme="light"] {
   background: rgba(14, 13, 16, 0.92);
   border-color: rgba(255, 196, 94, 0.85);
   color: #ffc45e;
+}
+
+.dl-small .dl-controls {
+  padding: 2px 4px;
+  margin-bottom: 2px;
+  gap: 1px;
+}
+
+.dl-small .dl-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.dl-small .dl-sep {
+  margin: 0 2px;
+}
+
+.dl-small .dl-resize {
+  width: 16px;
+  height: 16px;
 }

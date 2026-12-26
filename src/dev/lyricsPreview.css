@@ -1,0 +1,228 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./ui";
+
+body > #root {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 4px;
+  margin: auto;
+  margin-left: max(352px, (100vw - 800px) / 2);
+  width: min(800px, 100vw - 368px);
+  height: 112px;
+}
+
+body > #root.preview-compact {
+  margin: auto;
+  width: 224px;
+  height: 64px;
+}
+
+body > #root.preview-large {
+  margin: auto;
+  width: min(1200px, 100vw);
+  height: 168px;
+}
+
+@media (max-width: 760px) {
+  body > #root {
+    margin: auto;
+    width: 100vw;
+    bottom: 52px;
+  }
+  #lyrics-preview footer:has(.app-thumbnail) {
+    z-index: 3;
+  }
+}
+
+#lyrics-preview {
+  --sung: #43dfbe;
+  height: 100vh;
+  background: radial-gradient(ellipse at 90% 0%, #537381, transparent 70%),
+    linear-gradient(140deg, #0e1c32, #133341);
+}
+
+#lyrics-preview footer {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 0;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 16px;
+  background: #171e27ee;
+  border-top: 1px solid #fff2;
+  color: white;
+  font-size: 13px;
+}
+
+.taskbar-lyrics {
+  position: absolute;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  justify-items: end;
+  user-select: none;
+  font: 16px "Microsoft YaHei UI", sans-serif;
+}
+
+.taskbar-lyrics[hidden] { display: none; }
+
+.taskbar-lyrics > * {
+  grid-area: 1 / 1;
+}
+
+.taskbar-lyrics > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: transparent;
+  background: linear-gradient(90deg, var(--sung) var(--progress), white var(--progress));
+  background-clip: text;
+}
+
+.taskbar-lyrics [role=toolbar] {
+  display: flex;
+  width: 100%;
+}
+
+#lyrics-preview .taskbar-lyrics button {
+  min-width: 0;
+  flex: 1;
+}
+
+#lyrics-preview [data-move-handle] {
+  cursor: move;
+  touch-action: none;
+}
+
+/* 留出图标两侧的可停靠空间。 */
+@media (min-width: 740px) {
+  #lyrics-preview footer:has(.taskbar-lyrics) .app-icon {
+    margin-left: min(30vw, 360px);
+  }
+}
+
+@media (max-width: 560px) {
+  #lyrics-preview footer:has(.taskbar-lyrics) .app-icon {
+    margin-left: 0;
+  }
+  #lyrics-preview footer:has(.taskbar-lyrics) .app-thumbnail {
+    left: -8px;
+  }
+}
+
+/* 无头浏览器无法截取系统提示，仅在 ?tips 对照场景中显示对应的按钮标题。 */
+.taskbar-lyrics [data-preview-tips=true] button {
+  position: relative;
+}
+
+.taskbar-lyrics [data-preview-tips=true] button:is(:hover, :focus-visible)::after {
+  content: attr(title);
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  font: 12px "Microsoft YaHei UI", sans-serif;
+  white-space: nowrap;
+  color: white;
+  background: #24282e;
+  border: 1px solid #ffffff24;
+  border-radius: 6px;
+  box-shadow: 0 2px 6px #0004;
+  pointer-events: none;
+}
+
+#lyrics-preview [role=toolbar] button {
+  font: 16px "Segoe MDL2 Assets";
+}
+
+#lyrics-preview [data-accent=true] {
+  color: var(--sung);
+}
+
+.mode-icon {
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  mask: center / contain no-repeat;
+}
+
+.app-icon {
+  position: relative;
+  margin-right: auto;
+  margin-left: 142px;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  width: 44px;
+  border-bottom: 3px solid var(--sung);
+}
+.app-icon:has(article) {
+  background: #ffffff18;
+  border-radius: 5px;
+}
+.app-thumbnail {
+  position: absolute;
+  left: -134px;
+  bottom: 100%;
+  padding-bottom: 10px;
+  width: 312px;
+}
+.app-thumbnail article {
+  padding: 0 8px 6px;
+  border-radius: 12px;
+  background: #24282e;
+  border: 1px solid #ffffff2b;
+  box-shadow: 0 8px 24px #0006;
+}
+.app-thumbnail header, .app-thumbnail [role=toolbar] {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  gap: 8px;
+  padding: 0 6px;
+}
+.app-thumbnail section {
+  display: grid;
+  grid-template-columns: 66px 1fr;
+  column-gap: 14px;
+  align-items: center;
+  background: #12171d;
+  padding: 16px;
+  border-radius: 6px;
+}
+.app-thumbnail section :is(img,svg) {
+  grid-row: span 2;
+  width: 66px;
+  height: 66px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.app-thumbnail section :is(strong, small, p) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.app-thumbnail strong {font-size: 19px;}
+.app-thumbnail small {font-size: 14px; color: #b0bbc6;}
+.app-thumbnail p {
+  grid-column: span 2;
+  font-size: 16px;
+  padding-top: 14px;
+  color: var(--sung);
+}
+.app-thumbnail [role=toolbar] {justify-content: center; margin-top: 6px;}
+#lyrics-preview .app-thumbnail [role=toolbar] button {width: 40px;}
+#lyrics-preview .app-thumbnail [role=toolbar] button:last-child {font-family: "Microsoft YaHei UI";}
+
+.taskbar-lyrics [data-visible=false],
+.taskbar-lyrics > [aria-hidden=true] {
+  opacity: 0;
+  pointer-events: none;
+}

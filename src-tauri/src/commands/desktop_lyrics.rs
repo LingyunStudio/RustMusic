@@ -157,20 +157,19 @@ pub async fn taskbar_lyrics_set_display(display: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn dlyrics_taskbar_set_lines(
-    lines: Vec<crate::taskbar_lyric::TaskbarLine>,
-) -> Result<(), String> {
+pub fn taskbar_lyrics_set_mode(mode: String) {
     #[cfg(windows)]
-    crate::taskbar_lyric::set_lines(
-        lines
-            .into_iter()
-            .map(|l| (l.time_ms, l.text))
-            .collect(),
-    );
+    crate::taskbar_lyric::set_mode(&mode);
     #[cfg(not(windows))]
-    {
-        let _ = lines;
-    }
+    let _ = mode;
+}
+
+#[tauri::command]
+pub async fn dlyrics_taskbar_set_lines(
+    lines: Vec<crate::models::LyricLine>,
+    offset: i64,
+) -> Result<(), String> {
+    crate::taskbar_lyric::set_lines(lines, offset);
     Ok(())
 }
 

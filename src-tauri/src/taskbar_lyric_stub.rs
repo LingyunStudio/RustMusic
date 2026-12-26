@@ -12,19 +12,8 @@ pub struct DisplayInfo {
     pub has_taskbar: bool,
 }
 
-/// 与 taskbar_lyric.rs 同构的歌词行（命令入参类型签名需要）
-#[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskbarLine {
-    // 反序列化时填充，本平台无消费者
-    #[allow(dead_code)]
-    pub time_ms: u64,
-    #[allow(dead_code)]
-    pub text: String,
-}
-
 #[allow(dead_code)]
-pub fn spawn() {}
+pub fn spawn(_app: tauri::AppHandle) {}
 
 #[allow(dead_code)]
 pub fn list_displays() -> Vec<DisplayInfo> {
@@ -32,7 +21,7 @@ pub fn list_displays() -> Vec<DisplayInfo> {
 }
 
 #[allow(dead_code)]
-pub fn set_lines(_lines: Vec<(u64, String)>) {}
+pub fn set_lines(_lines: Vec<crate::models::LyricLine>, _offset: i64) {}
 
 #[allow(dead_code)]
 pub fn set_color(_color: Option<String>) {}
@@ -43,7 +32,7 @@ pub fn is_enabled() -> bool {
 }
 
 #[allow(dead_code)]
-pub fn auto_tick<F>(_pos_ms: u64, _fallback: F)
+pub fn auto_tick<F>(_pos_ms: u64, _dur_ms: u64, _playing: bool, _fallback: F)
 where
     F: FnOnce() -> Option<String>,
 {

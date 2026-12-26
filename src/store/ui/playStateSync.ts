@@ -1,6 +1,6 @@
 //! 后端播放态同步（applyPlayState / pullPlayState）与下一曲引擎预载订阅（setupEnginePreload）。
 import type { StoreApi } from "zustand";
-import { api, type ListenerUnbind } from "../../api";
+import { api, type PreloadTrack, type ListenerUnbind } from "../../api";
 import type { PlayState, QueueItem, RepeatMode } from "../../types";
 import type { Store } from "../contract";
 import { advanceQueue, peekNextIdx, consumePendingColdSeekMs, isColdRestoredSession, maybeExtendQueue, resetVipFailStreak } from "../playSession";
@@ -159,6 +159,98 @@ export function pullPlayState(set: SetFn, get: GetFn): Promise<void> {
     .catch(() => {});
 }
 
+/** 沿用播放器的选曲规则。只遍历已知洗牌顺序，不提前生成下一轮随机数。 */
+export function upcomingIndices(st: Store): number[] {
+  if (!st.current || st.queueFinished || st.sleepStopAfterTrack || st.sleepStopAfterQueue) return [];
+  const result: number[] = [];
+  let cursor = st;
+  while (result.length < 5) {
+    const next = peekNextIdx(cursor, true);
+    if (next == null || !st.queue[next] || result.includes(next)) break;
+    if (result.length && next === st.qIndex) break;
+    result.push(next);
+    if (next === cursor.qIndex || (st.shuffle && !cursor.upNextCount && st.shuffleOrder[0] === next)) break;
+    const upNextCount = next > cursor.qIndex ? Math.max(0, cursor.upNextCount - (next - cursor.qIndex)) : 0;
+    cursor = { ...cursor, qIndex: next, upNextCount };
+  }
+  return result;
+}
+
+function preloadTrack(st: Store, nextEntry: QueueItem): PreloadTrack | null {
+  if (nextEntry?.kind === "track") {
+    return { kind: "track", id: nextEntry.id as number };
+  } else if (nextEntry?.kind === "netease") {
+    const t = st.neteaseCache[nextEntry.id as number];
+    if (t) {
+      return {
+        kind: "netease",
+        onlineId: String(t.id),
+        title: t.name,
+        artist: t.ar.map((a) => a.name).join(" / "),
+        album: t.al?.name ?? "",
+        cover: t.al?.picUrl ?? "",
+        durationMs: t.dt,
+      };
+    }
+  } else if (nextEntry?.kind === "qq") {
+    const t = st.qqCache[nextEntry.id as string];
+    if (t) {
+      return {
+        kind: "qq",
+        onlineId: t.id, mediaMid: t.mediaMid, vip: t.vip,
+        title: t.name,
+        artist: t.singer,
+        album: t.album,
+        cover: t.albumMid
+          ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${t.albumMid}.jpg`
+          : "",
+        durationMs: t.durationMs,
+      };
+    }
+  } else if (nextEntry?.kind === "kugou") {
+    const t = st.kugouCache[nextEntry.id as string];
+    if (t) {
+      return {
+        kind: "kugou",
+        onlineId: t.id, vip: t.vip, albumAudioId: t.albumAudioId, albumId: t.albumId,
+        hqHash: t.hqHash, sqHash: t.sqHash, superHash: t.superHash,
+        title: t.name,
+        artist: t.singer,
+        album: t.album,
+        cover: t.cover,
+        durationMs: t.durationMs,
+      };
+    }
+  } else if (nextEntry?.kind === "bilibili") {
+    const t = st.biliCache[nextEntry.id as string];
+    if (t) {
+      return {
+        kind: "bilibili",
+        onlineId: t.rid,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        cover: t.cover,
+        durationMs: t.durationMs,
+      };
+    }
+  } else if (nextEntry?.kind === "navidrome") {
+    const t = st.ndCache[nextEntry.id as string];
+    if (t) {
+      return {
+        kind: "navidrome",
+        onlineId: nextEntry.id as string,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        cover: t.cover,
+        durationMs: t.durationMs,
+      };
+    }
+  }
+  return null;
+}
+
 /** 引擎预载下一曲：队列/模式/定时停止变化即重算并下发给后端引擎 */
 export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): ListenerUnbind {
   let lastPreloadKey = "";
@@ -172,13 +264,20 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
     unavailable: Record<string, string>;
     sleepStopAfterTrack: boolean;
     sleepStopAfterQueue: boolean;
-    currentId: string | number | null;
+    currentId: string | null;
+    queueFinished: boolean;
     playSeq: number;
   } | null = null;
 
   const planPreload = () => {
     const st = get();
-    const currentId = st.current ? `${st.current.kind}:${st.current.id}` : null;
+    const current = st.current;
+    const id = current?.id ?? current?.nid ?? current?.qid ?? current?.kgid;
+    const currentId = current ? `${current.kind}:${id}` : null;
+    // 手动切歌时队列游标会先于引擎推进，等开播确认后再淘汰刚要使用的片段。
+    const selected = st.queue[st.qIndex];
+    if (selected && current && id != null && !st.queueFinished && !st.sleepStopAfterTrack &&
+        !st.sleepStopAfterQueue && currentId !== `${selected.kind}:${selected.id}`) return;
     if (
       prevPreloadDeps &&
       prevPreloadDeps.queue === st.queue &&
@@ -191,6 +290,7 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
       prevPreloadDeps.sleepStopAfterTrack === st.sleepStopAfterTrack &&
       prevPreloadDeps.sleepStopAfterQueue === st.sleepStopAfterQueue &&
       prevPreloadDeps.currentId === currentId &&
+      prevPreloadDeps.queueFinished === st.queueFinished &&
       prevPreloadDeps.playSeq === st.playSeq
     ) {
       return;
@@ -206,89 +306,19 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
       sleepStopAfterTrack: st.sleepStopAfterTrack,
       sleepStopAfterQueue: st.sleepStopAfterQueue,
       currentId,
+      queueFinished: st.queueFinished,
       playSeq: st.playSeq,
     };
 
-    const item =
-      !st.sleepStopAfterTrack && !st.sleepStopAfterQueue
-        ? peekNextIdx(st, true, false)
-        : null;
-    const nextEntry = item != null ? st.queue[item] : null;
-    let payload: Parameters<typeof api.enginePreloadNext>[0] = null;
-    if (nextEntry?.kind === "track") {
-      payload = { kind: "track", id: nextEntry.id as number };
-    } else if (nextEntry?.kind === "netease") {
-      const t = st.neteaseCache[nextEntry.id as number];
-      if (t) {
-        payload = {
-          kind: "netease",
-          onlineId: String(t.id),
-          title: t.name,
-          artist: t.ar.map((a) => a.name).join(" / "),
-          album: t.al?.name ?? "",
-          cover: t.al?.picUrl ?? "",
-          durationMs: t.dt,
-        };
-      }
-    } else if (nextEntry?.kind === "qq") {
-      const t = st.qqCache[nextEntry.id as string];
-      if (t) {
-        payload = {
-          kind: "qq",
-          onlineId: t.id,
-          title: t.name,
-          artist: t.singer,
-          album: t.album,
-          cover: t.albumMid
-            ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${t.albumMid}.jpg`
-            : "",
-          durationMs: t.durationMs,
-        };
-      }
-    } else if (nextEntry?.kind === "kugou") {
-      const t = st.kugouCache[nextEntry.id as string];
-      if (t) {
-        payload = {
-          kind: "kugou",
-          onlineId: t.id,
-          title: t.name,
-          artist: t.singer,
-          album: t.album,
-          cover: t.cover,
-          durationMs: t.durationMs,
-        };
-      }
-    } else if (nextEntry?.kind === "bilibili") {
-      const t = st.biliCache[nextEntry.id as string];
-      if (t) {
-        payload = {
-          kind: "bilibili",
-          onlineId: t.rid,
-          title: t.title,
-          artist: t.artist,
-          album: t.album,
-          cover: t.cover,
-          durationMs: t.durationMs,
-        };
-      }
-    } else if (nextEntry?.kind === "navidrome") {
-      const t = st.ndCache[nextEntry.id as string];
-      if (t) {
-        payload = {
-          kind: "navidrome",
-          onlineId: nextEntry.id as string,
-          title: t.title,
-          artist: t.artist,
-          album: t.album,
-          cover: t.cover,
-          durationMs: t.durationMs,
-        };
-      }
-    }
-    const key = payload ? [st.playSeq, item, payload.kind, payload.id ?? payload.onlineId].join(":") : "";
+    const indices = upcomingIndices(st);
+    const items = indices.map(i => preloadTrack(st, st.queue[i]));
+    // 未知来源占据自己的播放位置，不能把后一首提前当作自动续播目标。
+    const item = items[0] ? indices[0] : null;
+    const batch = items.filter((t): t is PreloadTrack => t != null);
+    const key = JSON.stringify([st.playSeq, item, batch]);
     if (key === lastPreloadKey) return;
     lastPreloadKey = key;
-    void api.enginePreloadNext(payload, st.playSeq, item).catch(() => {
+    void api.enginePreloadNext(batch, st.playSeq, item).catch(() => {
       if (key === lastPreloadKey) lastPreloadKey = "";
     });
   };

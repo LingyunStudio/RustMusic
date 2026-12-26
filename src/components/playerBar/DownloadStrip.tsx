@@ -8,7 +8,7 @@ export function DownloadStrip() {
   const batchDownload = useStore((s) => s.batchDownload);
   if (batchDownload) {
     return (
-      <div className="absolute left-8 right-8 -top-6 z-20 flex items-center gap-2 px-2.5 h-6 rounded-full glass-strong border border-[var(--line)] shadow-md text-[11px] text-[var(--ink-2)]">
+      <div data-skin-popup="player" className="absolute left-8 right-8 -top-6 z-20 flex items-center gap-2 px-2.5 h-6 rounded-full glass-strong border border-[var(--line)] shadow-md text-[11px] text-[var(--ink-2)]">
         <span className="truncate font-medium text-[var(--ink)] max-w-[160px]">
           {tr(`下载「${batchDownload.playlistName}」`, `Downloading "${batchDownload.playlistName}"`)}
         </span>
@@ -50,6 +50,7 @@ export function DownloadStrip() {
   return (
     <>
       <button
+        data-skin-popup="player"
         className="absolute right-8 top-1 z-10 btn-ghost !w-auto !px-2 !h-6 text-[10px] whitespace-nowrap text-[var(--ink-3)] hover:text-[var(--ink)]"
         onClick={() => useStore.getState().cancelDownloadQueue()}
         title={tr("取消排队中的批量下载（正在执行的当前这一个不受影响）", "Cancel queued batch downloads (active download continues)")}

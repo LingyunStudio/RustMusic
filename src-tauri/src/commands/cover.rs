@@ -9,7 +9,12 @@ use crate::AppState;
 pub async fn fetch_cover(state: State<'_, AppState>, url: String) -> Result<String, String> {
     let cache_root = state.cache_root();
     let resolved = crate::cover::resolve_cover_url_if_nd(&state, url.trim())?;
-    super::blocking(move || crate::cover::fetch_cover_to_cache(cache_root, url, resolved)).await
+    super::blocking(move || {
+        let path = crate::cover::fetch_cover_to_cache(cache_root, url.clone(), resolved)?;
+        #[cfg(windows)]
+        crate::taskbar_lyric::thumbnail::cover_ready(&url, &path);
+        Ok(path)
+    }).await
 }
 
 /// 提取封面代表色板（HSL 数组），支持本地封面、远程 HTTP(S) 与 `nd-cover://`。

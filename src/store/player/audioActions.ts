@@ -315,6 +315,27 @@ export function createAudioActions(set: SetFn, get: GetFn): Pick<Store, AudioAct
         }
         break;
       }
+      case "dlyrics_embed":
+        void s.setTaskbarLyrics(true).then(() => {
+          if (get().taskbarLyricsOn) return get().closeDesktopLyrics();
+        });
+        break;
+      case "dlyrics_popout":
+        void s.openDesktopLyrics().then(() => {
+          if (get().desktopLyricsOn) return get().setTaskbarLyrics(false);
+        });
+        break;
+      case "taskbar_cycle_mode":
+        if (s.shuffle) {
+          s.toggleShuffle();
+          s.setRepeat("all");
+        } else if (s.repeat === "one") {
+          s.setRepeat("all");
+          s.toggleShuffle();
+        } else {
+          s.setRepeat(s.repeat === "all" ? "one" : "all");
+        }
+        break;
       case "dlyrics_toggle":
         if (!s.desktopLyricsOn) {
           s.openDesktopLyrics();

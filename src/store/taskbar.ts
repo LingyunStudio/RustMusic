@@ -3,6 +3,7 @@
 //! 与菜单栏歌词（Linux）/悬浮歌词窗口相互独立，可单独开启。
 //! 窗口常驻本进程：应用退出即销毁，无需菜单栏方案的心跳/过期协议。
 import { api } from "../api";
+import { PLATFORM } from "../platform";
 import { resolveCurrentLyricText } from "../utils/lyrics";
 import type { Store } from "./contract";
 
@@ -22,20 +23,18 @@ let lastOffset = 0;
 export function syncTaskbarLyrics(
   s: Pick<Store, "lyrics" | "pos" | "current"> & { lyricOffsetMs?: number }
 ) {
-  if (!enabled) return;
+  // 应用图标的窗口缩略图也需要时间轴，与嵌入歌词开关无关。
+  if (PLATFORM !== "windows") return;
   const offset = s.lyricOffsetMs ?? 0;
   if (s.lyrics !== lastLyrics || offset !== lastOffset) {
     lastLyrics = s.lyrics;
     lastOffset = offset;
-    const lines = s.lyrics?.synced
-      ? (s.lyrics.lines ?? []).filter(l => l.timeMs != null).map((l) => ({
-          timeMs: Math.max(0, (l.timeMs ?? 0) - offset),
-          text: l.text.trim(),
-        }))
-      : [];
-    void api.dlyricsTaskbarSetLines(lines).catch(() => {});
+    // 保留原始逐字时间，让后端统一偏移播放位置，避免提前播放时截掉首句。
+    const lines = s.lyrics?.synced ? s.lyrics.lines : [];
+    void api.dlyricsTaskbarSetLines(lines, offset).catch(() => {});
     lastText = null; // 行数据已换，下面的当前行推送立即生效
   }
+  if (!enabled) return;
   const text = resolveCurrentLyricText(s);
   if (text === lastText) return;
   lastText = text;
@@ -75,7 +74,8 @@ export function getTaskbarLyricsDisplay(): string {
 }
 
 /** 开关（含持久化）。关闭时立即清空显示，窗口由 Rust 侧销毁 */
-export function setTaskbarLyricsEnabled(on: boolean) {
+export async function setTaskbarLyricsEnabled(on: boolean) {
+  await api.taskbarLyricsSetEnabled(on);
   enabled = on;
   try {
     localStorage.setItem(LS_KEY, on ? "1" : "0");
@@ -83,7 +83,6 @@ export function setTaskbarLyricsEnabled(on: boolean) {
     // 隐私模式等 localStorage 不可用：仅本次会话生效
   }
   lastText = null;
-  void api.taskbarLyricsSetEnabled(on).catch(() => {});
 }
 
 /** 应用启动恢复上次开关状态与颜色；返回状态供 store 同步 UI */
@@ -93,6 +92,6 @@ export function initTaskbarLyrics(): boolean {
   void api.taskbarLyricsSetDisplay(display).catch(() => {});
   if (color) void api.dlyricsTaskbarColor(color).catch(() => {});
   const on = localStorage.getItem(LS_KEY) === "1";
-  if (on) setTaskbarLyricsEnabled(true);
+  if (on) void setTaskbarLyricsEnabled(true).catch(() => {});
   return on;
 }

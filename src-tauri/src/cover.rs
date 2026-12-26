@@ -285,6 +285,23 @@ fn write_thumbnail(img: &image::DynamicImage, dest: &Path) {
     }
 }
 
+/// 播放栏和 Windows 窗口缩略图以同一原始地址定位缓存，签名 URL 不参与文件名。
+fn cache_stem(raw_url: &str) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    "v3:".hash(&mut h);
+    cover_cache_key(raw_url.trim()).hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn player_cover_paths(root: &Path, source: &str) -> [PathBuf; 3] {
+    let dir = root.join("cover-cache");
+    let stem = cache_stem(source);
+    let (first, second) = if source.contains(".png") { ("png", "jpg") } else { ("jpg", "png") };
+    [dir.join(format!("{stem}.{first}")), dir.join(format!("{stem}.{second}")),
+     dir.join(format!("{stem}_s.jpg"))]
+}
+
 /// 拉取远程封面并落盘到 `$cache_root/cover-cache/`（裁剪白边、大图缩至 600px、生成 160px `_s.jpg` 缩略图）。
 pub fn fetch_cover_to_cache(
     cache_root: PathBuf,
@@ -294,11 +311,7 @@ pub fn fetch_cover_to_cache(
     if !resolved_url.starts_with("http://") && !resolved_url.starts_with("https://") {
         return Err(crate::i18n::pick("不支持的封面地址", "Unsupported cover URL").into());
     }
-    let cache_key = cover_cache_key(raw_url.trim());
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    "v3:".hash(&mut h);
-    cache_key.hash(&mut h);
-    let stem = format!("{:016x}", h.finish());
+    let stem = cache_stem(&raw_url);
     let ext = if resolved_url.contains(".png") {
         "png"
     } else {
@@ -575,6 +588,9 @@ mod tests {
             .unwrap();
         let hit = fetch_cover_to_cache(root.clone(), url.into(), url.into()).unwrap();
         assert_eq!(Path::new(&hit), full);
+        let paths = player_cover_paths(&root, url);
+        assert_eq!(paths[0], full);
+        assert_eq!(paths[2], small);
         assert_eq!(image::image_dimensions(&small).unwrap(), (160, 120));
         std::fs::remove_dir_all(root).unwrap();
     }

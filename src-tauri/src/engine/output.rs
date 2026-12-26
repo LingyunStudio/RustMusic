@@ -1,7 +1,7 @@
 //! 输出设备管理：共享模式输出流构建/重建、设备偏好持久化与热切换、设备枚举。
 #![allow(deprecated)] // cpal name() 已废弃但仍作展示名兜底；设备名持久化以全名匹配
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use parking_lot::Mutex;
@@ -107,11 +107,15 @@ enum OutputCmd {
 /// 彻底消除 `Box::leak` 导致的 cpal 音频线程与内核流句柄泄漏。
 pub(super) struct OutputHost {
     tx: Mutex<Sender<OutputCmd>>,
+    // 每条流有独立的错误标记，旧设备迟到的回调不会影响刚打开的新设备。
+    failed: Arc<Mutex<Arc<AtomicBool>>>,
 }
 
 impl OutputHost {
     pub(super) fn spawn() -> Self {
         let (tx, rx) = mpsc::channel::<OutputCmd>();
+        let failed = Arc::new(Mutex::new(Arc::new(AtomicBool::new(false))));
+        let active_failure = failed.clone();
         let _ = std::thread::Builder::new()
             .name("audio-output-host".into())
             .spawn(move || {
@@ -129,6 +133,7 @@ impl OutputHost {
                                 force_reopen,
                                 &mut current_key,
                                 &mut current_sink,
+                                &active_failure,
                             );
                             let _ = reply.send(res);
                         }
@@ -146,7 +151,11 @@ impl OutputHost {
                     }
                 }
             });
-        Self { tx: Mutex::new(tx) }
+        Self { tx: Mutex::new(tx), failed }
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.failed.lock().load(Ordering::Acquire)
     }
 
     pub(super) fn open(
@@ -192,6 +201,7 @@ fn open_on_host(
     force_reopen: bool,
     current_key: &mut Option<String>,
     current_sink: &mut Option<MixerDeviceSink>,
+    active_failure: &Mutex<Arc<AtomicBool>>,
 ) -> Result<(Player, u64), String> {
     let host = rodio::cpal::default_host();
     let names = wasapi_name_map();
@@ -221,15 +231,22 @@ fn open_on_host(
         .map(|i| i.1)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| display_name(&device, &names));
-    if !force_reopen && current_key.as_deref() == Some(device_key.as_str()) {
+    if !force_reopen && current_key.as_deref() == Some(device_key.as_str())
+        && !active_failure.lock().load(Ordering::Acquire)
+    {
         if let Some(sink) = current_sink.as_ref() {
             let player = Player::connect_new(sink.mixer());
             player.pause();
             return Ok((player, Engine::shared_output_latency_ms(sink)));
         }
     }
+    let failed = Arc::new(AtomicBool::new(false));
+    let signal = failed.clone();
     let new_sink = rodio::DeviceSinkBuilder::from_device(device)
-        .and_then(|b| b.open_stream())
+        .and_then(|b| b.with_error_callback(move |_| {
+            // 实时线程只发信号，由设备监听线程负责重建及续播。
+            signal.store(true, Ordering::Release);
+        }).open_stream())
         .map_err(|e| {
             crate::i18n::pick(
                 format!("打开输出设备失败: {e}"),
@@ -241,6 +258,7 @@ fn open_on_host(
     player.pause();
     // 替换并立即 Drop 旧 MixerDeviceSink，干净回收旧设备的 cpal 音频线程与缓冲区
     *current_sink = Some(new_sink);
+    *active_failure.lock() = failed;
     *current_key = Some(device_key);
     Ok((player, latency))
 }
@@ -301,6 +319,40 @@ impl Engine {
     /// 切换输出设备：重建输出流与 Sink，当前曲目从进度处无缝续播
     pub fn switch_output_device(self: &Arc<Self>, name: Option<&str>) -> Result<(), String> {
         let _tx = self.transition_mu.lock();
+        self.switch_output_locked(name)
+    }
+
+    /// 在无错误回调的驱动上，以同一播放序号的解码进度作为兜底。
+    /// 排除网络缓冲、独占会话、暂停和手动停止，防止误重建。
+    pub(crate) fn shared_progress(&self) -> Option<(u64, u64)> {
+        if self.is_busy() || self.has_pending_request() || self.excl_active()
+            || self.stopped.load(Ordering::Acquire) || self.user_paused.load(Ordering::Acquire)
+            || self.sink.read().empty()
+            || self.active_streaming.read().as_ref().is_some_and(|(_, stream)| !stream.snapshot().2)
+        {
+            return None;
+        }
+        Some((self.play_seq.load(Ordering::Acquire), self.pos_ms.load(Ordering::Acquire)))
+    }
+
+    pub(crate) fn recover_shared_output(&self, stalled: Option<(u64, u64)>) -> Result<(), String> {
+        if !self.out.failed() && stalled.is_none() { return Ok(()); }
+        let Some(_tx) = self.transition_mu.try_lock() else { return Ok(()) };
+        if self.excl_active() || self.is_busy() || self.has_pending_request() {
+            return Ok(());
+        }
+        // 采样后可能已经换曲、拖动或恢复播放。
+        if !self.out.failed() && (stalled.is_none() || stalled != self.shared_progress()) {
+            return Ok(());
+        }
+        let pref = self.device_preference();
+        self.switch_output_locked(pref.as_deref())?;
+        self.notify_smtc();
+        self.emit_state(self.now_playing());
+        Ok(())
+    }
+
+    pub(super) fn switch_output_locked(&self, name: Option<&str>) -> Result<(), String> {
         let _busy = BusyGuard::new(&self.rebuilding);
         // 独占模式：按新设备重建独占会话
         let switching_exclusive = self.excl_active();
@@ -327,7 +379,6 @@ impl Engine {
         }
         let info = self.current.read().clone();
         let pos = self.pos_ms.load(Ordering::Relaxed);
-        let was_paused = self.user_paused.load(Ordering::Relaxed);
         let was_stopped = self.stopped.load(Ordering::Relaxed);
         let was_empty = !switching_exclusive && self.sink.read().empty();
         let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
@@ -356,16 +407,17 @@ impl Engine {
                     Ok((src, pos)) => {
                         let wrapped = self.wrap_source(src, &info, pos);
                         let sink = self.sink.read();
-                        sink.clear();
+                        // 新建的 Player 本身为空。重开设备期间用户可能已暂停或停止。
+                        if self.stopped.load(Ordering::Acquire) { return Ok(()); }
+                        self.pos_ms.store(pos, Ordering::Relaxed);
                         sink.append(wrapped);
                         sink.set_volume(volume);
                         sink.set_speed(varispeed);
-                        if was_paused {
+                        if self.user_paused.load(Ordering::Acquire) {
                             sink.pause();
                         } else {
                             sink.play();
                         }
-                        self.stopped.store(false, Ordering::Relaxed);
                     }
                     Err(e) => {
                         self.stopped.store(true, Ordering::Release);
@@ -391,7 +443,7 @@ impl Engine {
             *self.excl.write() = None;
             self.shared_broken.store(true, Ordering::Relaxed);
         }
-        if self.shared_broken.load(Ordering::Relaxed) && self.rebuild_shared_output() {
+        if (self.shared_broken.load(Ordering::Relaxed) || self.out.failed()) && self.rebuild_shared_output() {
             self.shared_broken.store(false, Ordering::Relaxed);
         }
     }

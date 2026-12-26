@@ -478,6 +478,7 @@ export function SidebarPlaylists({
       {menu &&
         createPortal(
           <MenuSurface
+            region="menu"
             className={`fixed z-[75] w-[150px] glass-strong ${isLiquid ? "!rounded-2xl" : "rounded-xl"} p-1.5 shadow-2xl anim-menu`}
             style={(() => {
               const p = clampMenuPos(menu.x, menu.y, 160, 145);
@@ -613,6 +614,7 @@ export function SidebarPlaylists({
       {folderMenu &&
         createPortal(
           <MenuSurface
+            region="menu"
             className={`fixed z-[75] w-[176px] glass-strong ${
               isLiquid ? "!rounded-2xl" : "rounded-xl"
             } p-1.5 shadow-2xl anim-menu border border-[var(--line)]`}

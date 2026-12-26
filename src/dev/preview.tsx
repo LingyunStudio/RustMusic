@@ -4,6 +4,12 @@
 // （不用顶层 await：tsconfig target ES2021）
 import { installMockTauri } from "./mockTauri";
 
-installMockTauri();
-
-import("../main").catch(() => {});
+const scene = new URLSearchParams(location.search);
+if (scene.has("lyrics")) {
+  import("./lyricsPreview");
+} else if (scene.has("skin")) {
+  import("./skinPreview").then(({ previewSkin }) => previewSkin(scene.get("skin") === "picker"));
+} else {
+  installMockTauri();
+  import("../main").catch(() => {});
+}

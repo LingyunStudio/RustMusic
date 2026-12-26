@@ -60,6 +60,7 @@ export default function Sidebar() {
 
   return (
     <aside
+      data-sidebar
       className={
         sidebarCollapsed
           ? isSkeuo
@@ -81,7 +82,7 @@ export default function Sidebar() {
       {isSheep && theme === "dark" && <SheepSidebarOrnament collapsed={sidebarCollapsed} />}
       {/* 品牌区 */}
       {sidebarCollapsed ? (
-        <div className="flex flex-col items-center gap-2 pt-1 pb-4 relative z-10">
+        <div data-brand className="flex flex-col items-center gap-2 pt-1 pb-4 relative z-10">
           <button
             type="button"
             onClick={() => setSidebarCollapsed(false)}
@@ -100,7 +101,7 @@ export default function Sidebar() {
           </button>
         </div>
       ) : isSheep ? (
-        <div className="sheep-brand-plaque relative z-10 flex items-center gap-3 px-1.5 py-1 mb-5">
+        <div data-brand className="sheep-brand-plaque relative z-10 flex items-center gap-3 px-1.5 py-1 mb-5">
           <SheepLogo size={52} playing={playing} theme={theme} />
           <div className="min-w-0 flex-1">
             <div className="text-[17px] font-bold tracking-wide leading-tight text-[var(--ink)] whitespace-nowrap">
@@ -120,7 +121,7 @@ export default function Sidebar() {
           </button>
         </div>
       ) : isSkeuo ? (
-        <div className="skeuo-nameplate relative mt-1.5 mb-4 px-3 py-2.5 rounded-xl flex items-center gap-2.5">
+        <div data-brand className="skeuo-nameplate relative mt-1.5 mb-4 px-3 py-2.5 rounded-xl flex items-center gap-2.5">
           <Logo size={34} />
           <div className="min-w-0 flex-1">
             <div className="text-[14px] font-bold tracking-wide leading-tight text-[var(--ink)]">
@@ -141,7 +142,7 @@ export default function Sidebar() {
           </button>
         </div>
       ) : isLiquid ? (
-        <div className="flex items-center gap-3 px-2.5 pt-2 pb-5">
+        <div data-brand className="flex items-center gap-3 px-2.5 pt-2 pb-5">
           <div className="relative group shrink-0">
             <Logo size={40} />
             <div className="absolute inset-0 rounded-full bg-[var(--accent)]/20 blur-md opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
@@ -164,7 +165,7 @@ export default function Sidebar() {
           </button>
         </div>
       ) : (
-        <div className="flex items-center gap-3 px-2.5 pt-2 pb-6">
+        <div data-brand className="flex items-center gap-3 px-2.5 pt-2 pb-6">
           <Logo size={42} />
           <div className="min-w-0 flex-1">
             <div className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
@@ -187,6 +188,7 @@ export default function Sidebar() {
 
       {/* 导航 + 播放列表（可滚动区） */}
       <div
+        data-sidebar-menu
         className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-3 ${isSheep ? "relative" : ""} ${isLiquid ? "pr-0.5" : ""}`}
       >
         <button
@@ -314,7 +316,7 @@ export default function Sidebar() {
                 />
                 {!sidebarCollapsed && (
                   <span
-                    className={isSkeuo ? "truncate" : isLiquid && active ? "text-[var(--ink)]" : ""}
+                    className={isSkeuo ? "truncate" : ""}
                   >
                     {label}
                   </span>
@@ -392,8 +394,9 @@ export default function Sidebar() {
           </div>
         )}
 
-        <div className={sidebarCollapsed ? "flex flex-col items-center gap-1.5" : isSheep ? "sheep-footer-actions flex gap-2" : "flex gap-2"}>
+        <div data-sidebar-menu className={sidebarCollapsed ? "flex flex-col items-center gap-1.5" : isSheep ? "sheep-footer-actions flex gap-2" : "flex gap-2"}>
           <button
+            aria-current={view === "settings" ? "page" : undefined}
             onClick={() => setView("settings")}
             title={sidebarCollapsed ? tr("设置", "Settings") : undefined}
             className={
@@ -436,6 +439,7 @@ export default function Sidebar() {
             {!sidebarCollapsed && tr("设置", "Settings")}
           </button>
           <button
+            aria-expanded={skinOpen}
             onClick={() => setSkinOpen(true)}
             title={tr("皮肤", "Skins")}
             className={

@@ -1,0 +1,79 @@
+/* Portal 不继承原页面的变量。侧栏浮层借用内容底色，文字单独跟随菜单。 */
+html[data-skin-colors~="surface"] main :is(.content-surface, .track-panel),
+html[data-skin-colors~="surface"] :is([data-skin-popup="content"], [data-skin-popup="menu"]) {
+  background: var(--skin-surface) !important;
+}
+
+html[data-skin-colors~="playerSurface"] :is([data-player-bar], [data-skin-popup="player"]) {
+  background: var(--skin-player-surface) !important;
+}
+
+html[data-skin-colors~="content"] :is(main, [data-skin-popup="content"]) {
+  --region-ink: var(--skin-content);
+}
+
+html[data-skin-colors~="playerText"] :is([data-player-bar], [data-skin-popup="player"]) {
+  --region-ink: var(--skin-player-text);
+}
+
+html[data-skin-colors~="menu"] [data-skin-popup="menu"] {
+  --region-ink: var(--skin-menu);
+}
+
+html[data-skin-colors~="content"] :is(main, [data-skin-popup="content"]),
+html[data-skin-colors~="playerText"] :is([data-player-bar], [data-skin-popup="player"]),
+html[data-skin-colors~="menu"] [data-skin-popup="menu"] {
+  --ink: var(--region-ink);
+  --ink-2: color-mix(in srgb, var(--region-ink) 88%, transparent);
+  --ink-3: color-mix(in srgb, var(--region-ink) 72%, transparent);
+  color: var(--ink);
+}
+
+/* 没有分区底色时，主题浮层使用主题原有的深浅文字，避免浅底白字。 */
+html[data-skin="on"]:not([data-skin-colors~="surface"]):not([data-skin-colors~="content"]) [data-skin-popup="content"],
+html[data-skin="on"]:not([data-skin-colors~="surface"]):not([data-skin-colors~="menu"]) [data-skin-popup="menu"],
+html[data-skin="on"]:not([data-skin-colors~="playerSurface"]):not([data-skin-colors~="playerText"]) [data-skin-popup="player"],
+html[data-ui] .skin-picker-fixed {
+  --ink: var(--ink-t);
+  --ink-2: var(--ink-2-t);
+  --ink-3: var(--ink-3-t);
+  color: var(--ink);
+}
+
+html[data-skin-colors] [data-skin-popup] {
+  --shade-hover: color-mix(in srgb, var(--ink) 8%, transparent);
+  --shade-strong: color-mix(in srgb, var(--ink) 13%, transparent);
+  --line: color-mix(in srgb, var(--ink) 15%, transparent);
+}
+
+[data-skin-popup] input::placeholder {
+  color: var(--ink-3);
+}
+
+html[data-ui][data-skin-colors~="brand"] [data-sidebar] [data-brand] {
+  --brand-wave: var(--skin-brand);
+  --ink: var(--skin-brand);
+  --ink-2: var(--skin-brand);
+  --ink-3: color-mix(in srgb, var(--skin-brand) 78%, transparent);
+  --accent-strong: var(--skin-brand);
+}
+
+html[data-skin-colors~="menu"] [data-sidebar-menu] {
+  --ink: var(--skin-menu);
+  --ink-2: var(--skin-menu);
+  --ink-3: color-mix(in srgb, var(--skin-menu) 82%, transparent);
+}
+
+html[data-ui] [data-sidebar] :is([aria-current="page"], [aria-expanded="true"]) {
+  color: var(--accent);
+}
+
+/* 羊年侧栏自带独立装饰色，手选强调色时让导航使用全局配色。 */
+html[data-ui="sheep"]:not([data-accent="amber"]) [data-sidebar],
+html[data-ui="sheep"]:not([data-accent="amber"]) [data-sidebar] [aria-current="page"] {
+  --accent: inherit;
+  --accent-strong: inherit;
+  --accent-weak: inherit;
+  --accent-soft: inherit;
+  --accent-on: inherit;
+}

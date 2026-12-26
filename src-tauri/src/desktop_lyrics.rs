@@ -15,12 +15,60 @@ use crate::AppState;
 static DLYRICS_GEOM_TX: Mutex<Option<Sender<()>>> = Mutex::new(None);
 static DLYRICS_OP_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
 
+/// Explorer 激活任务栏时会把它移到同为 TOPMOST 的歌词上面。
+/// 仅重排实际遮挡的任务栏，不夺焦点，也不覆盖用户的取消置顶选择。
+#[cfg(windows)]
+pub(crate) fn keep_above_taskbar(win: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindow, GetWindowLongW, GetWindowRect, IsWindowVisible,
+        SetWindowPos, GWL_EXSTYLE, GW_HWNDPREV, HWND_TOPMOST, SWP_ASYNCWINDOWPOS,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
+    };
+    let Ok(raw) = win.hwnd() else { return };
+    let hwnd = HWND(raw.0 as *mut _);
+    unsafe {
+        let mut lyrics = RECT::default();
+        if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0
+            || GetWindowRect(hwnd, &mut lyrics).is_err()
+        {
+            return;
+        }
+        let mut above = hwnd;
+        // 枚举期间窗口可能被销毁，限制遍历次数。
+        for _ in 0..128 {
+            let Ok(other) = GetWindow(above, GW_HWNDPREV) else { break };
+            above = other;
+            let mut r = RECT::default();
+            if !IsWindowVisible(other).as_bool() || GetWindowRect(other, &mut r).is_err()
+                || r.left >= lyrics.right || r.right <= lyrics.left
+                || r.top >= lyrics.bottom || r.bottom <= lyrics.top
+            {
+                continue;
+            }
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(other, &mut class) as usize;
+            if matches!(String::from_utf16_lossy(&class[..n]).as_str(),
+                "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+            {
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
+                break;
+            }
+        }
+    }
+}
+
 fn dlyrics_op_lock() -> &'static tauri::async_runtime::Mutex<()> {
     DLYRICS_OP_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
 }
 
+// v2 记忆数据单独扣除 40 个逻辑像素，继续兼容已有窗口位置和尺寸。
+const CTRL_STRIP: f64 = 40.0;
+const MIN_WIDTH: f64 = 224.0;
+const MIN_HEIGHT: f64 = 64.0;
+
 fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
-    const CTRL_STRIP: f64 = 40.0;
     let w = app.get_webview_window("desktop-lyrics")?;
     if !w.is_visible().ok()? || w.is_minimized().ok()? {
         return None;
@@ -43,7 +91,7 @@ fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
         pos.x,
         pos.y,
         size.width as f64 / scale,
-        ((size.height as f64 / scale) - CTRL_STRIP).max(70.0)
+        (size.height as f64 / scale).max(MIN_HEIGHT) - CTRL_STRIP
     ))
 }
 
@@ -138,7 +186,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             format!("desktop-lyrics.html{suffix}")
         }
     };
-    let (w, h) = (800.0f64, 110.0f64);
+    let (w, h) = (800.0f64, 112.0 - CTRL_STRIP);
     let default_pos = || {
         app.primary_monitor()
             .ok()
@@ -152,7 +200,6 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             .unwrap_or((120.0, 640.0))
     };
 
-    const CTRL_STRIP: f64 = 40.0;
     let primary_sf = app
         .primary_monitor()
         .ok()
@@ -176,7 +223,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             .collect::<Result<_, _>>()
             .ok()?;
         (p.len() == 4 && p.iter().all(|n| n.is_finite()))
-            .then_some((p[0], p[1], p[2].max(320.0), p[3].max(70.0), is_v2))
+            .then(|| (p[0], p[1], p[2].max(MIN_WIDTH), p[3].max(MIN_HEIGHT - CTRL_STRIP), is_v2))
     });
     // 在建窗前校验目标物理矩形是否落在任一在线显示器内，避免 Linux/macOS 在未 show 前读取
     // 异步/未初始化的 outer_position/outer_size 误判越界并重置为居中。
@@ -239,7 +286,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             .skip_taskbar(true)
             .resizable(true)
             .maximizable(false)
-            .min_inner_size(360.0, 150.0)
+            .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
             .focused(false)
             .shadow(false);
 
