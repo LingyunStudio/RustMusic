@@ -9,10 +9,11 @@ export interface ModalProps {
   onClose: () => void;
   title?: string;
   width?: number;
+  fixedPalette?: boolean;
   children: ReactNode;
 }
 
-export default function Modal({ open, onClose, title, width = 400, children }: ModalProps) {
+export default function Modal({ open, onClose, title, width = 400, fixedPalette = false, children }: ModalProps) {
   const backdrop = useRef<HTMLDivElement>(null);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
@@ -43,12 +44,12 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
       : "fixed inset-0 z-[80] flex items-center justify-center bg-black/45 anim-fade";
 
   const cardClass = isLiquid
-    ? "liquid-card skin-picker-fixed shadow-2xl anim-np overflow-hidden"
+    ? "liquid-card shadow-2xl anim-np overflow-hidden"
     : isSkeuo
-      ? "glass-strong skin-picker-fixed rounded-2xl anim-np overflow-hidden relative border border-[var(--sk-edge)]"
+      ? "glass-strong rounded-2xl anim-np overflow-hidden relative border border-[var(--sk-edge)]"
       : isSheep
-        ? "glass-strong skin-picker-fixed rounded-[20px] shadow-2xl anim-np overflow-hidden relative"
-        : "glass-strong skin-picker-fixed rounded-2xl shadow-2xl anim-np overflow-hidden";
+        ? "glass-strong rounded-[20px] shadow-2xl anim-np overflow-hidden relative"
+        : "glass-strong rounded-2xl shadow-2xl anim-np overflow-hidden";
 
   const cardStyle = isSkeuo
     ? { width, boxShadow: "var(--cover-shadow-lg)" }
@@ -83,7 +84,8 @@ export default function Modal({ open, onClose, title, width = 400, children }: M
   return createPortal(
     <div ref={backdrop} data-modal-layer className={backdropClass} onMouseDown={onClose}>
       <div
-        className={cardClass}
+        data-surface={fixedPalette ? undefined : "content"}
+        className={fixedPalette ? cardClass + " skin-picker-fixed" : cardClass}
         style={cardStyle}
         onMouseDown={(e) => e.stopPropagation()}
       >

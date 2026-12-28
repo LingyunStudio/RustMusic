@@ -264,6 +264,7 @@ export function SearchSuggestDropdown({
     <div
       ref={panelRef}
       role="listbox"
+      data-surface="content"
       className={`fixed z-[120] overflow-hidden shadow-2xl anim-menu ${
         isLiquid ? "liquid-card !rounded-2xl" : "glass-strong rounded-2xl"
       }`}

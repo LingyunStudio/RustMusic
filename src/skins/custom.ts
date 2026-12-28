@@ -6,7 +6,7 @@ export const DEFAULT_SKIN_OPACITY = 70;
 /**
  * 透明度映射（0~100，默认 70，严格保持深色/浅色主题分明）：
  * - --skin-img-opacity：壁纸本体可见度（0%→0.18，70%→0.78，100%→1.00）；
- * - --skin-scrim-opacity：0%~70% 保持 1.00，70%~100% 柔和放松至 0.68。
+ * - --skin-scrim-opacity：0%~70% 保持 1.00，70%~100% 渐隐至 0，最高档保留原图。
  */
 export function applySkinOpacityVars(v: number) {
   const clamped = Math.max(0, Math.min(100, v));
@@ -15,7 +15,7 @@ export function applySkinOpacityVars(v: number) {
   const scrimOpacity =
     clamped <= DEFAULT_SKIN_OPACITY
       ? 1
-      : 1 - ((clamped - DEFAULT_SKIN_OPACITY) / (100 - DEFAULT_SKIN_OPACITY)) * 0.32;
+      : (100 - clamped) / (100 - DEFAULT_SKIN_OPACITY);
   root.setProperty("--skin-img-opacity", imgOpacity.toFixed(3));
   root.setProperty("--skin-scrim-opacity", scrimOpacity.toFixed(3));
 }

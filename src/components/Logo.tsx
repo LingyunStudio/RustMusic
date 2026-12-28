@@ -51,7 +51,7 @@ export default function Logo({ size = 44 }: { size?: number }) {
 
       {/* 彩虹声波条 */}
       {BARS.map((b, i) => (
-        <rect key={i} x={b.x} y={b.y} width="4" height={b.h} rx="2" fill={`url(#rm-bar-${i})`} />
+        <rect key={i} x={b.x} y={b.y} width="4" height={b.h} rx="2" fill={`var(--brand-wave, url(#rm-bar-${i}))`} />
       ))}
     </svg>
   );

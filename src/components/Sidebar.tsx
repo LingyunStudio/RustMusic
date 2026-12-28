@@ -59,7 +59,7 @@ export default function Sidebar() {
   );
 
   return (
-    <aside
+    <aside data-navigation
       className={
         sidebarCollapsed
           ? isSkeuo
@@ -103,7 +103,7 @@ export default function Sidebar() {
         <div className="sheep-brand-plaque relative z-10 flex items-center gap-3 px-1.5 py-1 mb-5">
           <SheepLogo size={52} playing={playing} theme={theme} />
           <div className="min-w-0 flex-1">
-            <div className="text-[17px] font-bold tracking-wide leading-tight text-[var(--ink)] whitespace-nowrap">
+            <div data-brand className="text-[17px] font-bold tracking-wide leading-tight text-[var(--ink)] whitespace-nowrap">
               RustMusic
             </div>
             <div className="text-[11px] text-[var(--accent-strong)] tracking-[0.18em] mt-1 font-medium flex items-center gap-1.5 opacity-95 whitespace-nowrap">
@@ -123,7 +123,7 @@ export default function Sidebar() {
         <div className="skeuo-nameplate relative mt-1.5 mb-4 px-3 py-2.5 rounded-xl flex items-center gap-2.5">
           <Logo size={34} />
           <div className="min-w-0 flex-1">
-            <div className="text-[14px] font-bold tracking-wide leading-tight text-[var(--ink)]">
+            <div data-brand className="text-[14px] font-bold tracking-wide leading-tight text-[var(--ink)]">
               RustMusic
             </div>
             <div className="text-[9px] font-semibold text-[var(--ink-3)] tracking-[0.22em] mt-0.5 flex items-center gap-1.5">
@@ -147,7 +147,7 @@ export default function Sidebar() {
             <div className="absolute inset-0 rounded-full bg-[var(--accent)]/20 blur-md opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
+            <div data-brand className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
               RustMusic
             </div>
             <div className="text-[10px] text-[var(--ink-3)] tracking-[0.22em] mt-0.5 font-medium">
@@ -167,7 +167,7 @@ export default function Sidebar() {
         <div className="flex items-center gap-3 px-2.5 pt-2 pb-6">
           <Logo size={42} />
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
+            <div data-brand className="text-[15px] font-bold tracking-wide leading-tight text-[var(--ink)]">
               RustMusic
             </div>
             <div className="text-[10px] text-[var(--ink-3)] tracking-[0.22em] mt-0.5">

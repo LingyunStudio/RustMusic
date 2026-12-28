@@ -59,7 +59,7 @@ export function VolumePopover({
 
   return (
     <div
-      data-popup-menu
+      data-popup-menu data-surface="player"
       className={`absolute ${
         isLiquid ? "bottom-[46px]" : "bottom-[44px]"
       } right-0 z-[61] ${
@@ -176,4 +176,3 @@ export function VolumePopover({
       </div>
   );
 }
-

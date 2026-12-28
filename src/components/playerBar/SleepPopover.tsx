@@ -59,7 +59,7 @@ export function SleepPopover({
 
   return (
     <div
-      data-popup-menu
+      data-popup-menu data-surface="player"
       className={`absolute ${
         isLiquid ? "bottom-[46px] min-w-[200px] p-2" : "bottom-[44px] min-w-[196px] p-1.5"
       } right-0 z-[61] rounded-2xl flex flex-col glass-strong anim-menu`}
@@ -150,4 +150,3 @@ export function SleepPopover({
       </div>
   );
 }
-

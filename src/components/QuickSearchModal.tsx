@@ -389,6 +389,7 @@ export default function QuickSearchModal({ open, onClose }: QuickSearchModalProp
       }}
     >
       <div
+        data-surface="content"
         className={`w-full max-w-[640px] max-h-[72vh] flex flex-col overflow-hidden shadow-2xl anim-menu ${
           isLiquid
             ? "liquid-card"

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ImagePlus, RefreshCw, X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import Modal from "./Modal";
+import PaletteEditor from "./PaletteEditor";
 import { useI18n } from "../i18n";
 import { scheduleMemoryTrim, useStore } from "../store";
 import { api } from "../api";
@@ -48,6 +49,7 @@ export default function SkinPicker({
   const theme = useStore((s) => s.theme);
   const isLiquid = uiTheme === "liquid";
   const isSkeuo = uiTheme === "skeuo";
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [custom, setCustom] = useState<CustomSkinSettings>(loadCustomSkinSettings);
   const [builtinOpacity, setBuiltinOpacity] = useState<number>(loadSkinOpacity);
   const [builtinText, setBuiltinText] = useState<SkinTextTone>(loadSkinTextTone);
@@ -189,8 +191,17 @@ export default function SkinPicker({
 
   if (!open) return null;
   return (
-    <Modal open={open} onClose={onClose} title={tr("皮肤", "Skins")} width={720}>
-      <div className="skin-picker-fixed">
+    <Modal open={open} onClose={onClose} title={tr("皮肤", "Skins")} width={720} fixedPalette>
+      <div className="skin-picker-body">
+        <div className="skin-tabs">
+          <button type="button" aria-pressed={!paletteOpen} onClick={() => setPaletteOpen(false)}>
+            {tr("壁纸", "Wallpaper")}
+          </button>
+          <button type="button" aria-pressed={paletteOpen} onClick={() => setPaletteOpen(true)}>
+            {tr("配色", "Colors")}
+          </button>
+        </div>
+        {paletteOpen ? <PaletteEditor /> : <>
       <div className="grid grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto p-0.5 pr-1">
         {card(
           DEFAULT_SKIN,
@@ -494,6 +505,7 @@ export default function SkinPicker({
           )}
         </div>
       )}
+        </>}
       </div>
     </Modal>
   );

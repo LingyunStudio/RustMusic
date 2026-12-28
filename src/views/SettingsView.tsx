@@ -39,7 +39,7 @@ export default function SettingsView() {
       .catch(() => {});
   }, []);
 
-  const sectionClass = `anim-row ${
+  const sectionClass = `settings-surface anim-row ${
     isLiquid
       ? "liquid-panel !rounded-2xl"
       : isSheep

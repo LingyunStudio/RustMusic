@@ -18,6 +18,7 @@ export default function ToastContainer() {
       {(mini ? toasts.slice(-1) : toasts).map((t) => (
         <div
           key={t.id}
+          data-surface="content"
           onClick={() => dismiss(t.id)}
           className={
             isLiquid
