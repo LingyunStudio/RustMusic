@@ -53,7 +53,7 @@ html[data-ui="sheep"][data-theme="light"] {
   flex-direction: column;
   user-select: none;
   position: relative;
-  padding: 4px;
+  padding: 1px;
 }
 
 /* 悬停桌面歌词窗口时浮现高对比度深色半透明圆角框与柔和阴影：
@@ -95,8 +95,8 @@ html[data-ui="sheep"][data-theme="light"] {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  padding: 4px 12px 10px;
+  justify-content: center;
+  padding: 38px 8px 2px;
   pointer-events: none;
 }
 
@@ -111,11 +111,13 @@ html[data-ui="sheep"][data-theme="light"] {
 }
 
 .dl-controls {
-  margin-bottom: 8px;
+  position: absolute;
+  bottom: calc(100% + 2px);
+  color: #fff;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 4px 8px;
+  padding: 2px 5px;
   border-radius: 16px;
   pointer-events: auto;
   z-index: 10;
@@ -124,6 +126,7 @@ html[data-ui="sheep"][data-theme="light"] {
 }
 
 .dl-btn {
+  color: inherit;
   border: none;
   background: transparent;
   cursor: pointer;
@@ -162,8 +165,9 @@ html[data-ui="sheep"][data-theme="light"] {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 10px 20px;
+  gap: 2px;
+  padding: 0 4px;
+  text-shadow: 0 1px 3px #0009;
   border-radius: 16px;
   pointer-events: none;
   max-width: 100%;
@@ -178,7 +182,7 @@ html[data-ui="sheep"][data-theme="light"] {
 
 .dl-line-text {
   white-space: nowrap;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1.25;
 }
@@ -189,6 +193,8 @@ html[data-ui="sheep"][data-theme="light"] {
 }
 
 .dl-sub-line {
+  text-overflow: ellipsis;
+  line-height: 1.2;
   white-space: nowrap;
   max-width: 100%;
   overflow: hidden;
@@ -198,8 +204,8 @@ html[data-ui="sheep"][data-theme="light"] {
   position: absolute;
   right: 6px;
   bottom: 6px;
-  width: 24px;
-  height: 24px;
+  width: 17px;
+  height: 17px;
   border-radius: 8px;
   cursor: nwse-resize;
   z-index: 12;

@@ -3,7 +3,6 @@ import { api } from "../api";
 import { loadDesktopLyricsColors, type DesktopLyricsColors } from "../theme";
 import type { Store } from "./contract";
 import { syncMenubarLyrics } from "./menubar";
-import { syncTaskbarLyrics } from "./taskbar";
 
 /** 结构深度比较（挂起恢复/定时刷新用）：替代 JSON.stringify，零大字符串分配，遇首个差异立刻短路返回 */
 export function jsonEq(a: unknown, b: unknown): boolean {
@@ -53,7 +52,6 @@ export async function pushDesktopLyrics(
   > & { dlyricsColors?: DesktopLyricsColors; lyricsShowTrans?: boolean }
 ) {
   syncMenubarLyrics(s);
-  syncTaskbarLyrics(s);
   try {
     const lines = s.lyrics?.lines ?? null;
     const synced = s.lyrics?.synced ?? false;

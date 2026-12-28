@@ -1,32 +1,12 @@
-//! 任务栏歌词（Windows 10/11）：在任务栏托盘折叠图标左侧显示当前歌词行。
-//!
-//! 原理：`Shell_TrayWnd`（主屏任务栏）与 `Shell_SecondaryTrayWnd`（副屏任务栏，
-//! 每个副显示器一个）的窗口层级稳定存在。主屏任务栏含 `TrayNotifyWnd`
-//! （托盘/折叠箭头区）；副屏没有托盘区窗口，且新版 Win11 副屏右缘有镜像的
-//! 系统时钟——副屏歌词改为紧跟应用图标区（`WorkerW`）右侧。
-//! 把一个鼠标穿透的 32bpp ARGB 图层窗口以 WS_POPUP + SetParent 嵌入任务栏
-//!（跨进程不允许直接 CreateWindowEx(WS_CHILD)，TrafficMonitor 同款做法）。
-//! 托盘图标增减会改变托盘区宽度，200ms 定时器重读位置自动跟随——
-//! 任务栏自动隐藏/全屏应用覆盖时随父窗口一起消失，无需额外处理。
-//! 支持选择显示器：全部（默认）/ 指定显示器（按显示器设备名匹配）。
-//!
-//! 文字渲染走 DirectWrite + Direct2D（软件 DC 目标画进 32bpp DIB），
-//! 与系统任务栏原生文字同源：伽马校正的字形抗锯齿、精确的字体选择
-//!（GDI 路径在此场景下笔画发虚，已弃用）。超宽歌词按像素宽度二分截断
-//! 并追加省略号。
-//!
-//! 数据流与菜单栏歌词（Linux）共用前端管线：状态帧 → 行变化才 IPC
-//! → 本模块 PostMessage 唤醒渲染线程。歌词窗口常驻本进程，应用退出即销毁，
-//! 因此没有 Linux 文件方案的 staleness/心跳问题。
-//!
-//! 线程模型：全部 Win32 操作都在专属线程（消息循环线程）执行，命令线程只
-//! 更新共享状态后 PostMessage 唤醒。控制枢纽是一个 HWND_MESSAGE 消息窗口，
-//! 歌词窗口按需延迟创建/销毁（开启但未播放时不占用任务栏）。
+//! Windows media surfaces. A single playback sample drives the Explorer
+//! overlay and taskbar thumbnail, even when the WebView is suspended.
+//! The overlay owns its own message loop. The DWM subclass stays on the UI thread.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
+use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::MonitorFromWindow;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -35,25 +15,32 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, FindWindowW,
     GetAncestor, GetMessageW, GetWindowRect, IsWindow, KillTimer, PostMessageW, RegisterClassExW,
     SetParent, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow,
-    CS_HREDRAW, CS_VREDRAW, GA_PARENT, HWND_MESSAGE, HWND_TOP, MSG,
-    SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
-    SW_SHOWNOACTIVATE, ULW_ALPHA, WINDOW_EX_STYLE, WINDOW_STYLE, WM_DESTROY, WM_TIMER, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT, WS_POPUP,
+    CS_HREDRAW, CS_VREDRAW, GA_PARENT, HWND_MESSAGE, HWND_TOP, MSG, SET_WINDOW_POS_FLAGS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_DESTROY, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_POPUP,
 };
-use windows::core::{w, Interface, PCWSTR};
 
-
+mod cues;
 mod displays;
+mod input;
+pub(crate) mod peek;
 mod render;
+mod transport;
 mod zone;
-pub use displays::{DisplayInfo, list_displays};
 use displays::monitor_device_of;
+pub use displays::{list_displays, DisplayInfo};
 
-/// 共享状态（命令线程写、渲染线程读）
+use transport::{Mode, Playback};
+
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+static CUES: std::sync::LazyLock<Mutex<cues::Cues>> = std::sync::LazyLock::new(Default::default);
+
+#[derive(Clone)]
 struct Shared {
     /// 功能开关；关闭时销毁全部歌词窗口
     enabled: bool,
-    /// 当前歌词行（空 = 前奏/间奏/无曲目 → 隐藏）
+    playback: Playback,
+    fill: Option<u16>,
     text: String,
     /// 用户自选颜色（"#rrggbb[aa]"；None/非法 = 默认色随任务栏深浅）
     color: Option<String>,
@@ -63,6 +50,14 @@ struct Shared {
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
     enabled: false,
+    playback: Playback {
+        mode: Mode::Linear,
+        playing: false,
+        locked: false,
+        desktop: false,
+        lang: crate::i18n::Lang::Zh,
+    },
+    fill: None,
     text: String::new(),
     color: None,
     display: String::new(),
@@ -81,117 +76,149 @@ const CTL_CLASS: PCWSTR = w!("RustMusic_TaskbarLyricCtl");
 /// 已嵌入的歌词窗口（tray hwnd → lyric hwnd），渲染线程私有
 static LYRIC_WINDOWS: Mutex<Vec<(isize, isize)>> = Mutex::new(Vec::new());
 
-/// 同步歌词行（毫秒, 文本）：前端在歌词加载/切歌时整包推送。
-/// WebView 挂起期间前端停摆（托盘挂起回收渲染内存），行推进改由
-/// monitor 线程按引擎播放位置驱动（auto_tick），不依赖前端逐行推送
-static AUTO_LINES: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
-
-/// 前端推送的同步歌词行
-#[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TaskbarLine {
-    pub time_ms: u64,
-    pub text: String,
-}
-
-static SPAWNED: AtomicBool = AtomicBool::new(false);
-static ENABLED_FLAG: AtomicBool = AtomicBool::new(false);
 static TIMER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static SWITCH: Mutex<()> = Mutex::new(());
+static FIRST_PAINT: Mutex<Option<std::sync::mpsc::Sender<()>>> = Mutex::new(None);
 
-/// 无锁读取当前是否开启任务栏歌词（供 monitor 循环快速跳过字符串分配）
-pub fn is_enabled() -> bool {
-    ENABLED_FLAG.load(Ordering::Relaxed)
-}
-
-/// 启动渲染线程（进程生命周期一次；setup 阶段调用，重复调用为无操作）
-pub fn spawn() {
-    if SPAWNED.swap(true, Ordering::SeqCst) {
+pub fn spawn(handle: tauri::AppHandle) {
+    if APP.set(handle).is_err() {
         return;
     }
-    std::thread::Builder::new()
+    if let Err(e) = std::thread::Builder::new()
         .name("taskbar-lyric".into())
         .spawn(run)
-        .expect("taskbar-lyric 线程启动失败");
+    {
+        eprintln!("[taskbar] {e}");
+    }
 }
 
-/// 命令线程入口：更新开关并唤醒渲染线程
-pub fn set_enabled(on: bool) {
-    ENABLED_FLAG.store(on, Ordering::Relaxed);
+// Switching from a visible desktop lyric is transactional. Do not close it
+// until Explorer has accepted at least one frame on the requested display.
+pub fn enable(on: bool, confirm: bool) -> Result<(), String> {
+    let _serial = SWITCH.lock();
+    let previous = SHARED.lock().enabled;
+    let (tx, rx) = std::sync::mpsc::channel();
+    if on && confirm {
+        *FIRST_PAINT.lock() = Some(tx);
+    }
     SHARED.lock().enabled = on;
     wake_render();
+    if on && confirm && rx.recv_timeout(std::time::Duration::from_secs(3)).is_err() {
+        FIRST_PAINT.lock().take();
+        SHARED.lock().enabled = previous;
+        wake_render();
+        return Err(crate::i18n::pick(
+            "任务栏暂时没有可用位置，已保留悬浮歌词",
+            "No space on the taskbar. Desktop lyrics remain open.",
+        )
+        .into());
+    }
+    Ok(())
 }
 
-/// 命令线程入口：更新当前行并唤醒渲染线程
-pub fn push_line(text: String, color: Option<String>) {
-    {
-        let mut s = SHARED.lock();
-        s.text = text;
-        s.color = color;
-    }
+pub fn transport(name: &str) {
+    SHARED.lock().playback.mode = match name {
+        "one" => Mode::One,
+        "all" => Mode::All,
+        "shuffle" => Mode::Shuffle,
+        _ => Mode::Linear,
+    };
     wake_render();
 }
-
-/// 命令线程入口：更新显示器选择（"all" 或显示器设备名）
 pub fn set_display(display: String) {
     SHARED.lock().display = display;
     wake_render();
 }
-
-/// 前端整包推送同步歌词行（歌词加载/切歌时一次；空 = 无同步歌词，
-/// 用 ♪ 标题回落）。行推进由 monitor 线程 auto_tick 驱动
-pub fn set_lines(mut lines: Vec<(u64, String)>) {
-    lines.sort_by_key(|l| l.0);
-    *AUTO_LINES.lock() = lines;
-}
-
-/// 前端改色（设置页取色时）；当前行文本由 auto_tick / 既有推送保持
 pub fn set_color(color: Option<String>) {
     SHARED.lock().color = color;
     wake_render();
 }
+pub fn ingest(patch: &serde_json::Value) {
+    CUES.lock().update(patch);
+}
 
-/// monitor 线程每帧调用：按引擎播放位置推进当前行。
-/// fallback = 无同步歌词时的延迟生成闭包（♪ 标题），仅在无同步歌词时才调用，避免 120ms 周期无谓分配
-pub fn auto_tick<F>(pos_ms: u64, fallback: F)
-where
-    F: FnOnce() -> Option<String>,
-{
-    let text = {
-        let lines = AUTO_LINES.lock();
-        if lines.is_empty() {
-            None
-        } else {
-            // 当前行二分：最后一个 timeMs <= pos（前奏/间奏为空 → 隐藏）
-            let mut lo = 0usize;
-            let mut hi = lines.len();
-            let mut idx: Option<usize> = None;
-            while lo < hi {
-                let mid = (lo + hi) / 2;
-                if lines[mid].0 <= pos_ms {
-                    idx = Some(mid);
-                    lo = mid + 1;
-                } else {
-                    hi = mid;
-                }
+pub fn tick(
+    track: Option<&crate::engine::TrackInfo>,
+    pos: u64,
+    duration: u64,
+    playing: bool,
+    desktop: bool,
+    locked: bool,
+) {
+    let cues = CUES.lock();
+    let (line, fill) = track
+        .map(|t| cues.at(&t.title, &t.artist, pos, duration))
+        .unwrap_or_default();
+    let mut shared = SHARED.lock();
+    let playback = Playback {
+        mode: shared.playback.mode,
+        playing,
+        desktop,
+        locked,
+        lang: crate::i18n::current_lang(),
+    };
+    let text = if line.is_empty() {
+        track.map(|t| t.title.as_str()).unwrap_or("")
+    } else {
+        line
+    };
+    let repaint = shared.enabled
+        && (shared.text != text || shared.fill != fill || shared.playback != playback);
+    if shared.text != text {
+        text.clone_into(&mut shared.text);
+    }
+    shared.playback = playback;
+    shared.fill = fill;
+    drop(shared);
+    if repaint {
+        wake_render();
+    }
+    peek::update(track, line, playback);
+}
+
+// Explorer may raise its own topmost window after Start or the tray opens.
+// Check only actual intersections and never take focus away from the user.
+pub fn check_overlap(win: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let Ok(handle) = win.hwnd() else { return };
+    let hwnd = HWND(handle.0);
+    unsafe {
+        if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+            return;
+        }
+        let mut area = RECT::default();
+        if GetWindowRect(hwnd, &mut area).is_err() {
+            return;
+        }
+        for tray in enum_taskbars() {
+            let mut bar = RECT::default();
+            if GetWindowRect(tray, &mut bar).is_err() {
+                continue;
             }
-            Some(match idx {
-                Some(i) => lines[i].1.clone(),
-                None => String::new(),
-            })
+            let (l, r) = (area.left.max(bar.left), area.right.min(bar.right));
+            let (t, b) = (area.top.max(bar.top), area.bottom.min(bar.bottom));
+            if l >= r || t >= b {
+                continue;
+            }
+            let top = WindowFromPoint(POINT {
+                x: (l + r) / 2,
+                y: (t + b) / 2,
+            });
+            if GetAncestor(top, GA_ROOT) == tray {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
+                );
+                break;
+            }
         }
     }
-    .unwrap_or_else(|| {
-        fallback()
-            .filter(|t| !t.is_empty())
-            .unwrap_or_default()
-    });
-    let mut s = SHARED.lock();
-    if !s.enabled || s.text == text {
-        return;
-    }
-    s.text = text;
-    drop(s);
-    wake_render();
 }
 
 fn wake_render() {
@@ -248,13 +275,13 @@ fn run() {
             }
         };
         CTL_HWND.store(ctl.0 as isize, Ordering::Release);
-        // 锚定定时器按需启停：仅当用户开启任务栏歌词后才在 apply_state 内启动 200ms SetTimer，
+        // 锚定定时器按需启停：仅当用户开启任务栏歌词后才在 apply_state 内启动 600ms SetTimer，
         // 未启用时零周期唤醒，降低空闲后台 CPU/功耗。
 
         // 歌词窗口类（实际嵌入任务栏的显示窗口）
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
+            style: CS_HREDRAW | CS_VREDRAW | windows::Win32::UI::WindowsAndMessaging::CS_DBLCLKS,
             lpfnWndProc: Some(lyric_wnd_proc),
             hInstance: hinstance,
             lpszClassName: LYRIC_CLASS,
@@ -273,7 +300,6 @@ fn run() {
         }
     }
 }
-
 
 unsafe extern "system" fn ctl_wnd_proc(
     hwnd: HWND,
@@ -306,23 +332,15 @@ unsafe extern "system" fn lyric_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    DefWindowProcW(hwnd, msg, wparam, lparam)
+    input::message(hwnd, msg, wparam, lparam)
+        .unwrap_or_else(|| DefWindowProcW(hwnd, msg, wparam, lparam))
 }
 
 /// 按共享状态创建/隐藏/渲染全部歌词窗口（渲染线程内执行）。
 /// WM_TIMER 与 WM_APP_RENDER 共用，幂等无变更时开销极小
 unsafe fn apply_state() {
-    let (enabled, text, color, display) = {
-        let s = SHARED.lock();
-        (
-            s.enabled,
-            s.text.clone(),
-            s.color.clone(),
-            s.display.clone(),
-        )
-    };
-
-    if !enabled {
+    let state = SHARED.lock().clone();
+    if !state.enabled {
         let h = CTL_HWND.load(Ordering::Acquire);
         if h != 0 && TIMER_ACTIVE.swap(false, Ordering::SeqCst) {
             let _ = KillTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR);
@@ -335,27 +353,16 @@ unsafe fn apply_state() {
         // 锚定心跳 600ms：歌词换行由 WM_APP_RENDER 0ms 即时驱动，定时器仅兜底托盘图标增减/资源管理器重启
         let _ = SetTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR, 600, None);
     }
-    if text.is_empty() {
-        // 前奏/间奏/无曲目：隐藏（窗口保留，切回歌词无需重建）
-        hide_all();
-        return;
-    }
-
-    let colorref = render::resolve_color(color.as_deref());
-    let taskbars = match_taskbars(&display);
+    let taskbars = match_taskbars(&state.display);
     prune_windows(&taskbars);
     for tray in taskbars {
         let Some(hwnd) = ensure_lyric_window(tray) else {
             continue;
         };
-        render::render_line(hwnd, tray, &text, colorref);
-    }
-}
-
-fn hide_all() {
-    for (_, lyric) in LYRIC_WINDOWS.lock().iter() {
-        unsafe {
-            let _ = ShowWindow(HWND(*lyric as *mut _), SW_HIDE);
+        if render::render_line(hwnd, tray, &state) {
+            if let Some(notify) = FIRST_PAINT.lock().take() {
+                let _ = notify.send(());
+            }
         }
     }
 }
@@ -437,7 +444,7 @@ unsafe fn ensure_lyric_window(tray: HWND) -> Option<HWND> {
     }
     let hinstance = GetModuleHandleW(None).ok()?.into();
     let hwnd = CreateWindowExW(
-        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        WS_EX_LAYERED | WS_EX_NOACTIVATE,
         LYRIC_CLASS,
         w!("RustMusic 任务栏歌词"),
         WS_POPUP,
@@ -466,4 +473,67 @@ unsafe fn find_tray_notify(tray: HWND) -> Option<HWND> {
     FindWindowExW(Some(tray), None, w!("TrayNotifyWnd"), None)
         .ok()
         .filter(|t| IsWindow(Some(*t)).as_bool())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{thread, time::Duration};
+    use windows::Win32::Foundation::RECT;
+
+    #[test]
+    #[ignore = "briefly draws a test line in an interactive Explorer session"]
+    fn explorer_paints_inside_taskbar_and_detaches() {
+        let worker = thread::spawn(run);
+        {
+            let mut s = SHARED.lock();
+            s.text = "RustMusic".into();
+            s.fill = Some(500);
+        }
+        let first = enable(true, true);
+        thread::sleep(Duration::from_millis(200));
+        let mut visible = 0;
+        let mut outside = false;
+        unsafe {
+            for &(tray, lyric) in LYRIC_WINDOWS.lock().iter() {
+                let hwnd = HWND(lyric as *mut _);
+                if !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(hwnd).as_bool() {
+                    continue;
+                }
+                let (mut parent, mut child) = (RECT::default(), RECT::default());
+                if GetWindowRect(HWND(tray as *mut _), &mut parent).is_ok()
+                    && GetWindowRect(hwnd, &mut child).is_ok()
+                {
+                    visible += 1;
+                    outside |= child.left < parent.left
+                        || child.top < parent.top
+                        || child.right > parent.right
+                        || child.bottom > parent.bottom;
+                }
+            }
+        }
+        enable(false, false).unwrap();
+        for _ in 0..50 {
+            if LYRIC_WINDOWS.lock().is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let h = CTL_HWND.load(Ordering::Acquire);
+        if h != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(h as *mut _)),
+                    windows::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+        worker.join().unwrap();
+        first.unwrap();
+        eprintln!("{visible} taskbars painted");
+        assert!(visible > 0 && !outside);
+        assert!(LYRIC_WINDOWS.lock().is_empty());
+    }
 }

@@ -19,6 +19,7 @@ const hooks = registerHooks({
 const { applyPlayState } = await import("../src/store/ui/playStateSync.ts");
 const { createQueueActions } = await import("../src/store/player/queueActions.ts");
 const session = await import("../src/store/playSession.ts");
+const { createAudioActions } = await import("../src/store/player/audioActions.ts");
 hooks.deregister();
 
 function fixture() {
@@ -105,4 +106,44 @@ test("1500 首队列进度更新只写小记录，切歌和跨窗口后仍能恢
   } finally {
     delete globalThis.localStorage;
   }
+});
+
+test("系统模式键循环切换并保留当前曲目，单曲循环优先于随机", () => {
+  const { get, set } = fixture();
+  const { applyMediaControl } = createAudioActions(set, get);
+  assert.equal(session.transportMode({ repeat: "one", shuffle: true }), "one");
+  const queue = get().queue;
+  for (const mode of ["all", "one", "shuffle", "off"]) {
+    applyMediaControl("cycle_transport");
+    assert.equal(session.transportMode(get()), mode);
+    assert.equal(get().queue, queue);
+    assert.equal(get().qIndex, 1);
+    assert.deepEqual(get().history, [0]);
+    if (get().shuffle) {
+      assert.equal(get().shuffleOrder[0], 1);
+      assert.deepEqual([...get().shuffleOrder].sort(), [0, 1, 2, 3]);
+    } else assert.deepEqual(get().shuffleOrder, []);
+  }
+});
+
+test("任务栏无空间或桌面打开失败时保留原来的歌词窗口", async () => {
+  const { get, set } = fixture();
+  const { applyMediaControl } = createAudioActions(set, get);
+  let closed = 0;
+  const calls = [];
+  set({
+    taskbarLyricsOn: true, desktopLyricsOn: false,
+    setTaskbarLyrics: async (...args) => { calls.push(args); return false; },
+    openDesktopLyrics: async () => {},
+    closeDesktopLyrics: async () => { closed++; },
+  });
+  applyMediaControl("dock_lyrics");
+  applyMediaControl("float_lyrics");
+  await Promise.resolve();
+  assert.deepEqual(calls, [[true, true]]);
+  assert.equal(closed, 0);
+  set({ setTaskbarLyrics: async () => true });
+  applyMediaControl("dock_lyrics");
+  await Promise.resolve();
+  assert.equal(closed, 1);
 });

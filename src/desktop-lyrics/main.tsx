@@ -2,12 +2,13 @@
  * 桌面歌词窗口入口（独立 HTML：desktop-lyrics.html）
  *
  * 形态：背景全透明（桌面只见文字）；鼠标移入时浮现半透明玻璃底 + 播放控制；
- * 全窗皆为拖拽热区（含歌词上方空白），右下角缩放；字号随窗口宽度等比缩放。
+ * 全窗皆为拖拽热区（含歌词上方空白），右下角缩放；字号适配窗口宽高及歌词长度。
  * 暂停时进度冻结（不做外推），卡拉OK 染色停在原地。
  * 数据链路：主窗口 store emit "dlyrics://push"（250ms/帧 + 歌词加载完成）。
  * 播放控制：emit "media://control"（主窗口 store 处理，与托盘一致）。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LockOpen, PanelBottom, Pause, Pin, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import type { LyricLine } from "../types";
 import { estimateLyricWidth, findActiveLyricIndex, lyricLineProgress } from "../utils";
@@ -15,6 +16,7 @@ import { initI18n, useI18n } from "../i18n";
 import { initTheme } from "../theme";
 import { PLATFORM } from "../platform";
 import "./desktop-lyrics.css";
+import { lyricLayout } from "./layout";
 
 initI18n();
 initTheme();
@@ -101,7 +103,7 @@ function DesktopLyrics() {
   // 启动 effect 里查询真实值并回写 localStorage
   const [alwaysTop, setAlwaysTop] = useState(true);
   // 窗口内尺寸（缩放时字号等比跟随：以宽度 800 为基准）
-  const [winW, setWinW] = useState(800);
+  const [viewport, setViewport] = useState(() => ({ width: innerWidth, height: innerHeight }));
   const [activeIdx, setActiveIdx] = useState(-1);
   const posRef = useRef(0);
   const posAtRef = useRef(performance.now());
@@ -255,31 +257,11 @@ function DesktopLyrics() {
   }, []);
 
   // 窗口尺寸监听（缩放 → 字号基准）。初始尺寸主动查一次：位置记忆恢复的
-  // 窗口宽度未必是 800，等不到第一次 resize 事件的话字号基准会一直错
+  // CSS 像素与 DOM 排版同坐标，跨屏缩放时无需重复换算 DPI。
   useEffect(() => {
-    let disposed = false;
-    let un: (() => void) | undefined;
-    import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-      if (disposed) return;
-      const w = getCurrentWindow();
-      try {
-        const factor = await w.scaleFactor();
-        const size = await w.innerSize();
-        if (!disposed) setWinW(size.width / factor);
-      } catch {
-        /* 查询失败保持默认基准，resize 后自然纠正 */
-      }
-      return w.onResized(({ payload }) => {
-        setWinW(payload.width / (window.devicePixelRatio || 1));
-      });
-    }).then((u) => {
-      if (disposed) u?.();
-      else un = u as unknown as (() => void) | undefined;
-    });
-    return () => {
-      disposed = true;
-      un?.();
-    };
+    const resize = () => setViewport({ width: innerWidth, height: innerHeight });
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
   }, []);
 
   // hover 判定：mouseenter/mouseleave/mousemove 事件（跟随真实光标）+
@@ -426,17 +408,11 @@ function DesktopLyrics() {
       : null;
 
   // 字号随窗口宽度等比缩放（800 为基准）；超宽行再按视觉宽度折减——
-  // 塞不下的行硬裁会切掉半句词，宁可缩小完整显示
-  const scale = Math.max(0.6, Math.min(2, winW / 800));
-  const lineUnits = useMemo(
-    () => (active ? estimateLyricWidth(active.text) : 0),
-    [active?.text]
-  );
-  // 一个"半角字宽"约 0.55*fontSize：窗口能容纳的视觉宽度单位数
-  const maxUnits = Math.max(14, (winW - 48) / (34 * scale * 0.55));
-  const fitScale = lineUnits > maxUnits ? Math.max(0.5, maxUnits / lineUnits) : 1;
-  const mainFont = Math.round(34 * scale * fitScale);
-  const nextFont = Math.round(15 * scale);
+  // 长句按可用宽度缩小，过矮时优先保留当前行
+  const layout = lyricLayout(viewport.width, viewport.height);
+  const sub = data.showTrans !== false && active?.trans ? active.trans : next?.text;
+  const mainFont = layout.primary(estimateLyricWidth(active?.text ?? ""));
+  const nextFont = layout.secondary(estimateLyricWidth(sub ?? ""));
   // 三色（设置页可改，随 push 载荷实时更新）
   const colors = { ...DEFAULT_COLORS, ...(data.colors ?? {}) };
 
@@ -529,7 +505,7 @@ function DesktopLyrics() {
             onClick={() => mediaControl("prev")}
             title={tr("上一首", "Previous")}
           >
-            ⏮
+            <SkipBack size={16} />
           </button>
           <button
             className="dl-btn dl-btn-lg"
@@ -537,7 +513,7 @@ function DesktopLyrics() {
             onClick={() => mediaControl("toggle")}
             title={data.playing ? tr("暂停", "Pause") : tr("播放", "Play")}
           >
-            {data.playing ? "⏸" : "▶"}
+            {data.playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
           </button>
           <button
             className="dl-btn dl-btn-lg"
@@ -545,9 +521,15 @@ function DesktopLyrics() {
             onClick={() => mediaControl("next")}
             title={tr("下一首", "Next")}
           >
-            ⏭
+            <SkipForward size={16} />
           </button>
           <span className="dl-sep" />
+          {PLATFORM === "windows" && (
+            <button className="dl-btn dl-btn-sm" onClick={() => mediaControl("dock_lyrics")}
+              title={tr("切换到任务栏歌词", "Move lyrics to taskbar")}>
+              <PanelBottom size={16} />
+            </button>
+          )}
           <button
             className="dl-btn dl-btn-sm"
             style={{ color: "rgba(255,255,255,0.88)" }}
@@ -557,7 +539,7 @@ function DesktopLyrics() {
               "Lock: click-through lyrics window (hides controls); press L in main window or unlock from tray menu"
             )}
           >
-            🔓
+            <LockOpen size={15} />
           </button>
           <button
             className="dl-btn dl-btn-sm"
@@ -573,7 +555,7 @@ function DesktopLyrics() {
                 : tr("置顶（点击后窗口总在最前）", "Pin always on top")
             }
           >
-            📌
+            <Pin size={15} />
           </button>
           <button
             className="dl-btn dl-btn-sm"
@@ -581,7 +563,7 @@ function DesktopLyrics() {
             onClick={close}
             title={tr("关闭", "Close")}
           >
-            ✕
+            <X size={16} />
           </button>
           </div>
         )}
@@ -618,35 +600,17 @@ function DesktopLyrics() {
               </div>
             </div>
             {/* 副行：有翻译优先显示翻译（三行同屏会超高被裁，翻译比预览下一句更有用） */}
-            {data.showTrans !== false && active.trans ? (
-              <div
-                className="dl-sub-line"
-                style={{
-                  fontSize: nextFont,
-                  color: colors.next,
-                  textShadow: "0 1px 2px rgba(0,0,0,0.35)",
-                }}
-              >
-                {active.trans}
+            {layout.showSecond && sub && (
+              <div className="dl-sub-line" style={{ fontSize: nextFont, color: colors.next }}>
+                {sub}
               </div>
-            ) : next ? (
-              <div
-                className="dl-sub-line"
-                style={{
-                  fontSize: nextFont,
-                  color: colors.next,
-                  textShadow: "0 1px 2px rgba(0,0,0,0.35)",
-                }}
-              >
-                {next.text}
-              </div>
-            ) : null}
+            )}
           </>
         ) : headerText ? (
           <div
             className="dl-sub-line"
             style={{
-              fontSize: Math.round(26 * scale),
+              fontSize: layout.title,
               fontWeight: 700,
               color: "rgba(255,255,255,0.85)",
               textShadow: "0 1px 2px rgba(0,0,0,0.38)",
@@ -658,7 +622,7 @@ function DesktopLyrics() {
           <div
             className="dl-sub-line"
             style={{
-              fontSize: Math.round(26 * scale),
+              fontSize: layout.title,
               fontWeight: 700,
               color: "rgba(255,255,255,0.85)",
               textShadow: "0 1px 2px rgba(0,0,0,0.38)",

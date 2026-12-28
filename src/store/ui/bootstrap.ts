@@ -7,7 +7,8 @@ import { loadAccent, loadTheme, loadUiTheme } from "../../theme";
 import type { PlayState, ScanState } from "../../types";
 import type { Store } from "../contract";
 import { initMenubarLyrics } from "../menubar";
-import { persistPlaySession } from "../playSession";
+import { PLATFORM } from "../../platform";
+import { persistPlaySession, transportMode } from "../playSession";
 import { trimPlaylistEntries } from "../playlistCache";
 import { initTaskbarLyrics } from "../taskbar";
 import { pushDesktopLyrics, resetDesktopLyricsFrame } from "../util";
@@ -42,7 +43,14 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
   if (initPromise) return initPromise;
   initPromise = (async () => {
     if (initMenubarLyrics()) set({ menubarLyricsOn: true });
-    if (initTaskbarLyrics()) set({ taskbarLyricsOn: true });
+    if (PLATFORM === "windows") {
+      if (initTaskbarLyrics()) set({ taskbarLyricsOn: true });
+      const publish = (s: Store) => void api.taskbarTransport(transportMode(s)).catch(() => {});
+      publish(get());
+      unbinds.push(store.subscribe((s, prev) => {
+        if (transportMode(s) !== transportMode(prev)) publish(s);
+      }));
+    }
     if (localStorage.getItem("rustmusic.miniPlayer") === "1") {
       get().setMiniPlayer(true);
     }

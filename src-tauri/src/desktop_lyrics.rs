@@ -43,7 +43,7 @@ fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
         pos.x,
         pos.y,
         size.width as f64 / scale,
-        ((size.height as f64 / scale) - CTRL_STRIP).max(70.0)
+        ((size.height as f64 / scale) - CTRL_STRIP).max(32.0)
     ))
 }
 
@@ -138,7 +138,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             format!("desktop-lyrics.html{suffix}")
         }
     };
-    let (w, h) = (800.0f64, 110.0f64);
+    let (w, h) = (760.0f64, 78.0f64);
     let default_pos = || {
         app.primary_monitor()
             .ok()
@@ -176,7 +176,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             .collect::<Result<_, _>>()
             .ok()?;
         (p.len() == 4 && p.iter().all(|n| n.is_finite()))
-            .then_some((p[0], p[1], p[2].max(320.0), p[3].max(70.0), is_v2))
+            .then(|| (p[0], p[1], p[2].max(256.0), p[3].max(32.0), is_v2))
     });
     // 在建窗前校验目标物理矩形是否落在任一在线显示器内，避免 Linux/macOS 在未 show 前读取
     // 异步/未初始化的 outer_position/outer_size 误判越界并重置为居中。
@@ -239,7 +239,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             .skip_taskbar(true)
             .resizable(true)
             .maximizable(false)
-            .min_inner_size(360.0, 150.0)
+            .min_inner_size(256.0, 72.0)
             .focused(false)
             .shadow(false);
 
@@ -345,6 +345,8 @@ pub(crate) fn is_open(app: &AppHandle) -> bool {
 pub(crate) fn set_state(app: &AppHandle, state: &AppState, payload: serde_json::Value) {
     let merged = {
         let mut guard = state.dlyrics_state.lock();
+        #[cfg(windows)]
+        crate::taskbar_lyric::ingest(&payload);
         if let (Some(dst), Some(src)) = (guard.as_object_mut(), payload.as_object()) {
             for (k, v) in src {
                 dst.insert(k.clone(), v.clone());

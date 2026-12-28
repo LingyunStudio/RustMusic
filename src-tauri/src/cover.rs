@@ -285,6 +285,23 @@ fn write_thumbnail(img: &image::DynamicImage, dest: &Path) {
     }
 }
 
+fn cache_stem(url: &str) -> String {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    "v3:".hash(&mut h);
+    cover_cache_key(url.trim()).hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+#[cfg(windows)]
+pub(crate) fn cached_art(root: &std::path::Path, url: &str) -> Option<std::path::PathBuf> {
+    let stem = cache_stem(url);
+    let dir = root.join("cover-cache");
+    [".jpg", ".png", "_s.jpg"]
+        .iter()
+        .map(|suffix| dir.join(format!("{stem}{suffix}")))
+        .find(|p| p.is_file())
+}
+
 /// 拉取远程封面并落盘到 `$cache_root/cover-cache/`（裁剪白边、大图缩至 600px、生成 160px `_s.jpg` 缩略图）。
 pub fn fetch_cover_to_cache(
     cache_root: PathBuf,
@@ -294,11 +311,7 @@ pub fn fetch_cover_to_cache(
     if !resolved_url.starts_with("http://") && !resolved_url.starts_with("https://") {
         return Err(crate::i18n::pick("不支持的封面地址", "Unsupported cover URL").into());
     }
-    let cache_key = cover_cache_key(raw_url.trim());
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    "v3:".hash(&mut h);
-    cache_key.hash(&mut h);
-    let stem = format!("{:016x}", h.finish());
+    let stem = cache_stem(&raw_url);
     let ext = if resolved_url.contains(".png") {
         "png"
     } else {
@@ -381,6 +394,8 @@ pub fn fetch_cover_to_cache(
             return Err(e.to_string());
         }
     }
+    #[cfg(windows)]
+    crate::taskbar_lyric::peek::art_ready(&raw_url);
     maybe_evict_cover_cache(&dir);
     Ok(dest.to_string_lossy().into_owned())
 }

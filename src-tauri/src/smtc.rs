@@ -200,6 +200,11 @@ pub fn clear_cover_cache() {
 }
 
 /// 下载中的封面 URL 集合（去重，防止同一封面起多个下载线程）
+#[cfg(windows)]
+pub(crate) fn cached_art(url: &str) -> Option<std::path::PathBuf> {
+    cover_cache().lock().ok()?.get(&crate::cover::cover_cache_key(url)).cloned()
+}
+
 fn cover_inflight() -> &'static Mutex<HashSet<String>> {
     static S: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(HashSet::new()))
@@ -269,6 +274,8 @@ fn cover_uri(p: &str, app: &AppHandle, refresh: Sender<SmtcMsg>) -> Option<Strin
                 }
                 cache.insert(cache_key.clone(), path);
                 drop(cache);
+                #[cfg(windows)]
+                crate::taskbar_lyric::peek::art_ready(&url);
                 cover_inflight().lock().unwrap().remove(&cache_key);
                 let _ = refresh.send(SmtcMsg::RefreshCover);
             } else {

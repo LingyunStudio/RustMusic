@@ -303,7 +303,7 @@ export interface Store {
   setMenubarLyrics(v: boolean): void;
   /** 任务栏歌词（Windows，托盘折叠图标左侧）：独立于悬浮歌词窗口的显示位 */
   taskbarLyricsOn: boolean;
-  setTaskbarLyrics(v: boolean): void;
+  setTaskbarLyrics(v: boolean, confirm?: boolean): Promise<boolean>;
 
   toggleLike(id: number): void;
   addToQueue(item: QueueItem): void;

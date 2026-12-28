@@ -2,7 +2,7 @@
 import { api } from "../../api";
 import { tr } from "../../i18n";
 import type { Store } from "../contract";
-import { isColdRestoredSession } from "../playSession";
+import { buildShuffleOrder, cycleTransport, isColdRestoredSession, persistPlaySession } from "../playSession";
 import { pushDesktopLyrics } from "../util";
 
 type SetFn = (partial: Partial<Store> | ((s: Store) => Partial<Store>)) => void;
@@ -227,6 +227,27 @@ export function createAudioActions(set: SetFn, get: GetFn): Pick<Store, AudioAct
   applyMediaControl(action, value) {
     const s = get();
     switch (action) {
+      case "cycle_transport": {
+        const next = cycleTransport(s);
+        set({
+          ...next,
+          shuffleOrder: next.shuffle
+            ? (s.shuffle ? s.shuffleOrder : buildShuffleOrder(s.queue.length, s.qIndex))
+            : [],
+        });
+        persistPlaySession(get());
+        break;
+      }
+      case "dock_lyrics":
+        void s.setTaskbarLyrics(true, true).then((ready) => {
+          if (ready && get().taskbarLyricsOn) void get().closeDesktopLyrics();
+        });
+        break;
+      case "float_lyrics":
+        void s.openDesktopLyrics().then(() => {
+          if (get().desktopLyricsOn) void get().setTaskbarLyrics(false);
+        });
+        break;
       case "play":
         if (!s.playing) {
           if (isColdRestoredSession() || (s.queueFinished && s.queue.length)) {

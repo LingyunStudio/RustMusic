@@ -5,6 +5,22 @@ import { tr } from "../i18n";
 import type { CurrentTrack, QueueItem } from "../types";
 import type { Store } from "./contract";
 
+/** 主界面允许独立设置循环和随机，系统控制区只有一个模式键。 */
+type Transport = Pick<Store, "repeat" | "shuffle">;
+
+export function transportMode(s: Transport) {
+  return s.repeat === "one" ? "one" : s.shuffle ? "shuffle" : s.repeat;
+}
+
+export function cycleTransport(s: Transport): Transport {
+  switch (transportMode(s)) {
+    case "off": return { repeat: "all", shuffle: false };
+    case "all": return { repeat: "one", shuffle: false };
+    case "one": return { repeat: "all", shuffle: true };
+    case "shuffle": return { repeat: "off", shuffle: false };
+  }
+}
+
 export const PLAY_SESSION_STORAGE_KEY = "rustmusic.playSession.v1";
 
 /** 冷启动恢复上次播放会话标记：首次点击“播放”时先加载曲目并自动跳转到上次保存的毫秒进度 */

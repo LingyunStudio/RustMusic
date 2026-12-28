@@ -93,26 +93,22 @@ pub async fn menubar_extension_install() -> Result<String, String> {
 // ---------- 任务栏歌词（Windows） ----------
 
 #[tauri::command]
-pub async fn dlyrics_taskbar_line(line: String, color: Option<String>) -> Result<(), String> {
+pub fn taskbar_transport(mode: String) {
     #[cfg(windows)]
-    crate::taskbar_lyric::push_line(line, color);
+    crate::taskbar_lyric::transport(&mode);
     #[cfg(not(windows))]
-    {
-        let _ = (line, color);
-    }
-    Ok(())
+    let _ = mode;
 }
 
 #[tauri::command]
-pub async fn taskbar_lyrics_set_enabled(on: bool) -> Result<(), String> {
+pub async fn taskbar_lyrics_set_enabled(on: bool, confirm: Option<bool>) -> Result<(), String> {
     #[cfg(windows)]
     {
-        crate::taskbar_lyric::set_enabled(on);
-        Ok(())
+        super::blocking(move || crate::taskbar_lyric::enable(on, confirm.unwrap_or(false))).await
     }
     #[cfg(not(windows))]
     {
-        let _ = on;
+        let _ = (on, confirm);
         Err(crate::i18n::pick(
             "任务栏歌词仅支持 Windows",
             "Taskbar lyrics are only supported on Windows",
@@ -154,24 +150,6 @@ pub async fn taskbar_lyrics_set_display(display: String) -> Result<(), String> {
         )
         .into())
     }
-}
-
-#[tauri::command]
-pub async fn dlyrics_taskbar_set_lines(
-    lines: Vec<crate::taskbar_lyric::TaskbarLine>,
-) -> Result<(), String> {
-    #[cfg(windows)]
-    crate::taskbar_lyric::set_lines(
-        lines
-            .into_iter()
-            .map(|l| (l.time_ms, l.text))
-            .collect(),
-    );
-    #[cfg(not(windows))]
-    {
-        let _ = lines;
-    }
-    Ok(())
 }
 
 #[tauri::command]

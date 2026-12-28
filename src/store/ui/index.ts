@@ -23,7 +23,7 @@ import { loadFxPref, saveFxPref } from "../../fx";
 import { tr } from "../../i18n";
 import type { Store } from "../contract";
 import { setMenubarLyricsEnabled, syncMenubarLyrics } from "../menubar";
-import { setTaskbarLyricsEnabled, syncTaskbarLyrics } from "../taskbar";
+import { setTaskbarLyricsEnabled } from "../taskbar";
 import { pushDesktopLyrics, resetDesktopLyricsFrame, scheduleMemoryTrim } from "../util";
 import { runStoreInit } from "./bootstrap";
 
@@ -520,10 +520,15 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
     setMenubarLyricsEnabled(v);
     if (v) syncMenubarLyrics(get());
   },
-  setTaskbarLyrics(v) {
-    set({ taskbarLyricsOn: v });
-    setTaskbarLyricsEnabled(v);
-    if (v) syncTaskbarLyrics(get());
+  async setTaskbarLyrics(v, confirm = false) {
+    try {
+      await setTaskbarLyricsEnabled(v, confirm);
+      set({ taskbarLyricsOn: v });
+      return true;
+    } catch (error) {
+      get().toast(String(error), "error");
+      return false;
+    }
   },
   setLyricsShowTrans(v) {
     set({ lyricsShowTrans: v });

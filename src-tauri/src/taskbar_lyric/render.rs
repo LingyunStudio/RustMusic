@@ -1,10 +1,13 @@
 //! 任务栏歌词：DirectWrite/Direct2D 渲染与托盘锚定定位。
 
+use super::transport::{Key, STRIP};
+use super::*;
+use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
-use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
+use windows::Win32::Graphics::Direct2D::{Common::D2D_RECT_F, D2D1_ANTIALIAS_MODE_ALIASED};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Brush, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
     D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
@@ -20,14 +23,12 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, ScreenToClient,
-    SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    HBITMAP, HDC, HGDIOBJ,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
+    HGDIOBJ,
 };
-use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows_numerics::Vector2;
-use super::zone::secondary_zone_left;
-use super::*;
 
 /// DWrite/D2D 渲染上下文（渲染线程私有；COM 指针不跨线程使用）
 struct RenderCtx {
@@ -82,134 +83,180 @@ unsafe fn init_ctx() -> windows::core::Result<RenderCtx> {
     })
 }
 
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AnchorKind {
-    Vertical { docked_left: bool },
-    Primary { notify_client_x: i32 },
-    Secondary { zone_client_x: i32 },
-}
-
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct RenderedKey {
-    taskbar_w: i32,
-    taskbar_h: i32,
-    anchor: AnchorKind,
-    color: u32,
+    rect: (i32, i32, i32, i32),
+    color: COLORREF,
     text: String,
+    fill: Option<u16>,
+    controls: Option<(Key, Playback)>,
 }
-
-static LAST_RENDERED: std::sync::OnceLock<
-    parking_lot::Mutex<std::collections::HashMap<isize, RenderedKey>>,
-> = std::sync::OnceLock::new();
-
-fn last_rendered() -> &'static parking_lot::Mutex<std::collections::HashMap<isize, RenderedKey>> {
-    LAST_RENDERED.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()))
-}
-
-/// 销毁歌词窗口时同步移除脏检查缓存项，防止 HWND 重建后遗留陈旧条目
+static LAST: std::sync::LazyLock<Mutex<std::collections::HashMap<isize, RenderedKey>>> =
+    std::sync::LazyLock::new(Default::default);
 pub(super) fn forget_hwnd(hwnd: isize) {
-    last_rendered().lock().remove(&hwnd);
+    LAST.lock().remove(&hwnd);
 }
 
-/// 渲染一行歌词并更新图层窗口位置/大小。
-/// 主屏：锚定 TrayNotifyWnd（托盘区）左侧；副屏（无托盘区窗口）：
-/// 新版 Win11 副屏右缘是镜像的系统时钟，改为紧跟应用图标区（WorkerW）右侧。
-/// 竖排任务栏：停靠侧对侧、底部对齐
-pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLORREF) {
-    let mut guard = CTX.lock();
-    static WARNED: AtomicBool = AtomicBool::new(false);
-    let Some(ctx) = guard.as_mut() else {
-        if !WARNED.swap(true, Ordering::Relaxed) {
-            eprintln!("[taskbar-lyric] 渲染上下文未就绪，歌词不可用");
-        }
-        return;
-    };
-
-    let mut tray_r = RECT::default();
-    let _ = GetWindowRect(tray, &mut tray_r);
-    let taskbar_w = tray_r.right - tray_r.left;
-    let taskbar_h = tray_r.bottom - tray_r.top;
-    if taskbar_w <= 0 || taskbar_h <= 0 {
-        return;
+pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool {
+    let mut rect = RECT::default();
+    if GetWindowRect(tray, &mut rect).is_err() {
+        return false;
     }
-
-    // 先算锚定输入并做脏检查：窗口可见且任务栏尺寸/锚点边界/颜色/文字均未变化时，
-    // 直接跳过 UTF-16 转换、DirectWrite 排版（fit_text）与 GDI/D2D 重绘。
-    let anchor = resolve_anchor(tray, &tray_r, taskbar_w, taskbar_h);
-    let rendered_map = last_rendered();
-    let key_hwnd = hwnd.0 as isize;
-    if IsWindowVisible(hwnd).as_bool() {
-        let map = rendered_map.lock();
-        if let Some(prev) = map.get(&key_hwnd) {
-            if prev.taskbar_w == taskbar_w
-                && prev.taskbar_h == taskbar_h
-                && prev.anchor == anchor
-                && prev.color == color.0
-                && prev.text == text
-            {
-                drop(map);
-                raise_lyric(hwnd);
-                return;
-            }
-        }
-    }
-
-    let thickness = taskbar_h.min(taskbar_w);
-    let font_px = ((thickness as f32 * 0.34).clamp(12.0, 20.0)).round() as i32;
-    let Some(format) = ensure_format(ctx, font_px) else {
-        return;
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    let thickness = width.min(height);
+    let unit = thickness.clamp(32, 96);
+    let (hover, centre) = input::view(hwnd, tray, width.max(height));
+    let Some((start, len)) = zone::place(tray, rect, unit, centre).filter(|_| thickness >= 16)
+    else {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        return false;
     };
-
-    // 测量与截断（DirectWrite 排版，超宽二分 + 省略号）
-    let wide: Vec<u16> = text.encode_utf16().collect();
-    let max_w = if taskbar_w < taskbar_h {
-        (taskbar_w - 8 - 2 * scale(thickness, 8)).max(1)
+    let cross = scale(unit, 36).min(thickness);
+    let inset = (thickness - cross) / 2;
+    let vertical = height > width;
+    let (x, y, w, h) = if vertical {
+        (inset, start, cross, len)
     } else {
-        (taskbar_w * 35 / 100).clamp(80, 560)
-    } as f32;
-    let max_h = thickness as f32 * 2.0;
-    let Some((layout, text_w, line_h)) = fit_text(ctx, &format, &wide, max_w, max_h) else {
-        return;
+        (start, inset, len, cross)
     };
-    let pad = 4i32;
-    let draw_w = (text_w.ceil() as i32).max(1);
-    let w = draw_w + pad * 2;
-    let h = (line_h.ceil() as i32) + 2 * scale(thickness, 2);
-    if w <= pad * 2 || h <= 0 {
-        return;
+    let color = resolve_color(state.color.as_deref());
+    let key = RenderedKey {
+        rect: (x, y, w, h),
+        color,
+        text: if hover.is_some() {
+            String::new()
+        } else {
+            state.text.clone()
+        },
+        fill: state.fill.filter(|_| hover.is_none()),
+        controls: hover.map(|k| (k, state.playback)),
+    };
+    let id = hwnd.0 as isize;
+    if LAST.lock().get(&id) == Some(&key) && IsWindowVisible(hwnd).as_bool() {
+        raise_lyric(hwnd);
+        return true;
     }
-
-    // 锚点（子窗口坐标 = 任务栏客户区坐标）
-    let (x, y) = anchor_point(anchor, taskbar_w, taskbar_h, w, h);
-
-    let Some(buf) = FrameBuf::new(w, h) else {
-        return;
+    let Some(mut buf) = FrameBuf::new(
+        if hover.is_some() { w } else { len },
+        if hover.is_some() { h } else { cross },
+    ) else {
+        return false;
     };
-    let Some(rt) = ensure_rt(ctx, buf.dc, w, h) else {
-        return;
+    let accent = if default_color().0 & 255 > 128 {
+        COLORREF(0x68cbff)
+    } else {
+        COLORREF(0x184fa4)
     };
-    let Some(brush) = ensure_brush(ctx, &rt, color) else {
-        return;
-    };
-    let Ok(brush_base) = brush.cast::<ID2D1Brush>() else {
-        return;
-    };
-    rt.BeginDraw();
-    // BeginDraw 后背景为透明黑（Clear 冗余但显式表达意图）
-    let _ = rt.Clear(None);
-    let origin = Vector2 {
-        X: pad as f32,
-        Y: (h as f32 - line_h) / 2.0,
-    };
-    rt.DrawTextLayout(origin, &layout, &brush_base, D2D1_DRAW_TEXT_OPTIONS_NONE);
-    if let Err(e) = rt.EndDraw(None, None) {
-        eprintln!("[taskbar-lyric] D2D 绘制失败，丢弃缓存以便下次重建: {e}");
-        ctx.rt = None;
-        ctx.brush = None;
-        return;
+    if let Some((hot, p)) = key.controls {
+        let pixels = buf.pixels();
+        let size = (len / 6 - 2).min(scale(unit, 20)).min(cross - 2);
+        // Nonzero alpha keeps the spaces between glyphs hit-testable.
+        pixels.fill(0x01000000);
+        for (i, button) in STRIP.into_iter().enumerate() {
+            let mid = (2 * i as i32 + 1) * len / 12;
+            let (cx, cy) = if vertical {
+                (cross / 2, mid)
+            } else {
+                (mid, cross / 2)
+            };
+            let tint = if button == hot || button.highlighted(p) {
+                accent
+            } else {
+                color
+            };
+            if button == hot {
+                let r = (size / 2 + 4).min(cross / 2).min(len / 12);
+                for j in -r..r {
+                    for i in -r..r {
+                        if i * i + j * j <= r * r {
+                            pixels[((cy + j) * w + cx + i) as usize] = 0x240e0e0e;
+                        }
+                    }
+                }
+            }
+            button.paint(p, tint, size, |a, b, argb| {
+                let pixel = &mut pixels[((cy + b - size / 2) * w + cx + a - size / 2) as usize];
+                if argb >> 24 > *pixel >> 24 {
+                    *pixel = argb;
+                }
+            });
+        }
+    } else {
+        let mut guard = CTX.lock();
+        let Some(ctx) = guard.as_mut() else {
+            return false;
+        };
+        let Some(format) = ensure_format(ctx, scale(unit, 17)) else {
+            return false;
+        };
+        let text = if key.text.is_empty() {
+            "RustMusic"
+        } else {
+            &key.text
+        };
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let Some((layout, text_w, line_h)) =
+            fit_text(ctx, &format, &wide, (len - 10) as f32, cross as f32)
+        else {
+            return false;
+        };
+        let Some(rt) = ensure_rt(ctx, buf.dc, len, cross) else {
+            return false;
+        };
+        let Some(brush) = ensure_brush(ctx, &rt, color) else {
+            return false;
+        };
+        let Ok(base) = brush.cast::<ID2D1Brush>() else {
+            return false;
+        };
+        let origin = Vector2 {
+            X: (len as f32 - text_w) / 2.,
+            Y: (cross as f32 - line_h) / 2.,
+        };
+        rt.BeginDraw();
+        rt.Clear(Some(&D2D1_COLOR_F {
+            a: 1. / 255.,
+            ..Default::default()
+        }));
+        rt.DrawTextLayout(origin, &layout, &base, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        if let Some(fill) = key.fill {
+            let clip = D2D_RECT_F {
+                left: 0.,
+                top: 0.,
+                right: origin.X + text_w * fill as f32 / 1000.,
+                bottom: cross as f32,
+            };
+            rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            let old = brush.GetColor();
+            brush.SetColor(&D2D1_COLOR_F {
+                r: (accent.0 & 255) as f32 / 255.,
+                g: ((accent.0 >> 8) & 255) as f32 / 255.,
+                b: (accent.0 >> 16) as f32 / 255.,
+                a: 1.,
+            });
+            rt.DrawTextLayout(origin, &layout, &base, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            brush.SetColor(&old);
+            rt.PopAxisAlignedClip();
+        }
+        if rt.EndDraw(None, None).is_err() {
+            ctx.rt = None;
+            ctx.brush = None;
+            return false;
+        }
+        if vertical {
+            let Some(mut rotated) = FrameBuf::new(cross, len) else {
+                return false;
+            };
+            let src = buf.pixels();
+            let dest = rotated.pixels();
+            for a in 0..len {
+                for b in 0..cross {
+                    dest[(a * cross + cross - 1 - b) as usize] = src[(b * len + a) as usize];
+                }
+            }
+            buf = rotated;
+        }
     }
-
     let pos = POINT { x, y };
     let size = SIZE { cx: w, cy: h };
     let src = POINT { x: 0, y: 0 };
@@ -232,26 +279,15 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, text: &str, color: COLO
         ULW_ALPHA,
     );
     let _ = ReleaseDC(Some(tray), screen_dc);
-    if let Err(e) = res {
-        eprintln!("[taskbar-lyric] UpdateLayeredWindow 失败: {e}");
-        return;
+    if res.is_err() {
+        return false;
     }
-    let _ = ShowWindow(hwnd, SHOW_WINDOW_CMD(SW_SHOWNOACTIVATE.0));
-    // 保持位于任务栏其它子窗口（XAML 岛）之上；开销可忽略，每次渲染顺手断言
+    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     raise_lyric(hwnd);
-    rendered_map.lock().insert(
-        key_hwnd,
-        RenderedKey {
-            taskbar_w,
-            taskbar_h,
-            anchor,
-            color: color.0,
-            text: text.to_string(),
-        },
-    );
+    LAST.lock().insert(id, key);
+    IsWindowVisible(hwnd).as_bool()
 }
 
-/// 读取锚定参考边界（纯轻量 Win32 坐标查询，置于排版前以支持零成本脏检查）
 unsafe fn raise_lyric(hwnd: HWND) {
     let _ = SetWindowPos(
         hwnd,
@@ -262,75 +298,6 @@ unsafe fn raise_lyric(hwnd: HWND) {
         0,
         SET_WINDOW_POS_FLAGS(SWP_NOACTIVATE.0 | SWP_NOMOVE.0 | SWP_NOSIZE.0),
     );
-}
-
-unsafe fn resolve_anchor(tray: HWND, tray_r: &RECT, taskbar_w: i32, taskbar_h: i32) -> AnchorKind {
-    if taskbar_w < taskbar_h {
-        return AnchorKind::Vertical {
-            docked_left: {
-                use windows::Win32::Graphics::Gdi::{
-                    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-                };
-                let mut m = MONITORINFO {
-                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                    ..Default::default()
-                };
-                let mon = MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST);
-                let _ = GetMonitorInfoW(mon, &mut m);
-                tray_r.left <= m.rcMonitor.left
-            },
-        };
-    }
-    if let Some(tn) = find_tray_notify(tray) {
-        // 主屏（有托盘区窗口）：托盘区左缘
-        let mut tn_r = RECT::default();
-        let _ = GetWindowRect(tn, &mut tn_r);
-        let mut pt = POINT { x: tn_r.left, y: 0 };
-        let _ = ScreenToClient(tray, &mut pt);
-        return AnchorKind::Primary {
-            notify_client_x: pt.x,
-        };
-    }
-    // 副屏：右缘是镜像的系统时钟（XAML 绘制，无锚定窗口；图标区宿主
-    // WorkerW 的矩形不随 XAML 布局更新，不可作为锚点）。
-    // 用 UIA 实测时钟元素左缘，歌词紧贴其左侧（仅留常规间距）；
-    // 测量在后台线程进行（实测一次可达数秒，绝不能阻塞渲染线程），
-    // 未落地前按固定预留回落（贴近实测结果，落位几乎无跳动）
-    let zone_screen_x = secondary_zone_left(tray, tray_r)
-        .unwrap_or_else(|| tray_r.right - scale(taskbar_h, 96));
-    let mut pt = POINT {
-        x: zone_screen_x,
-        y: 0,
-    };
-    let _ = ScreenToClient(tray, &mut pt);
-    AnchorKind::Secondary {
-        zone_client_x: pt.x,
-    }
-}
-
-/// 锚点计算：横排主屏 = 托盘区左缘 - 宽 - 间距；横排副屏 = 图标区右缘 + 间距；
-/// 竖排 = 停靠侧对侧、底部对齐
-fn anchor_point(anchor: AnchorKind, taskbar_w: i32, taskbar_h: i32, w: i32, h: i32) -> (i32, i32) {
-    let thickness = taskbar_h.min(taskbar_w);
-    let gap = scale(thickness, 8);
-    let inset = scale(thickness, 4);
-    match anchor {
-        AnchorKind::Vertical { docked_left } => {
-            let x = if docked_left {
-                taskbar_w - w - gap
-            } else {
-                gap
-            };
-            (x.max(inset), taskbar_h - h - gap)
-        }
-        AnchorKind::Primary { notify_client_x } => {
-            ((notify_client_x - w - gap).max(inset), (taskbar_h - h) / 2)
-        }
-        AnchorKind::Secondary { zone_client_x } => {
-            let x = (zone_client_x - w - gap).min(taskbar_w - w - inset);
-            (x.max(inset), (taskbar_h - h) / 2)
-        }
-    }
 }
 
 pub(super) fn scale(taskbar_h: i32, v: i32) -> i32 {
@@ -389,7 +356,12 @@ unsafe fn ensure_rt(ctx: &mut RenderCtx, dc: HDC, w: i32, h: i32) -> Option<ID2D
         }
     }
     let rt = ctx.rt.as_ref()?;
-    let rect = RECT { left: 0, top: 0, right: w, bottom: h };
+    let rect = RECT {
+        left: 0,
+        top: 0,
+        right: w,
+        bottom: h,
+    };
     if rt.BindDC(dc, &rect).is_err() {
         ctx.rt = None;
         ctx.brush = None;
@@ -435,7 +407,10 @@ unsafe fn fit_text(
     max_w: f32,
     max_h: f32,
 ) -> Option<(IDWriteTextLayout, f32, f32)> {
-    let layout = ctx.dwrite.CreateTextLayout(text, format, max_w, max_h).ok()?;
+    let layout = ctx
+        .dwrite
+        .CreateTextLayout(text, format, max_w, max_h)
+        .ok()?;
     let mut m = DWRITE_TEXT_METRICS::default();
     layout.GetMetrics(&mut m).ok()?;
     if m.width <= max_w {
@@ -534,14 +509,24 @@ fn default_color() -> COLORREF {
 
 /// 渲染缓冲：内存 DC + 32bpp top-down DIB，drop 时释放全部 GDI 资源。
 /// 像素由 DirectWrite/D2D 以预乘 ARGB 写入，与 ULW 的合成语义一致
-struct FrameBuf {
-    dc: HDC,
-    bmp: HBITMAP,
+pub(super) struct FrameBuf {
+    pub dc: HDC,
+    pub bmp: HBITMAP,
+    data: *mut u32,
+    len: usize,
     old: HGDIOBJ,
 }
 
 impl FrameBuf {
-    unsafe fn new(w: i32, h: i32) -> Option<Self> {
+    pub fn pixels(&mut self) -> &mut [u32] {
+        // The DIB owns its storage until Drop. Flush queued GDI writes
+        // before borrowing the selected bitmap on this same thread.
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::GdiFlush();
+            std::slice::from_raw_parts_mut(self.data, self.len)
+        }
+    }
+    pub unsafe fn new(w: i32, h: i32) -> Option<Self> {
         let dc = CreateCompatibleDC(None);
         if dc.is_invalid() {
             return None;
@@ -563,7 +548,13 @@ impl FrameBuf {
             }
         };
         let old = SelectObject(dc, HGDIOBJ(bmp.0));
-        Some(Self { dc, bmp, old })
+        Some(Self {
+            dc,
+            bmp,
+            old,
+            data: bits.cast(),
+            len: (w * h) as usize,
+        })
     }
 }
 
@@ -576,5 +567,3 @@ impl Drop for FrameBuf {
         }
     }
 }
-
-// ---------- 显示器列表（供设置界面选择） ----------

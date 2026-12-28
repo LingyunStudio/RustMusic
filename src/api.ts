@@ -583,10 +583,7 @@ export const api = {
   dlyricsMenubarLine: (line: string, color: string) =>
     invoke<void>("dlyrics_menubar_line", { line, color }),
   menubarExtensionInstall: () => invoke<string>("menubar_extension_install"),
-  /** 任务栏歌词（Windows）：当前行推给嵌入任务栏的原生窗口。
-   *  color 为空 = 随任务栏深浅取默认色 */
-  dlyricsTaskbarLine: (line: string, color: string) =>
-    invoke<void>("dlyrics_taskbar_line", { line, color }),
+  taskbarTransport: (mode: string) => invoke<void>("taskbar_transport", { mode }),
   /** 预载"自然播完后的下一曲"（本库曲目直接起播；已命中本地缓存的在线曲目同样免唤醒续播；null = 清除） */
   enginePreloadNext: (
     item: {
@@ -602,15 +599,11 @@ export const api = {
     seq: number,
     queueIndex: number | null,
   ) => invoke<void>("engine_preload_next", { item, seq, queueIndex, revision: ++preloadRevision }),
-  /** 整包推送同步歌词行（歌词加载/切歌时一次）；行推进由 Rust monitor
-   *  按播放位置自动完成——挂起期间前端停摆也能继续更新 */
-  dlyricsTaskbarSetLines: (lines: { timeMs: number; text: string }[]) =>
-    invoke<void>("dlyrics_taskbar_set_lines", { lines }),
   /** 任务栏歌词颜色变更（无需随行携带） */
   dlyricsTaskbarColor: (color: string) =>
     invoke<void>("dlyrics_taskbar_color", { color }),
-  taskbarLyricsSetEnabled: (on: boolean) =>
-    invoke<void>("taskbar_lyrics_set_enabled", { on }),
+  taskbarLyricsSetEnabled: (on: boolean, confirm = false) =>
+    invoke<void>("taskbar_lyrics_set_enabled", { on, confirm }),
   /** 可选显示器列表（主屏在前，标记是否有任务栏） */
   taskbarLyricsListDisplays: () =>
     invoke<

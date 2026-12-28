@@ -481,6 +481,10 @@ export function AppearanceLyricsSection({
                   </button>
                 )}
               </div>
+              <p className="text-xs text-[var(--ink-3)] leading-relaxed">
+                {tr("悬停歌词可控制播放或切换到桌面。拖动左侧手柄调整位置，双击复位。空间不足时自动隐藏。",
+                  "Hover for controls or desktop lyrics. Drag the grip to move, double-click to reset. Hidden when space is limited.")}
+              </p>
             </>
           )}
         </section>

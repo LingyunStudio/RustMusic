@@ -84,22 +84,28 @@ pub(crate) fn monitor(app: AppHandle) {
         let playing = active && !paused;
         let played_pos = eng.played_pos_ms();
 
-        // 任务栏歌词自动换行：仅在功能开启时推进，且仅无同步歌词时才读取当前曲目标题
-        if crate::taskbar_lyric::is_enabled() {
-            crate::taskbar_lyric::auto_tick(played_pos, || {
-                eng.current
-                    .read()
-                    .as_ref()
-                    .map(|t| format!("♪ {}", t.title.trim()))
-            });
-        }
-
         // 桌面歌词实时进度驱动：直接由后端推送到 desktop-lyrics 窗口，
         // 即使主窗口隐藏并 TrySuspend 挂起，桌面歌词依然独立流畅同步
-        let dlyrics_visible = app
+        let desktop = app
             .get_webview_window("desktop-lyrics")
-            .and_then(|w| w.is_visible().ok())
-            .unwrap_or(false);
+            .filter(|win| win.is_visible().unwrap_or(false));
+        let dlyrics_visible = desktop.is_some();
+        #[cfg(windows)]
+        {
+            if diag % 5 == 0 {
+                if let Some(win) = &desktop {
+                    crate::taskbar_lyric::check_overlap(win);
+                }
+            }
+            crate::taskbar_lyric::tick(
+                eng.current.read().as_ref(),
+                played_pos,
+                eng.dur_ms.load(Ordering::Relaxed),
+                playing,
+                dlyrics_visible,
+                app.state::<AppState>().dlyrics_locked.load(Ordering::Relaxed),
+            );
+        }
         if dlyrics_visible
             && (playing != last_dlyrics_playing
                 || (!playing && Some(played_pos) != last_dlyrics_pos)
@@ -213,30 +219,6 @@ pub(crate) fn monitor(app: AppHandle) {
                         } else {
                             None
                         };
-                        if let Some(ref lp) = loaded_lyrics {
-                            let offset = app
-                                .state::<AppState>()
-                                .dlyrics_state
-                                .lock()
-                                .get("lyricOffsetMs")
-                                .and_then(|v| v.as_i64())
-                                .unwrap_or_default();
-                            let tb_lines: Vec<(u64, String)> = lp
-                                .lines
-                                .iter()
-                                .filter_map(|l| {
-                                    l.time_ms.map(|ms| {
-                                        (
-                                            ms.saturating_add_signed(offset.saturating_neg()),
-                                            l.text.clone(),
-                                        )
-                                    })
-                                })
-                                .collect();
-                            crate::taskbar_lyric::set_lines(tb_lines);
-                        } else {
-                            crate::taskbar_lyric::set_lines(vec![]);
-                        }
                         // 更新 Rust 托管的桌面歌词状态并直推 desktop-lyrics 窗口
                         let st = app.state::<AppState>();
                         let merged = {
@@ -268,6 +250,8 @@ pub(crate) fn monitor(app: AppHandle) {
                                     obj.insert("lines".into(), serde_json::json!(null));
                                 }
                             }
+                            #[cfg(windows)]
+                            crate::taskbar_lyric::ingest(&guard);
                             guard.clone()
                         };
                         if app.get_webview_window("desktop-lyrics").is_some() {
