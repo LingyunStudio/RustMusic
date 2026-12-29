@@ -314,6 +314,7 @@ fn main() {
             eq.set_replay_gain_enabled(replay_gain);
             eq.set_pitch_preserve(pitch_preserve);
             i18n::init_from_db(&conn);
+            net::init_from_db(&conn);
 
             let smtc_tx = smtc::spawn(handle.clone());
             let cache_limit: u64 = db::get_setting(&conn, "cache_limit")
@@ -552,6 +553,8 @@ fn main() {
             commands::set_wasapi_exclusive,
             commands::set_play_quality,
             commands::set_close_action,
+            commands::set_proxy_config,
+            commands::test_proxy_config,
             commands::extract_cover_palette,
             commands::fetch_cover,
             commands::enter_mini_mode,

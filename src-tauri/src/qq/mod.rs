@@ -46,14 +46,13 @@ pub fn init_guid(conn: &rusqlite::Connection) {
     });
 }
 
-/// QQ 系接口一律直连，不使用代理（代理仅用于软件更新，见 updater.rs）。
-/// agent 缓存可重建（issue#8-2）：网络切换后连接池里的死连接不会
-/// 自愈，传输错误时 rebuild_agents() 清空缓存，下次请求重建。
+/// QQ 系接口默认直连，在用户显式配置自定义代理时跟随全局代理策略。
+/// agent 缓存可重建（issue#8-2）：网络/代理切换后清空缓存，下次请求即时按新配置重建。
 pub fn http_agent() -> ureq::Agent {
     if let Some(a) = HTTP_AGENT.read().unwrap().clone() {
         return a;
     }
-    let a = ureq::AgentBuilder::new().build();
+    let a = crate::net::build_configured_agent(Duration::from_secs(10), TIMEOUT, None);
     *HTTP_AGENT.write().unwrap() = Some(a.clone());
     a
 }
@@ -62,7 +61,7 @@ fn no_redirect_agent() -> ureq::Agent {
     if let Some(a) = NO_REDIRECT_AGENT.read().unwrap().clone() {
         return a;
     }
-    let a = ureq::AgentBuilder::new().redirects(0).build();
+    let a = crate::net::build_configured_agent(Duration::from_secs(10), TIMEOUT, Some(0));
     *NO_REDIRECT_AGENT.write().unwrap() = Some(a.clone());
     a
 }
@@ -70,8 +69,8 @@ fn no_redirect_agent() -> ureq::Agent {
 static HTTP_AGENT: std::sync::RwLock<Option<ureq::Agent>> = std::sync::RwLock::new(None);
 static NO_REDIRECT_AGENT: std::sync::RwLock<Option<ureq::Agent>> = std::sync::RwLock::new(None);
 
-/// 网络级失败后重建连接池（调用方在传输错误重试前调用）
-fn rebuild_agents() {
+/// 网络级失败或代理配置变更后重建连接池
+pub(crate) fn rebuild_agents() {
     *HTTP_AGENT.write().unwrap() = None;
     *NO_REDIRECT_AGENT.write().unwrap() = None;
 }
@@ -308,9 +307,15 @@ mod tests {
             "wxuin=2534405790; Path=/".to_string(),
             "wxrefresh_token=17_AAA=BBB; Path=/".to_string(),
         ];
-        assert_eq!(cookie_value(&cookies, "qm_keyst"), Some("Q_H_L_abc.def.ghi".into()));
+        assert_eq!(
+            cookie_value(&cookies, "qm_keyst"),
+            Some("Q_H_L_abc.def.ghi".into())
+        );
         assert_eq!(cookie_value(&cookies, "wxuin"), Some("2534405790".into()));
-        assert_eq!(cookie_value(&cookies, "wxrefresh_token"), Some("17_AAA=BBB".into()));
+        assert_eq!(
+            cookie_value(&cookies, "wxrefresh_token"),
+            Some("17_AAA=BBB".into())
+        );
         assert_eq!(cookie_value(&cookies, "missing"), None);
     }
 
@@ -445,12 +450,33 @@ mod tests {
             ..Default::default()
         };
         let p_qq = build_refresh_payload(&qq_sess);
-        assert_eq!(p_qq.pointer("/comm/tmeLoginType").and_then(|v| v.as_str()), Some("2"));
-        assert_eq!(p_qq.pointer("/req_1/module").and_then(|v| v.as_str()), Some("music.login.LoginServer"));
-        assert_eq!(p_qq.pointer("/req_1/method").and_then(|v| v.as_str()), Some("Login"));
-        assert_eq!(p_qq.pointer("/req_1/param/loginMode").and_then(|v| v.as_i64()), Some(2));
-        assert_eq!(p_qq.pointer("/req_1/param/musicid").and_then(|v| v.as_i64()), Some(987_654_321));
-        assert_eq!(p_qq.pointer("/req_1/param/refresh_key").and_then(|v| v.as_str()), Some("rk_q"));
+        assert_eq!(
+            p_qq.pointer("/comm/tmeLoginType").and_then(|v| v.as_str()),
+            Some("2")
+        );
+        assert_eq!(
+            p_qq.pointer("/req_1/module").and_then(|v| v.as_str()),
+            Some("music.login.LoginServer")
+        );
+        assert_eq!(
+            p_qq.pointer("/req_1/method").and_then(|v| v.as_str()),
+            Some("Login")
+        );
+        assert_eq!(
+            p_qq.pointer("/req_1/param/loginMode")
+                .and_then(|v| v.as_i64()),
+            Some(2)
+        );
+        assert_eq!(
+            p_qq.pointer("/req_1/param/musicid")
+                .and_then(|v| v.as_i64()),
+            Some(987_654_321)
+        );
+        assert_eq!(
+            p_qq.pointer("/req_1/param/refresh_key")
+                .and_then(|v| v.as_str()),
+            Some("rk_q")
+        );
 
         let wx_sess = QqSession {
             musicid: "1152921504888888888".into(),
@@ -463,13 +489,25 @@ mod tests {
             ..Default::default()
         };
         let p_wx = build_refresh_payload(&wx_sess);
-        assert_eq!(p_wx.pointer("/comm/tmeLoginType").and_then(|v| v.as_str()), Some("1"));
         assert_eq!(
-            p_wx.pointer("/req_1/param/str_musicid").and_then(|v| v.as_str()),
+            p_wx.pointer("/comm/tmeLoginType").and_then(|v| v.as_str()),
+            Some("1")
+        );
+        assert_eq!(
+            p_wx.pointer("/req_1/param/str_musicid")
+                .and_then(|v| v.as_str()),
             Some("1152921504888888888")
         );
-        assert_eq!(p_wx.pointer("/req_1/param/refresh_token").and_then(|v| v.as_str()), Some("rt_w"));
-        assert_eq!(p_wx.pointer("/req_1/param/loginMode").and_then(|v| v.as_i64()), Some(2));
+        assert_eq!(
+            p_wx.pointer("/req_1/param/refresh_token")
+                .and_then(|v| v.as_str()),
+            Some("rt_w")
+        );
+        assert_eq!(
+            p_wx.pointer("/req_1/param/loginMode")
+                .and_then(|v| v.as_i64()),
+            Some(2)
+        );
     }
 
     /// 走真实微信接口：取二维码 + 一次长轮询（应返回等待态）。

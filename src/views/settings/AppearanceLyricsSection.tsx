@@ -17,6 +17,8 @@ import {
 import {
   ACCENTS,
   DLYRICS_DEFAULT_SUB_SCALE,
+  UI_FONT_SCALE_MAX,
+  UI_FONT_SCALE_MIN,
   UI_THEMES,
   accentLabel,
   loadCustomAccentHex,
@@ -50,6 +52,8 @@ export function AppearanceLyricsSection({
       )
     : ACCENTS;
   const setAccent = useStore((s) => s.setAccent);
+  const uiFontScale = useStore((s) => s.uiFontScale);
+  const setUiFontScale = useStore((s) => s.setUiFontScale);
   const desktopLyricsOn = useStore((s) => s.desktopLyricsOn);
   const desktopLyricsLock = useStore((s) => s.desktopLyricsLock);
   const openDesktopLyrics = useStore((s) => s.openDesktopLyrics);
@@ -237,6 +241,35 @@ export function AppearanceLyricsSection({
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                 />
               </label>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-4">
+            <span className={labelClass}>
+              {tr("字体大小", "Font Size")}
+            </span>
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[210px]">
+              <Slider
+                value={uiFontScale}
+                min={UI_FONT_SCALE_MIN}
+                max={UI_FONT_SCALE_MAX}
+                showThumb="always"
+                onChange={setUiFontScale}
+                ariaLabel={tr("字体大小", "Font Size")}
+                className="w-[144px] shrink-0"
+              />
+              <span className="text-[12px] text-[var(--ink-2)] tabular-nums min-w-[40px] shrink-0">
+                {Math.round(uiFontScale * 100)}%
+              </span>
+              {Math.abs(uiFontScale - 1) >= 0.01 && (
+                <button
+                  type="button"
+                  className="btn-secondary !py-1 !px-2.5 !text-[11px] whitespace-nowrap shrink-0"
+                  onClick={() => setUiFontScale(1)}
+                >
+                  {tr("标准", "Default")}
+                </button>
+              )}
             </div>
           </div>
 

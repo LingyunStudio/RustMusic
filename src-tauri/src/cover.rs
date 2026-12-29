@@ -72,6 +72,51 @@ fn public_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
+static PUBLIC_COVER_AGENT: parking_lot::RwLock<Option<ureq::Agent>> =
+    parking_lot::RwLock::new(None);
+
+pub(crate) fn rebuild_public_agent() {
+    *PUBLIC_COVER_AGENT.write() = None;
+}
+
+fn public_cover_agent() -> ureq::Agent {
+    if let Some(a) = PUBLIC_COVER_AGENT.read().as_ref() {
+        return a.clone();
+    }
+    use std::net::ToSocketAddrs;
+    let agent = if let Some(pu) = crate::net::custom_proxy_url() {
+        let mut b = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(15))
+            .try_proxy_from_env(false);
+        if let Ok(proxy) = ureq::Proxy::new(&pu) {
+            b = b.proxy(proxy);
+        }
+        b.build()
+    } else {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(15))
+            .try_proxy_from_env(false)
+            .resolver(|name: &str| {
+                let addrs: Vec<_> = name
+                    .to_socket_addrs()?
+                    .filter(|s| public_ip(s.ip()))
+                    .collect();
+                if addrs.is_empty() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "Invalid cover host",
+                    ));
+                }
+                Ok(addrs)
+            })
+            .build()
+    };
+    *PUBLIC_COVER_AGENT.write() = Some(agent.clone());
+    agent
+}
+
 /// 统一拉取远程封面字节（自动处理 Navidrome 直连→代理路由与 B 站 / QQ 防盗链 Referer）。
 pub fn fetch_remote_cover_bytes(
     raw_url: &str,
@@ -79,10 +124,7 @@ pub fn fetch_remote_cover_bytes(
     max_bytes: u64,
     ua: &str,
 ) -> Result<Vec<u8>, String> {
-    // 仅由已配置的服务器签发的逻辑封面允许走内网。公共封面在连接时过滤
-    // 实际解析地址，重定向也使用同一 resolver，避免先检查再重复解析。
-    use std::net::ToSocketAddrs;
-    static PUBLIC: OnceLock<ureq::Agent> = OnceLock::new();
+    // 仅由已配置的服务器签发的逻辑封面允许走内网。公共封面禁止访问本机/局域网地址。
     let navidrome = raw_url.trim().starts_with("nd-cover://");
     let resp = if navidrome {
         // 已配置的 Navidrome 封面走与 browse/stream/lyrics 一致的直连优先+代理记忆策略，
@@ -96,24 +138,11 @@ pub fn fetch_remote_cover_bytes(
         })
         .map_err(|e| crate::net::sanitize_err(&e))?
     } else {
-        let agent = PUBLIC.get_or_init(|| {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
-                .resolver(|name: &str| {
-                    let addrs: Vec<_> = name
-                        .to_socket_addrs()?
-                        .filter(|s| public_ip(s.ip()))
-                        .collect();
-                    if addrs.is_empty() {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::PermissionDenied,
-                            "Invalid cover host",
-                        ));
-                    }
-                    Ok(addrs)
-                })
-                .build()
-        });
+        let host = crate::net::extract_host(resolved_url);
+        if host.is_empty() || crate::net::is_local_host(&host) {
+            return Err("Invalid cover host".into());
+        }
+        let agent = public_cover_agent();
         let mut req = agent
             .get(resolved_url)
             .set("User-Agent", ua)
@@ -329,8 +358,8 @@ pub fn fetch_cover_to_cache(
         let _ = filetime::set_file_mtime(&dest, now);
         if thumb_dest.metadata().is_ok_and(|m| m.len() > 0) {
             let _ = filetime::set_file_mtime(&thumb_dest, now);
-        } else if let Ok(reader) = image::ImageReader::open(&dest)
-            .and_then(|reader| reader.with_guessed_format())
+        } else if let Ok(reader) =
+            image::ImageReader::open(&dest).and_then(|reader| reader.with_guessed_format())
         {
             if let Ok(img) = reader.decode() {
                 write_thumbnail(&img, &thumb_dest);
@@ -347,14 +376,13 @@ pub fn fetch_cover_to_cache(
         resolved_url.clone()
     };
 
-    let buf = fetch_remote_cover_bytes(&raw_url, &req_url, 8 * 1024 * 1024, "Mozilla/5.0").map_err(
-        |msg| {
+    let buf = fetch_remote_cover_bytes(&raw_url, &req_url, 8 * 1024 * 1024, "Mozilla/5.0")
+        .map_err(|msg| {
             crate::i18n::pick(
                 format!("封面下载失败: {msg}"),
                 format!("Cover download failed: {msg}"),
             )
-        },
-    )?;
+        })?;
     if buf.len() < 64 {
         return Err(crate::i18n::pick("封面内容为空", "Cover image is empty").into());
     }
@@ -493,11 +521,17 @@ pub fn extract_palette_from_bytes(buf: &[u8]) -> Result<Vec<String>, String> {
         )
     };
 
-    if valid_pixels == 0 || (chrom_pixels as f64) < (valid_pixels as f64) * 0.06 || buckets.is_empty()
+    if valid_pixels == 0
+        || (chrom_pixels as f64) < (valid_pixels as f64) * 0.06
+        || buckets.is_empty()
     {
         let (h, s, l) = if neutral_acc.3 > 0.0 {
             let inv = 1.0 / neutral_acc.3;
-            rgb_to_hsl(neutral_acc.0 * inv, neutral_acc.1 * inv, neutral_acc.2 * inv)
+            rgb_to_hsl(
+                neutral_acc.0 * inv,
+                neutral_acc.1 * inv,
+                neutral_acc.2 * inv,
+            )
         } else {
             (210.0, 0.06, 0.45)
         };
@@ -544,8 +578,16 @@ pub fn extract_palette_from_bytes(buf: &[u8]) -> Result<Vec<String>, String> {
 
     if let Some(&(h0, s0, l0)) = picked.first() {
         if picked.len() == 1 {
-            picked.push(((h0 + 22.0) % 360.0, (s0 * 0.92).max(0.32), (l0 + 0.08).min(0.70)));
-            picked.push(((h0 + 338.0) % 360.0, (s0 * 0.85).max(0.28), (l0 - 0.08).max(0.24)));
+            picked.push((
+                (h0 + 22.0) % 360.0,
+                (s0 * 0.92).max(0.32),
+                (l0 + 0.08).min(0.70),
+            ));
+            picked.push((
+                (h0 + 338.0) % 360.0,
+                (s0 * 0.85).max(0.28),
+                (l0 - 0.08).max(0.24),
+            ));
         } else if picked.len() == 2 {
             let (_h1, s1, l1) = picked[1];
             picked.push((
@@ -659,7 +701,9 @@ pub fn extract_cover_palette(raw_url: String, resolved_url: String) -> Result<Ve
                 ext.as_str(),
                 "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "avif"
             )
-            || p.metadata().map(|m| m.len() > 16 * 1024 * 1024).unwrap_or(true)
+            || p.metadata()
+                .map(|m| m.len() > 16 * 1024 * 1024)
+                .unwrap_or(true)
         {
             return Ok(vec![]);
         }

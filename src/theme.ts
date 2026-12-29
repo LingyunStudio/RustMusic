@@ -73,6 +73,46 @@ export function saveDesktopLyricsColors(c: DesktopLyricsColors) {
 const DLYRICS_SUB_SCALE_KEY = "rustmusic.dlyrics.subScale";
 export const DLYRICS_DEFAULT_SUB_SCALE = 0.58;
 
+const UI_FONT_SCALE_KEY = "rustmusic.uiFontScale";
+export const UI_FONT_SCALE_MIN = 0.85;
+export const UI_FONT_SCALE_MAX = 1.2;
+export const UI_FONT_SCALE_DEFAULT = 1;
+
+export function clampUiFontScale(scale: number): number {
+  if (!Number.isFinite(scale)) return UI_FONT_SCALE_DEFAULT;
+  return Math.round(Math.min(UI_FONT_SCALE_MAX, Math.max(UI_FONT_SCALE_MIN, scale)) * 100) / 100;
+}
+
+export function loadUiFontScale(): number {
+  try {
+    const raw = localStorage.getItem(UI_FONT_SCALE_KEY);
+    if (!raw) return UI_FONT_SCALE_DEFAULT;
+    return clampUiFontScale(Number(raw));
+  } catch {
+    return UI_FONT_SCALE_DEFAULT;
+  }
+}
+
+export function saveUiFontScale(scale: number) {
+  const clamped = clampUiFontScale(scale);
+  try {
+    if (Math.abs(clamped - UI_FONT_SCALE_DEFAULT) < 0.005) {
+      localStorage.removeItem(UI_FONT_SCALE_KEY);
+    } else {
+      localStorage.setItem(UI_FONT_SCALE_KEY, String(clamped));
+    }
+  } catch {}
+}
+
+export function applyUiFontScale(scale: number) {
+  const clamped = clampUiFontScale(scale);
+  const root = document.documentElement.style;
+  if (Math.abs(clamped - UI_FONT_SCALE_DEFAULT) < 0.005) {
+    root.removeProperty("--ui-font-scale");
+  } else {
+    root.setProperty("--ui-font-scale", String(clamped));
+  }
+}
 
 export function loadDesktopLyricsSubScale(): number {
   try {
@@ -249,4 +289,7 @@ export function initTheme() {
   const theme = loadTheme();
   applyTheme(theme);
   applyAccent(loadAccent());
+  if (typeof location === "undefined" || !location.pathname.includes("desktop-lyrics")) {
+    applyUiFontScale(loadUiFontScale());
+  }
 }

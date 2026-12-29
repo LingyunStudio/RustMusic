@@ -537,6 +537,7 @@ export interface DownloadState {
 }
 
 export type LanguagePref = "auto" | "zh" | "en";
+export type ProxyMode = "auto" | "custom" | "direct";
 
 export interface SettingsPayload {
   volume: number;
@@ -560,6 +561,10 @@ export interface SettingsPayload {
   wasapiExclusive: boolean;
   /** 界面语言：auto = 跟随系统（默认）；zh = 简体中文；en = English */
   language?: LanguagePref;
+  /** 网络代理模式：auto = 自动跟随系统（默认）；custom = 自定义代理；direct = 不使用代理 */
+  proxyMode?: ProxyMode;
+  /** 自定义代理地址 */
+  proxyUrl?: string;
 }
 
 /** GitHub 最新 release 的更新信息（asset 为本平台安装包） */

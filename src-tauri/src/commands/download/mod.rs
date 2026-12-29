@@ -148,14 +148,17 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
     // 用户能直接看到“选了臻品母带/Hi-Res 实际下到哪一档”）
     let (url, ext, q_label) = match req.kind.as_str() {
         "netease" => {
-            let id: i64 = req
-                .id
-                .parse()
-                .map_err(|_| crate::i18n::pick("网易云歌曲 ID 无效", "Invalid NetEase track ID").to_string())?;
+            let id: i64 = req.id.parse().map_err(|_| {
+                crate::i18n::pick("网易云歌曲 ID 无效", "Invalid NetEase track ID").to_string()
+            })?;
             let music_u = netease_cookie();
             let (u, br, ext, delivered_level) =
-                crate::netease::song_url(id, music_u.as_deref(), &quality)?
-                    .ok_or_else(|| crate::i18n::pick("该歌曲暂无可播放链接", "No playable stream URL for this track"))?;
+                crate::netease::song_url(id, music_u.as_deref(), &quality)?.ok_or_else(|| {
+                    crate::i18n::pick(
+                        "该歌曲暂无可播放链接",
+                        "No playable stream URL for this track",
+                    )
+                })?;
             let label = super::netease_level_label(&delivered_level)
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| super::quality_tag(&ext, br));
@@ -230,7 +233,12 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
     // 2) 下载到保存目录（可选落入歌单子目录）：先写 .part 临时文件，成功后原子改名——
     //    直接 create 目标文件会在网络中断时把已有完好文件截断损毁
     let base_dir = save_dir(&state);
-    let dir = match req.sub_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let dir = match req
+        .sub_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(sd) => base_dir.join(validate_sub_dir(sd)?),
         None => base_dir.clone(),
     };
@@ -300,11 +308,9 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
     {
         let mut dl = downloading_set().lock().unwrap();
         if dl.contains(&reg_key) {
-            return Err(crate::i18n::pick(
-                "该歌曲正在下载中",
-                "This track is already downloading",
-            )
-            .into());
+            return Err(
+                crate::i18n::pick("该歌曲正在下载中", "This track is already downloading").into(),
+            );
         }
         dl.insert(reg_key.clone());
     }
@@ -366,10 +372,7 @@ fn download_to_dest(
     let dl = (|| -> Result<(), String> {
         loop {
             let n = reader.read(&mut buf).map_err(|e| {
-                crate::i18n::pick(
-                    format!("下载失败: {e}"),
-                    format!("Download failed: {e}"),
-                )
+                crate::i18n::pick(format!("下载失败: {e}"), format!("Download failed: {e}"))
             })?;
             if n == 0 {
                 break;
@@ -389,9 +392,10 @@ fn download_to_dest(
                 } else {
                     0
                 };
-                let suspended = app
-                    .try_state::<AppState>()
-                    .is_some_and(|s| s.webview_suspended.load(std::sync::atomic::Ordering::Relaxed));
+                let suspended = app.try_state::<AppState>().is_some_and(|s| {
+                    s.webview_suspended
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                });
                 if !suspended {
                     let _ = app.emit_to(
                         "main",
@@ -693,16 +697,17 @@ pub async fn save_dir_set(state: State<'_, AppState>, dir: String) -> Result<(),
 
 fn http_get_for(kind: &str, url: &str) -> Result<(u64, impl std::io::Read), String> {
     // 连接与读取分段超时：整体超时会在大文件下载中途掐断连接；
-    // 国内音源一律直连，Navidrome 直连优先并在失败时自动回退系统代理。
+    // 按全局代理策略路由，Navidrome 在自动模式下优先直连并在失败时回退系统代理。
     let resp = if kind == "navidrome" {
         crate::net::call_direct_then_proxy(url, std::time::Duration::from_secs(30), |agent| {
             agent.get(url).set("User-Agent", "Mozilla/5.0").call()
         })
     } else {
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(10))
-            .timeout_read(std::time::Duration::from_secs(30))
-            .build();
+        let agent = crate::net::build_configured_agent(
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_secs(30),
+            None,
+        );
         let mut req = agent.get(url).set("User-Agent", "Mozilla/5.0");
         if kind == "qq" {
             req = req
@@ -719,7 +724,10 @@ fn http_get_for(kind: &str, url: &str) -> Result<(u64, impl std::io::Read), Stri
     }
     .map_err(|e| {
         let msg = crate::net::sanitize_err(&e);
-        crate::i18n::pick(format!("下载失败: {msg}"), format!("Download failed: {msg}"))
+        crate::i18n::pick(
+            format!("下载失败: {msg}"),
+            format!("Download failed: {msg}"),
+        )
     })?;
     let total: u64 = resp
         .header("content-length")

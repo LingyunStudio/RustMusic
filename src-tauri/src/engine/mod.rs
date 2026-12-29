@@ -134,7 +134,10 @@ impl PlayIntent {
     }
 
     fn cancel(&mut self) {
-        *self = Self { latest: self.latest, ..Self::default() };
+        *self = Self {
+            latest: self.latest,
+            ..Self::default()
+        };
     }
 
     fn claim(&mut self, key: &str) -> Option<u64> {
@@ -268,7 +271,11 @@ impl Engine {
         let fx_shared = Arc::new(FxShared::new());
         fx::spawn(app.clone(), fx_shared.clone());
         eq.set_speed(speed);
-        let init_varispeed = if eq.is_pitch_preserve() { 1.0f32 } else { speed };
+        let init_varispeed = if eq.is_pitch_preserve() {
+            1.0f32
+        } else {
+            speed
+        };
         let downloads_dir = app_data.join("downloads");
         let _ = std::fs::create_dir_all(&downloads_dir);
         // 旧版缓存与残留 .part 清理放到后台线程，避免启动阶段在主线程遍历大缓存目录
@@ -571,7 +578,11 @@ impl Engine {
     pub fn set_preload(&self, revision: u64, seq: u64, track: Option<TrackInfo>) {
         let mut plan = self.preload.lock();
         if revision > plan.revision && seq == self.play_seq.load(Ordering::Relaxed) {
-            *plan = PreloadPlan { revision, seq, track };
+            *plan = PreloadPlan {
+                revision,
+                seq,
+                track,
+            };
         }
     }
 
@@ -586,8 +597,10 @@ impl Engine {
         {
             let plan = self.preload.lock();
             let mut intent = self.intent.lock();
-            if intent.pending || self.stopped.load(Ordering::Relaxed)
-                || plan.seq != self.play_seq.load(Ordering::Relaxed) {
+            if intent.pending
+                || self.stopped.load(Ordering::Relaxed)
+                || plan.seq != self.play_seq.load(Ordering::Relaxed)
+            {
                 return Err(SUPERSEDED.into());
             }
             if plan.revision != revision {
@@ -804,11 +817,9 @@ impl Engine {
         }
         let sink = self.sink.read();
         if sink.empty() {
-            return Err(crate::i18n::pick(
-                "当前没有正在播放的曲目",
-                "No track currently playing",
-            )
-            .into());
+            return Err(
+                crate::i18n::pick("当前没有正在播放的曲目", "No track currently playing").into(),
+            );
         }
         // MP4 容器（symdec 源）与边下边播流走重建定位；
         // 本地/完整缓存的 FLAC、MP3、WAV、OGG 等优先走 rodio 0.22 (Symphonia) 原地 O(1) try_seek，
@@ -1111,6 +1122,70 @@ mod tests {
         assert_eq!(subtract_output_latency(1000, 65, 1.0), 935);
         assert_eq!(subtract_output_latency(1000, 65, 2.0), 870);
         assert_eq!(subtract_output_latency(1000, 65, 0.5), 967);
+    }
+
+    #[test]
+    fn ogg_vorbis_decodes_frames_and_seeks() {
+        use base64::Engine as _;
+        const GZ_OGG_B64: &str = "\
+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\
+twoAAA==";
+        let gz = base64::engine::general_purpose::STANDARD
+            .decode(GZ_OGG_B64)
+            .expect("decode base64");
+        let mut ogg_bytes = Vec::new();
+        flate2::read::GzDecoder::new(&gz[..])
+            .read_to_end(&mut ogg_bytes)
+            .expect("gunzip ogg sample");
+
+        let tmp =
+            std::env::temp_dir().join(format!("rustmusic_test_vorbis_{}.ogg", std::process::id()));
+        std::fs::write(&tmp, &ogg_bytes).expect("write temp ogg");
+        let path_str = tmp.to_string_lossy().into_owned();
+
+        assert!(
+            has_audio_frame(&tmp),
+            "OGG Vorbis should decode audio frames"
+        );
+        let (mut src, start_ms) =
+            open_playable_source(&path_str, 20).expect("open_playable_source with seek on OGG");
+        assert_eq!(start_ms, 20);
+        assert_eq!(src.sample_rate().get(), 8000);
+        assert!(
+            src.next().is_some(),
+            "seeked OGG Vorbis should yield samples"
+        );
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 

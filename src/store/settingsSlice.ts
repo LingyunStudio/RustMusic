@@ -12,6 +12,8 @@ type Fields = Pick<
   | "setSourceQuality"
   | "closeAction"
   | "language"
+  | "proxyMode"
+  | "proxyUrl"
   | "autoUpdate"
   | "wasapiExclusive"
   | "cacheLimit"
@@ -19,6 +21,7 @@ type Fields = Pick<
   | "setQuality"
   | "setCloseAction"
   | "setLanguage"
+  | "setProxyConfig"
   | "setAutoUpdate"
   | "setWasapiExclusive"
   | "setCacheLimit"
@@ -31,6 +34,8 @@ export const createSettingsSlice: StateCreator<Store, [], [], Fields> = (set, ge
   qualities: { netease: "high", qq: "high", kugou: "high" },
   closeAction: "tray",
   language: "auto",
+  proxyMode: "auto",
+  proxyUrl: "",
   autoUpdate: true,
   wasapiExclusive: false,
   cacheLimit: 2 * 1024 * 1024 * 1024,
@@ -116,6 +121,18 @@ export const createSettingsSlice: StateCreator<Store, [], [], Fields> = (set, ge
       setLanguagePref(prev);
       get().toast(String(e), "error");
     });
+  },
+
+  async setProxyConfig(mode, url) {
+    try {
+      const res = await api.setProxyConfig(mode, url);
+      set({ proxyMode: res.mode, proxyUrl: res.url });
+      clearRemoteCoverCache();
+      return true;
+    } catch (e) {
+      get().toast(String(e), "error");
+      return false;
+    }
   },
 
   setAutoUpdate(enabled) {

@@ -1,19 +1,61 @@
 //! 网络层公共辅助（issue#8-2）：传输级错误识别、用户可读文案、重试与分场景代理策略。
 //!
-//! 路由策略：
-//! - 国内音源（网易云 / QQ / 酷狗 / B 站）：一律直连（`shared_agent()` / 模块直连 agent）。
-//! - GitHub 软件更新（`call_proxy_then_direct`）：自动读取 OS 系统代理（Windows 注册表 /
-//!   macOS `scutil` / Linux GNOME·KDE·环境变量），优先走代理，代理不可用或未开代理时自动直连。
-//! - Navidrome 自建服（`call_direct_then_proxy`）：局域网/本机地址一律直连；公网地址优先直连，
-//!   传输失败且存在系统代理时自动切代理并按主机记忆路由（代理关闭后自动回切直连）。
+//! 代理模式（`ProxyMode`）：
+//! - `Auto`（自动，默认）：
+//!   - 国内音源（网易云 / QQ / 酷狗 / B 站）：默认直连（忽略环境变量代理，避免额外延迟）。
+//!   - GitHub 软件更新（`call_proxy_then_direct`）：自动读取 OS 系统代理（Windows 注册表 /
+//!     macOS `scutil` / Linux GNOME·KDE·环境变量），优先走代理，不可用时自动回退直连。
+//!   - Navidrome 自建服（`call_direct_then_proxy`）：局域网/本机地址一律直连；公网地址优先直连，
+//!     传输失败且存在系统代理时自动切代理并按主机记忆路由。
+//! - `Custom`（自定义代理）：所有非本机/非局域网请求统一走用户指定的 HTTP/HTTPS/SOCKS5 代理；
+//!   本机与局域网私有地址依然直连。
+//! - `Direct`（不使用代理）：强制全部请求直连，忽略系统代理与环境变量。
 
 use std::collections::HashSet;
+use std::net::ToSocketAddrs;
 use std::time::{Duration, Instant};
 
 use parking_lot::RwLock;
 
 /// 通用桌面浏览器 User-Agent（供下载/封面/通用直连请求共用，避免跨平台模块互借常量）
 pub const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProxyMode {
+    #[default]
+    Auto,
+    Custom,
+    Direct,
+}
+
+impl ProxyMode {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "custom" => Self::Custom,
+            "direct" | "none" => Self::Direct,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Custom => "custom",
+            Self::Direct => "direct",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProxyConfig {
+    pub mode: ProxyMode,
+    pub url: String,
+}
+
+static PROXY_CONFIG: RwLock<ProxyConfig> = RwLock::new(ProxyConfig {
+    mode: ProxyMode::Auto,
+    url: String::new(),
+});
 
 static SHARED_AGENT: RwLock<Option<ureq::Agent>> = RwLock::new(None);
 /// 曾通过系统代理才连通的公网主机（如海外 Navidrome），后续直接优先走代理避免重复等直连超时；
@@ -25,11 +67,240 @@ static DETECTED_PROXY_CACHE: RwLock<Option<(Instant, Option<String>)>> = RwLock:
 /// 代理连接池缓存：同代理地址复用 TCP/TLS Keep-Alive，代理变更或传输失败时自动重建。
 static PROXY_AGENT_CACHE: RwLock<Option<(String, ureq::Agent)>> = RwLock::new(None);
 
+/// 规范化并校验代理地址：未填协议头时默认补 `http://`，校验 `ureq::Proxy` 与主机端口合法性。
+pub fn normalize_proxy_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(crate::i18n::pick(
+            "请输入代理服务器地址（如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080）",
+            "Please enter a proxy URL (e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080)",
+        )
+        .into());
+    }
+    let normalized = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let (scheme, _) = normalized.split_once("://").unwrap_or(("", ""));
+    let scheme_lc = scheme.to_ascii_lowercase();
+    if !matches!(
+        scheme_lc.as_str(),
+        "http" | "https" | "socks5" | "socks5h" | "socks4" | "socks4a"
+    ) {
+        return Err(crate::i18n::pick(
+            format!("不支持的代理协议：{scheme}（支持 http / https / socks5 / socks4）"),
+            format!(
+                "Unsupported proxy scheme: {scheme} (supported: http / https / socks5 / socks4)"
+            ),
+        ));
+    }
+    // ureq 支持 socks5://，将 socks5h:// 归一为 socks5://（ureq 的 socks5 默认远端解析域名）
+    let normalized = if let Some(rest) = normalized.strip_prefix("socks5h://") {
+        format!("socks5://{rest}")
+    } else if let Some(rest) = normalized.strip_prefix("SOCKS5H://") {
+        format!("socks5://{rest}")
+    } else {
+        normalized
+    };
+    let (host, port) = extract_proxy_endpoint(&normalized)?;
+    if host.is_empty() || port == 0 {
+        return Err(crate::i18n::pick(
+            "代理地址缺少有效的主机名或端口号",
+            "Proxy URL is missing a valid host or port",
+        )
+        .into());
+    }
+    ureq::Proxy::new(&normalized).map_err(|e| {
+        crate::i18n::pick(
+            format!("代理地址格式无效：{e}"),
+            format!("Invalid proxy URL: {e}"),
+        )
+    })?;
+    Ok(normalized)
+}
+
+fn extract_proxy_endpoint(proxy_url: &str) -> Result<(String, u16), String> {
+    let (_, rest) = proxy_url
+        .split_once("://")
+        .ok_or_else(|| crate::i18n::pick("代理地址格式无效", "Invalid proxy URL").to_string())?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let (host, port_opt) = if let Some(v6) = host_port.strip_prefix('[') {
+        let Some((h, tail)) = v6.split_once(']') else {
+            return Err(
+                crate::i18n::pick("IPv6 代理地址缺少右括号", "Invalid IPv6 proxy host").into(),
+            );
+        };
+        let p = tail.strip_prefix(':').map(|p| p.parse::<u16>());
+        (h.to_string(), p)
+    } else if let Some((h, p)) = host_port.rsplit_once(':') {
+        (h.to_string(), Some(p.parse::<u16>()))
+    } else {
+        (host_port.to_string(), None)
+    };
+    let default_port = if proxy_url.to_ascii_lowercase().starts_with("https://") {
+        443
+    } else if proxy_url.to_ascii_lowercase().starts_with("socks") {
+        1080
+    } else {
+        8080
+    };
+    let port = match port_opt {
+        Some(Ok(p)) if p > 0 => p,
+        Some(_) => {
+            return Err(crate::i18n::pick(
+                "代理端口号无效（范围 1-65535）",
+                "Invalid proxy port (must be 1-65535)",
+            )
+            .into())
+        }
+        None => default_port,
+    };
+    Ok((host, port))
+}
+
+/// 应用启动时从 SQLite 恢复代理配置（在任何后台网络线程启动前调用）
+pub fn init_from_db(conn: &rusqlite::Connection) {
+    let raw_mode = crate::db::get_setting(conn, "proxy_mode").unwrap_or_else(|| "auto".into());
+    let raw_url = crate::db::get_setting(conn, "proxy_url").unwrap_or_default();
+    let mut mode = ProxyMode::parse(&raw_mode);
+    let url = if raw_url.trim().is_empty() {
+        String::new()
+    } else {
+        normalize_proxy_url(&raw_url).unwrap_or_else(|_| raw_url.trim().to_string())
+    };
+    if mode == ProxyMode::Custom && (url.is_empty() || ureq::Proxy::new(&url).is_err()) {
+        mode = ProxyMode::Auto;
+    }
+    *PROXY_CONFIG.write() = ProxyConfig { mode, url };
+}
+
+pub fn get_proxy_config() -> ProxyConfig {
+    PROXY_CONFIG.read().clone()
+}
+
+/// 当前是否处于「自定义代理」模式且拥有有效代理地址
+pub fn custom_proxy_url() -> Option<String> {
+    let cfg = PROXY_CONFIG.read();
+    if cfg.mode == ProxyMode::Custom && !cfg.url.is_empty() {
+        Some(cfg.url.clone())
+    } else {
+        None
+    }
+}
+
+/// 更新代理配置并立即清空所有模块的 HTTP 连接池，使新配置零重启即时生效
+pub fn set_proxy_config(mode_str: &str, raw_url: &str) -> Result<ProxyConfig, String> {
+    let mode = ProxyMode::parse(mode_str);
+    let url = if mode == ProxyMode::Custom {
+        normalize_proxy_url(raw_url)?
+    } else if raw_url.trim().is_empty() {
+        String::new()
+    } else {
+        normalize_proxy_url(raw_url).unwrap_or_else(|_| raw_url.trim().to_string())
+    };
+    let next = ProxyConfig { mode, url };
+    *PROXY_CONFIG.write() = next.clone();
+    *SHARED_AGENT.write() = None;
+    *PROXY_PREFERRED_HOSTS.write() = None;
+    invalidate_proxy_cache();
+    crate::qq::rebuild_agents();
+    crate::cover::rebuild_public_agent();
+    Ok(next)
+}
+
+/// 测试代理连通性（自定义模式测所填代理端口握手延迟；自动模式探测当前系统代理并测连通性）
+pub fn test_proxy_connectivity(mode_str: &str, raw_url: &str) -> Result<String, String> {
+    let mode = ProxyMode::parse(mode_str);
+    let target_url = match mode {
+        ProxyMode::Custom => normalize_proxy_url(raw_url)?,
+        ProxyMode::Auto => match detect_system_proxy_url_fresh() {
+            Some(u) => u,
+            None => {
+                return Ok(crate::i18n::pick(
+                    "当前未检测到系统代理，网络请求将走直连".to_string(),
+                    "No system proxy detected; requests will connect directly".to_string(),
+                ));
+            }
+        },
+        ProxyMode::Direct => {
+            return Ok(crate::i18n::pick(
+                "当前为直连模式（不使用任何代理）".to_string(),
+                "Direct connection mode active (no proxy used)".to_string(),
+            ));
+        }
+    };
+    let (host, port) = extract_proxy_endpoint(&target_url)?;
+    let addrs: Vec<_> = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|e| {
+            crate::i18n::pick(
+                format!("无法解析代理服务器地址 {host}:{port}：{e}"),
+                format!("Failed to resolve proxy address {host}:{port}: {e}"),
+            )
+        })?
+        .collect();
+    if addrs.is_empty() {
+        return Err(crate::i18n::pick(
+            format!("无法解析代理服务器地址 {host}:{port}"),
+            format!("Could not resolve proxy address {host}:{port}"),
+        ));
+    }
+    let start = Instant::now();
+    let mut last_err = None;
+    for addr in addrs {
+        match std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(4)) {
+            Ok(stream) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                let ms = start.elapsed().as_millis().max(1);
+                return Ok(if mode == ProxyMode::Auto {
+                    crate::i18n::pick(
+                        format!("已检测到系统代理 {target_url}（连接正常，{ms} ms）"),
+                        format!("Detected system proxy {target_url} (reachable, {ms} ms)"),
+                    )
+                } else {
+                    crate::i18n::pick(
+                        format!("代理服务器 {target_url} 连接正常（{ms} ms）"),
+                        format!("Proxy server {target_url} is reachable ({ms} ms)"),
+                    )
+                });
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let err_detail = last_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "timeout".into());
+    Err(crate::i18n::pick(
+        format!("无法连接到代理服务器 {target_url}：{err_detail}"),
+        format!("Cannot connect to proxy server {target_url}: {err_detail}"),
+    ))
+}
+
+/// 按当前全局代理模式构建客户端：`Custom` 模式自动挂载用户代理，`Auto`/`Direct` 禁用环境变量隐式代理。
+pub fn build_configured_agent(
+    connect_timeout: Duration,
+    read_timeout: Duration,
+    redirects: Option<u32>,
+) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(connect_timeout)
+        .timeout_read(read_timeout)
+        .try_proxy_from_env(false);
+    if let Some(r) = redirects {
+        builder = builder.redirects(r);
+    }
+    if let Some(pu) = custom_proxy_url() {
+        if let Ok(proxy) = ureq::Proxy::new(&pu) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    builder.build()
+}
+
 fn build_shared_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(20))
-        .build()
+    build_configured_agent(Duration::from_secs(10), Duration::from_secs(20), None)
 }
 
 /// 进程级共享直连 HTTP 连接池（复用 TCP/TLS Keep-Alive，传输异常时自动重建）
@@ -68,7 +339,9 @@ pub fn sanitize_err(e: &ureq::Error) -> String {
         out.push_str(&rest[..q]);
         out.push_str("?<redacted>");
         let after = &rest[q + 1..];
-        if let Some(end) = after.find(|c: char| c.is_whitespace() || c == ':' || c == ')' || c == '"' || c == '\'') {
+        if let Some(end) =
+            after.find(|c: char| c.is_whitespace() || c == ':' || c == ')' || c == '"' || c == '\'')
+        {
             rest = &after[end..];
         } else {
             rest = "";
@@ -152,19 +425,24 @@ fn invalidate_proxy_cache() {
     *PROXY_AGENT_CACHE.write() = None;
 }
 
-fn proxy_agent_for(proxy_url: &str) -> Option<ureq::Agent> {
-    if let Some((ref cached_url, ref agent)) = *PROXY_AGENT_CACHE.read() {
-        if cached_url == proxy_url {
-            return Some(agent.clone());
+fn proxy_agent_for(proxy_url: &str, read_timeout: Duration) -> Option<ureq::Agent> {
+    if read_timeout == Duration::from_secs(30) {
+        if let Some((ref cached_url, ref agent)) = *PROXY_AGENT_CACHE.read() {
+            if cached_url == proxy_url {
+                return Some(agent.clone());
+            }
         }
     }
     let proxy = ureq::Proxy::new(proxy_url).ok()?;
     let agent = ureq::AgentBuilder::new()
         .proxy(proxy)
-        .timeout_connect(Duration::from_secs(5))
-        .timeout_read(Duration::from_secs(30))
+        .try_proxy_from_env(false)
+        .timeout_connect(Duration::from_secs(6))
+        .timeout_read(read_timeout)
         .build();
-    *PROXY_AGENT_CACHE.write() = Some((proxy_url.to_string(), agent.clone()));
+    if read_timeout == Duration::from_secs(30) {
+        *PROXY_AGENT_CACHE.write() = Some((proxy_url.to_string(), agent.clone()));
+    }
     Some(agent)
 }
 
@@ -172,16 +450,33 @@ fn build_direct_agent(connect_timeout: Duration, read_timeout: Duration) -> ureq
     ureq::AgentBuilder::new()
         .timeout_connect(connect_timeout)
         .timeout_read(read_timeout)
+        .try_proxy_from_env(false)
         .build()
 }
 
-/// 策略：代理优先，传输失败或无代理时自动回退直连（用于 GitHub 软件更新）。
+/// 策略：代理优先（用于 GitHub 软件更新）。
+/// - `Direct`：直接直连；
+/// - `Custom`：使用用户配置的自定义代理；
+/// - `Auto`：优先检测系统代理，传输失败或无代理时自动回退直连。
 pub fn call_proxy_then_direct<T>(
     read_timeout: Duration,
     f: impl Fn(&ureq::Agent) -> Result<T, ureq::Error>,
 ) -> Result<T, ureq::Error> {
+    let cfg = PROXY_CONFIG.read().clone();
+    match cfg.mode {
+        ProxyMode::Direct => {
+            let direct = build_direct_agent(Duration::from_secs(10), read_timeout);
+            return f(&direct);
+        }
+        ProxyMode::Custom if !cfg.url.is_empty() => {
+            if let Some(agent) = proxy_agent_for(&cfg.url, read_timeout) {
+                return f(&agent);
+            }
+        }
+        _ => {}
+    }
     if let Some(proxy_url) = detect_system_proxy_url() {
-        if let Some(agent) = proxy_agent_for(&proxy_url) {
+        if let Some(agent) = proxy_agent_for(&proxy_url, read_timeout) {
             match f(&agent) {
                 Ok(r) => return Ok(r),
                 // 已收到服务端 HTTP 状态码说明代理通道畅通，无需回退
@@ -194,8 +489,8 @@ pub fn call_proxy_then_direct<T>(
     f(&direct)
 }
 
-/// 策略：直连优先，传输失败时自动回退系统代理，并按主机记忆有效路由（用于 Navidrome）。
-/// 本机与内网地址（localhost / 127.* / 10.* / 172.16-31.* / 192.168.* / *.local）一律仅直连。
+/// 策略：本机与内网地址（localhost / 127.* / 10.* / 172.16-31.* / 192.168.* / *.local）一律仅直连；
+/// 公网地址按代理模式路由：`Direct` 仅直连，`Custom` 直接走自定义代理，`Auto` 直连优先失败回退系统代理并按主机记忆。
 pub fn call_direct_then_proxy<T>(
     url: &str,
     read_timeout: Duration,
@@ -203,14 +498,24 @@ pub fn call_direct_then_proxy<T>(
 ) -> Result<T, ureq::Error> {
     let host = extract_host(url);
     if host.is_empty() || is_local_host(&host) {
-        return match f(&shared_agent()) {
+        let direct = build_direct_agent(Duration::from_secs(10), read_timeout);
+        return match f(&direct) {
             Ok(r) => Ok(r),
             Err(e) if is_transport_err(&e) => {
-                rebuild_shared_agent();
                 f(&build_direct_agent(Duration::from_secs(10), read_timeout))
             }
             Err(e) => Err(e),
         };
+    }
+
+    let cfg = PROXY_CONFIG.read().clone();
+    if cfg.mode == ProxyMode::Direct {
+        return f(&build_direct_agent(Duration::from_secs(10), read_timeout));
+    }
+    if cfg.mode == ProxyMode::Custom && !cfg.url.is_empty() {
+        if let Some(agent) = proxy_agent_for(&cfg.url, read_timeout) {
+            return f(&agent);
+        }
     }
 
     let prefer_proxy = host_prefers_proxy(&host);
@@ -218,7 +523,7 @@ pub fn call_direct_then_proxy<T>(
 
     if prefer_proxy {
         if let Some(ref pu) = proxy_url {
-            if let Some(agent) = proxy_agent_for(pu) {
+            if let Some(agent) = proxy_agent_for(pu, read_timeout) {
                 match f(&agent) {
                     Ok(r) => return Ok(r),
                     Err(e @ ureq::Error::Status(..)) => return Err(e),
@@ -252,7 +557,7 @@ pub fn call_direct_then_proxy<T>(
     };
 
     if let Some(ref pu) = proxy_url {
-        if let Some(agent) = proxy_agent_for(pu) {
+        if let Some(agent) = proxy_agent_for(pu, read_timeout) {
             match f(&agent) {
                 Ok(r) => {
                     set_host_prefers_proxy(&host, true);
@@ -287,7 +592,7 @@ fn set_host_prefers_proxy(host: &str, prefer: bool) {
 }
 
 /// 提取 URL 的主机名（小写、去掉端口与 IPv6 方括号）
-fn extract_host(url: &str) -> String {
+pub(crate) fn extract_host(url: &str) -> String {
     let rest = url
         .trim()
         .split_once("://")
@@ -307,7 +612,7 @@ fn extract_host(url: &str) -> String {
 }
 
 /// 判断主机是否为本机或局域网私有地址（绝不走代理）
-fn is_local_host(host: &str) -> bool {
+pub(crate) fn is_local_host(host: &str) -> bool {
     if host == "localhost"
         || host == "::1"
         || host.ends_with(".local")
@@ -527,7 +832,9 @@ fn gnome_system_proxy() -> Option<String> {
 fn kde_system_proxy() -> Option<String> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
+        })?;
     let text = std::fs::read_to_string(base.join("kioslaverc")).ok()?;
     parse_kde_kioslaverc(&text)
 }
@@ -655,14 +962,37 @@ httpsProxy=http://127.0.0.1 7890
 
     #[test]
     fn local_host_detection() {
-        assert!(is_local_host(&extract_host("http://127.0.0.1:4533/rest/ping")));
+        assert!(is_local_host(&extract_host(
+            "http://127.0.0.1:4533/rest/ping"
+        )));
         assert!(is_local_host(&extract_host("http://localhost:4533")));
         assert!(is_local_host(&extract_host("http://[::1]:4533/rest/ping")));
         assert!(is_local_host(&extract_host("http://192.168.1.10:4533")));
         assert!(is_local_host(&extract_host("http://10.0.0.2:4533")));
         assert!(is_local_host(&extract_host("http://172.16.5.1:4533")));
         assert!(is_local_host(&extract_host("http://nas.local:4533")));
-        assert!(!is_local_host(&extract_host("https://demo.navidrome.org/rest/ping")));
+        assert!(!is_local_host(&extract_host(
+            "https://demo.navidrome.org/rest/ping"
+        )));
         assert!(!is_local_host(&extract_host("https://172.32.0.1:4533")));
+    }
+
+    #[test]
+    fn normalize_proxy_url_validates_and_defaults_scheme() {
+        assert_eq!(
+            normalize_proxy_url("127.0.0.1:7890").as_deref(),
+            Ok("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            normalize_proxy_url("socks5://127.0.0.1:10808").as_deref(),
+            Ok("socks5://127.0.0.1:10808")
+        );
+        assert_eq!(
+            normalize_proxy_url("socks5h://127.0.0.1:10808").as_deref(),
+            Ok("socks5://127.0.0.1:10808")
+        );
+        assert!(normalize_proxy_url("").is_err());
+        assert!(normalize_proxy_url("ftp://127.0.0.1:21").is_err());
+        assert!(normalize_proxy_url("http://127.0.0.1:99999").is_err());
     }
 }

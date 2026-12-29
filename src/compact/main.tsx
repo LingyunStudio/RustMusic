@@ -20,7 +20,7 @@ import { useVirtualWindow, virtualRows } from "../hooks/useVirtualWindow";
 import { initI18n, useI18n } from "../i18n";
 import { applyPalette, loadPalette } from "../skins/palette";
 import type { CompactState } from "../store/compact";
-import { initTheme, loadUiTheme } from "../theme";
+import { applyUiFontScale, initTheme, loadUiFontScale, loadUiTheme } from "../theme";
 import "../index.css";
 import "../themes/palette.css";
 import "./style.css";
@@ -28,6 +28,11 @@ import "./style.css";
 initI18n();
 initTheme();
 applyPalette(loadPalette());
+window.addEventListener("storage", (e) => {
+  if (!e.key || e.key === "rustmusic.uiFontScale") {
+    applyUiFontScale(loadUiFontScale());
+  }
+});
 
 const control = api.dlyricsMediaControl;
 const close = () => void control("compact_dismiss");

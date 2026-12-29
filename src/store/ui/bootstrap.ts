@@ -506,6 +506,11 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
         },
         closeAction: settings.closeAction ?? "tray",
         language: langPref,
+        proxyMode:
+          settings.proxyMode === "custom" || settings.proxyMode === "direct"
+            ? settings.proxyMode
+            : "auto",
+        proxyUrl: settings.proxyUrl ?? "",
         autoUpdate: settings.autoUpdate ?? true,
         wasapiExclusive: settings.wasapiExclusive ?? false,
         cacheLimit: settings.cacheLimit ?? 2 * 1024 * 1024 * 1024,

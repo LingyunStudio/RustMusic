@@ -5,17 +5,21 @@ import {
   ACCENTS,
   applyAccent,
   applyTheme,
+  applyUiFontScale,
   applyUiTheme,
+  clampUiFontScale,
   DLYRICS_DEFAULT_SUB_SCALE,
   loadAccent,
   loadDesktopLyricsColors,
   loadDesktopLyricsSubScale,
   loadTheme,
+  loadUiFontScale,
   loadUiTheme,
   saveAccent,
   saveDesktopLyricsColors,
   saveDesktopLyricsSubScale,
   saveTheme,
+  saveUiFontScale,
   saveUiTheme,
   type DesktopLyricsColors,
   type UiTheme,
@@ -59,6 +63,7 @@ type Fields = Pick<
   | "theme"
   | "uiTheme"
   | "accent"
+  | "uiFontScale"
   | "skin"
   | "fxAudio"
   | "setFxAudio"
@@ -101,6 +106,7 @@ type Fields = Pick<
   | "setTheme"
   | "setUiTheme"
   | "setAccent"
+  | "setUiFontScale"
   | "setSkin"
   | "openDesktopLyrics"
   | "closeDesktopLyrics"
@@ -195,6 +201,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
   theme: "light",
   uiTheme: "standard",
   accent: "amber",
+  uiFontScale: loadUiFontScale(),
   skin: "default",
   fxAudio: loadFxPref(),
   // ---------- 初始化 ----------
@@ -592,6 +599,13 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
     set({ accent: key });
     saveAccent(key);
     applyAccent(key);
+  },
+
+  setUiFontScale(scale) {
+    const clamped = clampUiFontScale(scale);
+    set({ uiFontScale: clamped });
+    saveUiFontScale(clamped);
+    applyUiFontScale(clamped);
   },
 
   setSkin(key) {

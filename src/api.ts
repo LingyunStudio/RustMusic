@@ -442,6 +442,10 @@ export const api = {
   setWasapiExclusive: (enabled: boolean) =>
     invoke<void>("set_wasapi_exclusive", { enabled }),
   setCloseAction: (action: string) => invoke<void>("set_close_action", { action }),
+  setProxyConfig: (mode: import("./types").ProxyMode, url: string) =>
+    invoke<{ mode: import("./types").ProxyMode; url: string }>("set_proxy_config", { mode, url }),
+  testProxyConfig: (mode: import("./types").ProxyMode, url: string) =>
+    invoke<string>("test_proxy_config", { mode, url }),
   setAutoUpdate: (enabled: boolean) => invoke<void>("set_auto_update", { enabled }),
   setLanguage: (lang: import("./types").LanguagePref, systemHint?: "zh" | "en") =>
     invoke<import("./types").LanguagePref>("set_language", { lang, systemHint }),

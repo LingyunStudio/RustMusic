@@ -15,7 +15,6 @@ pub async fn set_play_quality(
     quality: String,
 ) -> Result<(), String> {
     let key = match kind.as_str() {
-
         "qq" => {
             // QQ 音乐官方 App 完整档位：
             // standard(128k) / high(HQ 320k) / lossless(SQ 无损) / hires(Hi-Res 24bit)
@@ -24,7 +23,9 @@ pub async fn set_play_quality(
                 quality.as_str(),
                 "standard" | "high" | "lossless" | "hires" | "atmos_2" | "atmos" | "master"
             ) {
-                return Err(crate::i18n::pick("无效的音质选项", "Invalid audio quality option").into());
+                return Err(
+                    crate::i18n::pick("无效的音质选项", "Invalid audio quality option").into(),
+                );
             }
             "quality_qq".to_string()
         }
@@ -43,7 +44,9 @@ pub async fn set_play_quality(
                     | "sky"
                     | "jymaster"
             ) {
-                return Err(crate::i18n::pick("无效的音质选项", "Invalid audio quality option").into());
+                return Err(
+                    crate::i18n::pick("无效的音质选项", "Invalid audio quality option").into(),
+                );
             }
             "quality_netease".to_string()
         }
@@ -62,7 +65,9 @@ pub async fn set_play_quality(
                     | "viper_tape"
                     | "master"
             ) {
-                return Err(crate::i18n::pick("无效的音质选项", "Invalid audio quality option").into());
+                return Err(
+                    crate::i18n::pick("无效的音质选项", "Invalid audio quality option").into(),
+                );
             }
             "quality_kugou".to_string()
         }
@@ -132,6 +137,12 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
     let language = db::get_setting(&conn, "language")
         .map(|s| crate::i18n::normalize_pref(&s).to_string())
         .unwrap_or_else(|| "auto".to_string());
+    let proxy_cfg = crate::net::get_proxy_config();
+    let proxy_url = if proxy_cfg.url.is_empty() {
+        db::get_setting(&conn, "proxy_url").unwrap_or_default()
+    } else {
+        proxy_cfg.url
+    };
     Ok(SettingsPayload {
         volume,
         speed,
@@ -150,6 +161,8 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
         auto_update,
         wasapi_exclusive,
         language,
+        proxy_mode: proxy_cfg.mode.as_str().to_string(),
+        proxy_url,
     })
 }
 
@@ -202,6 +215,31 @@ pub async fn set_auto_update(state: State<'_, AppState>, enabled: bool) -> Resul
     let conn = state.db.lock();
     db::set_setting(&conn, "auto_update", if enabled { "true" } else { "false" });
     Ok(())
+}
+
+/// 设置网络代理模式与地址（"auto" | "custom" | "direct"），即时刷新全部 HTTP 连接池
+#[tauri::command]
+pub async fn set_proxy_config(
+    state: State<'_, AppState>,
+    mode: String,
+    url: String,
+) -> Result<serde_json::Value, String> {
+    let applied = crate::net::set_proxy_config(&mode, &url)?;
+    {
+        let conn = state.db.lock();
+        db::set_setting(&conn, "proxy_mode", applied.mode.as_str());
+        db::set_setting(&conn, "proxy_url", &applied.url);
+    }
+    Ok(json!({
+        "mode": applied.mode.as_str(),
+        "url": applied.url,
+    }))
+}
+
+/// 测试代理服务器连通性（不修改已保存设置）
+#[tauri::command]
+pub async fn test_proxy_config(mode: String, url: String) -> Result<String, String> {
+    super::blocking(move || crate::net::test_proxy_connectivity(&mode, &url)).await
 }
 /// 解析当前生效的缓存根目录：用户设置了 `cache_dir` 且非空则用之，否则回落默认 `app_data`
 // 新目录可能尚不存在。沿最近的现有父目录解析符号链接和 Windows 长路径前缀。

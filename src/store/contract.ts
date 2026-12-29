@@ -180,6 +180,11 @@ export interface Store {
   closeAction: "tray" | "exit";
   /** 界面语言：auto = 自动检测系统语言（默认）；zh = 简体中文；en = English */
   language: import("../types").LanguagePref;
+  /** 网络代理模式：auto = 自动跟随系统（默认）；custom = 自定义代理；direct = 不使用代理 */
+  proxyMode: import("../types").ProxyMode;
+  /** 自定义代理地址 */
+  proxyUrl: string;
+  setProxyConfig(mode: import("../types").ProxyMode, url: string): Promise<boolean>;
   /** 启动时自动检查 GitHub 更新（默认开启） */
   autoUpdate: boolean;
   /** WASAPI 独占模式（默认关闭；切换后下一首生效） */
@@ -207,6 +212,8 @@ export interface Store {
   /** 界面风格（标准/拟物/液态玻璃），驱动 html[data-ui] 与主题样式作用域 */
   uiTheme: import("../theme").UiTheme;
   accent: string;
+  /** 软件全局字体缩放比例（0.85..1.20，1 = 默认标准大小） */
+  uiFontScale: number;
   savedOnline: Record<string, boolean>;
   likedOnline: import("../types").PlaylistEntryMeta[];
   /** “最近播放”的在线曲目部分（含 lastPlayed 用于合并排序） */
@@ -450,6 +457,7 @@ export interface Store {
   setTheme(t: "dark" | "light"): void;
   setUiTheme(t: import("../theme").UiTheme): void;
   setAccent(key: string): void;
+  setUiFontScale(scale: number): void;
   /** 当前皮肤 key（"default" = 内置氛围背景） */
   skin: string;
   setSkin(key: string): void;
