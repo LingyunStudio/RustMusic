@@ -70,6 +70,28 @@ export function saveDesktopLyricsColors(c: DesktopLyricsColors) {
   localStorage.setItem(DLYRICS_COLOR_KEY, JSON.stringify(c));
 }
 
+const DLYRICS_SUB_SCALE_KEY = "rustmusic.dlyrics.subScale";
+export const DLYRICS_DEFAULT_SUB_SCALE = 0.58;
+
+
+export function loadDesktopLyricsSubScale(): number {
+  try {
+    const v = Number(localStorage.getItem(DLYRICS_SUB_SCALE_KEY));
+    return Number.isFinite(v) && v >= 0.5 && v <= 1
+      ? Math.round(v * 100) / 100
+      : DLYRICS_DEFAULT_SUB_SCALE;
+  } catch {
+    return DLYRICS_DEFAULT_SUB_SCALE;
+  }
+}
+
+export function saveDesktopLyricsSubScale(scale: number) {
+  const clamped = Math.round(Math.min(1, Math.max(DLYRICS_DEFAULT_SUB_SCALE, scale)) * 100) / 100;
+  try {
+    localStorage.setItem(DLYRICS_SUB_SCALE_KEY, String(clamped));
+  } catch {}
+}
+
 // ---------- 播放页歌词配色 ----------
 // 已移除手动三色设置：播放页歌词颜色由封面调色板自适应决定
 // （utils.lyricAdaptiveColors：最坏情况对比度 + 阴影/遮罩补偿 +

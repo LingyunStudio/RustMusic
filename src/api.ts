@@ -614,6 +614,9 @@ export const api = {
   /** 任务栏歌词显示范围（"all" 或显示器设备名） */
   taskbarLyricsSetDisplay: (display: string) =>
     invoke<void>("taskbar_lyrics_set_display", { display }),
+  /** 任务栏歌词对齐方式（"left" | "center" | "right"） */
+  taskbarLyricsSetAlign: (align: "left" | "center" | "right") =>
+    invoke<void>("taskbar_lyrics_set_align", { align }),
   desktopLyricsUnlock: () => invoke<void>("desktop_lyrics_unlock"),
   desktopLyricsIsOpen: () => invoke<boolean>("desktop_lyrics_is_open"),
   /** 远程封面经后端下载落盘（绕开 WebKit 系统代理依赖），返回本地路径 */

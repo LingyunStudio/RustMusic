@@ -13,7 +13,7 @@ import { createRoot } from "react-dom/client";
 import type { LyricLine } from "../types";
 import { estimateLyricWidth, findActiveLyricIndex, lyricLineProgress } from "../utils";
 import { initI18n, useI18n } from "../i18n";
-import { initTheme } from "../theme";
+import { initTheme, loadDesktopLyricsSubScale } from "../theme";
 import { PLATFORM } from "../platform";
 import "./desktop-lyrics.css";
 import { lyricLayout } from "./layout";
@@ -42,6 +42,8 @@ interface PushPayload {
     unsung: string;
     next: string;
   };
+  /** 下一句相对主行字号比例（0.58..1.0） */
+  subScale?: number;
 }
 
 const DEFAULT_COLORS = {
@@ -104,6 +106,7 @@ function DesktopLyrics() {
   const [alwaysTop, setAlwaysTop] = useState(true);
   // 窗口内尺寸（缩放时字号等比跟随：以宽度 800 为基准）
   const [viewport, setViewport] = useState(() => ({ width: innerWidth, height: innerHeight }));
+  const [localSubScale, setLocalSubScale] = useState(loadDesktopLyricsSubScale);
   const [activeIdx, setActiveIdx] = useState(-1);
   const posRef = useRef(0);
   const posAtRef = useRef(performance.now());
@@ -122,6 +125,9 @@ function DesktopLyrics() {
     let disposed = false;
     const unbinds: Array<() => void> = [];
     const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === "rustmusic.dlyrics.subScale") {
+        setLocalSubScale(loadDesktopLyricsSubScale());
+      }
       if (!e.key || e.key.includes("theme") || e.key.includes("ui")) {
         initTheme();
       }
@@ -263,45 +269,48 @@ function DesktopLyrics() {
     return () => window.removeEventListener("resize", resize);
   }, []);
 
-  // hover 判定：mouseenter/mouseleave/mousemove 事件（跟随真实光标）+
-  // 空闲兜底（3s 无任何鼠标活动即收起半透明底）。绝不读光标位置：
-  // cursorPosition 取的是 X 服务器指针，XTest 合成输入会把该指针永久
-  // 卡死在窗口内某点（真实鼠标是 Wayland 指针，影响不到它），轮询式
-  // 判定会因此永远认为"光标在窗口内"——灰底永远不消失
-  const lastMouseAt = useRef(0);
-  const insideRef = useRef(false);
+  // hover 判定：仅在光标真正进入歌词内容/阴影面板（.dl-card / .dl-group）时激活，
+  // 避免大尺寸透明窗口下光标在远离阴影的空白边缘就提前亮起底板。
+  const hoverRef = useRef(false);
+  hoverRef.current = hover;
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const insideGroupRef = useRef(false);
+
+  const scheduleHide = (delayMs: number) => {
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = setTimeout(() => {
+      hideTimerRef.current = null;
+      setHover(false);
+    }, delayMs);
+  };
+
+  const activateHover = () => {
+    insideGroupRef.current = true;
+    setHover((prev) => (prev ? prev : true));
+    scheduleHide(3000);
+  };
+
+  const keepGroupHover = () => {
+    if (!hoverRef.current) return;
+    insideGroupRef.current = true;
+    scheduleHide(3000);
+  };
+
+  const leaveGroupHover = () => {
+    insideGroupRef.current = false;
+    if (!hoverRef.current) return;
+    scheduleHide(160);
+  };
+
   useEffect(() => {
-    let hideTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleHide = () => {
-      if (hideTimer) clearTimeout(hideTimer);
-      // 光标明确在窗口内时给予 3s 空闲兜底（避免停在按钮上 0.8s 就闪消失）；
-      // 离开窗口后 800ms 快速收起——按需一次性 setTimeout 替代常驻 300ms setInterval
-      hideTimer = setTimeout(() => {
-        hideTimer = null;
-        setHover(false);
-      }, insideRef.current ? 3000 : 800);
+    const onWinLeave = () => {
+      insideGroupRef.current = false;
+      scheduleHide(120);
     };
-    const mark = () => {
-      lastMouseAt.current = Date.now();
-      setHover((prev) => (prev ? prev : true));
-      scheduleHide();
-    };
-    const onEnter = () => {
-      insideRef.current = true;
-      mark();
-    };
-    const onLeave = () => {
-      insideRef.current = false;
-      scheduleHide();
-    };
-    window.addEventListener("mousemove", mark);
-    document.documentElement.addEventListener("mouseenter", onEnter);
-    document.documentElement.addEventListener("mouseleave", onLeave);
+    document.documentElement.addEventListener("mouseleave", onWinLeave);
     return () => {
-      window.removeEventListener("mousemove", mark);
-      document.documentElement.removeEventListener("mouseenter", onEnter);
-      document.documentElement.removeEventListener("mouseleave", onLeave);
-      if (hideTimer) clearTimeout(hideTimer);
+      document.documentElement.removeEventListener("mouseleave", onWinLeave);
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
   }, []);
 
@@ -406,9 +415,30 @@ function DesktopLyrics() {
       ? syncedLines[activeIdx + 1]
       : null;
 
+  const subScale = data.subScale ?? localSubScale;
+  const prevSubScaleRef = useRef<number | null>(null);
+  useEffect(() => {
+    const prev = prevSubScaleRef.current;
+    prevSubScaleRef.current = subScale;
+    if (prev == null || subScale <= prev + 0.005) return;
+    // 调大下一句字号比例时按需温和扩展窗口高度，确保主行不缩小、下一句真正放大至与主行一致
+    const prevLayout = lyricLayout(viewport.width, viewport.height, prev);
+    const neededH = Math.min(
+      260,
+      Math.max(96, Math.ceil(prevLayout.chrome + prevLayout.base * (1.25 + subScale * 1.224) + 6))
+    );
+    if (neededH > viewport.height + 1) {
+      void import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow, LogicalSize }) =>
+          getCurrentWindow().setSize(new LogicalSize(viewport.width, neededH))
+        )
+        .catch(() => {});
+    }
+  }, [subScale, viewport.width, viewport.height]);
+
   // 字号随窗口宽度等比缩放（800 为基准）；超宽行再按视觉宽度折减——
   // 长句按可用宽度缩小，过矮时优先保留当前行
-  const layout = lyricLayout(viewport.width, viewport.height);
+  const layout = lyricLayout(viewport.width, viewport.height, subScale);
   const sub = data.showTrans !== false && active?.trans ? active.trans : next?.text;
   const mainFont = layout.primary(estimateLyricWidth(active?.text ?? ""));
   const nextFont = layout.secondary(estimateLyricWidth(sub ?? ""));
@@ -469,32 +499,38 @@ function DesktopLyrics() {
   };
   const startResize = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
+    e.stopPropagation();
     void (async () => {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       await getCurrentWindow().startResizeDragging("SouthEast");
     })().catch(() => {});
   };
 
+  const startWindowDrag = (e: React.MouseEvent) => {
+    if (e.button !== 0 || locked) return;
+    if ((e.target as HTMLElement | null)?.closest("button, .dl-resize")) return;
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke("desktop_lyrics_start_drag"))
+      .catch(() => {});
+  };
+
   const showChrome = !locked && (hover || DEBUG_HOVER);
 
   return (
-    // 全窗拖拽热区（含歌词上方空白）；hover 才浮现半透明圆角阴影框、控制条与清晰缩放手柄。
-    // 拖动走系统 WM 协议（data-tauri-drag-region）——原生、零 IPC 压力
-    <div
-      data-tauri-drag-region
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      onMouseMove={() => setHover(true)}
-      className="dl-root"
-    >
+    // 仅实际可见的歌词与悬停面板（.dl-card / .dl-group）响应悬停与拖拽，空白外边距不误触阴影
+    <div className="dl-root">
       <div
-        data-tauri-drag-region
         className={`dl-frame${!TRANSPARENT ? " is-opaque" : ""}${showChrome ? " is-hover" : ""}`}
       >
       <div className="dl-stage">
-        <div className="dl-group">
+        <div
+          onMouseDown={showChrome ? startWindowDrag : undefined}
+          onMouseMove={keepGroupHover}
+          onMouseLeave={leaveGroupHover}
+          className="dl-group"
+        >
           <div
-            data-tauri-drag-region
+            onMouseDown={startWindowDrag}
             aria-hidden={!showChrome}
             className="dl-controls"
           >
@@ -551,11 +587,7 @@ function DesktopLyrics() {
           </button>
           <button
             className="dl-btn dl-btn-sm"
-            style={
-              alwaysTop
-                ? { background: colors.sung, color: "#1a1206" }
-                : { color: "rgba(255,255,255,0.88)" }
-            }
+            style={{ color: alwaysTop ? colors.sung : "rgba(255,255,255,0.88)" }}
             onClick={toggleTop}
             title={
               alwaysTop
@@ -563,7 +595,7 @@ function DesktopLyrics() {
                 : tr("置顶（点击后窗口总在最前）", "Pin always on top")
             }
           >
-            <Pin size={15} />
+            <Pin size={15} fill={alwaysTop ? "currentColor" : "none"} />
           </button>
           <button
             className="dl-btn dl-btn-sm"
@@ -574,7 +606,12 @@ function DesktopLyrics() {
             <X size={16} />
           </button>
           </div>
-        <div className="dl-card">
+        <div
+          onMouseDown={startWindowDrag}
+          onMouseEnter={activateHover}
+          onMouseMove={activateHover}
+          className="dl-card"
+        >
         {data.synced && active ? (
           <>
             <div
@@ -608,7 +645,14 @@ function DesktopLyrics() {
             </div>
             {/* 副行：有翻译优先显示翻译（三行同屏会超高被裁，翻译比预览下一句更有用） */}
             {layout.showSecond && sub && (
-              <div className="dl-sub-line" style={{ fontSize: nextFont, color: colors.next }}>
+              <div
+                className="dl-sub-line"
+                style={{
+                  fontSize: nextFont,
+                  fontWeight: subScale >= 0.92 ? 700 : 550,
+                  color: colors.next,
+                }}
+              >
                 {sub}
               </div>
             )}

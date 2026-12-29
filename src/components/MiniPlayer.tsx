@@ -299,15 +299,15 @@ export default function MiniPlayer() {
               onWheel={(e) => setVolume(volume - Math.sign(e.deltaY) * 0.05)}
               title={tr("音量", "Volume") + " " + Math.round(volume * 100) + "%"}
             >
-              {volume === 0 ? <VolumeX size={layout.winIconSize + 2} /> : <Volume2 size={layout.winIconSize + 2} />}
+              {volume === 0 ? <VolumeX size={layout.winIconSize + 1} /> : <Volume2 size={layout.winIconSize + 1} />}
             </button>
             <button
               style={{ width: layout.winBtnSize, height: layout.winBtnSize }}
               className="grid place-items-center rounded text-[var(--ink-2)] hover:bg-[var(--shade)] hover:text-[var(--accent)]"
               onClick={() => void api.dlyricsMediaControl("compact_queue")}
-              title={tr("播放列表", "Play queue")}
+              title={tr("播放队列", "Play queue")}
             >
-              <ListMusic size={layout.winIconSize + 2} />
+              <ListMusic size={layout.winIconSize + 1} />
             </button>
             <button
               style={{ width: layout.winBtnSize, height: layout.winBtnSize }}

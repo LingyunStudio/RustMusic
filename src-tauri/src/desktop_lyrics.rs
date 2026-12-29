@@ -14,13 +14,107 @@ use crate::AppState;
 
 static DLYRICS_GEOM_TX: Mutex<Option<Sender<()>>> = Mutex::new(None);
 static DLYRICS_OP_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+#[cfg(windows)]
+static DLYRICS_DRAGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+const CTRL_STRIP: f64 = 40.0;
+const MAX_BODY_H: f64 = 220.0;
 
 fn dlyrics_op_lock() -> &'static tauri::async_runtime::Mutex<()> {
     DLYRICS_OP_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
 }
 
+/// 启动桌面歌词窗口拖拽：Windows 下使用原生光标追踪 + SetWindowPos，
+/// 彻底规避 HTCAPTION 靠近屏幕顶部触发 Win11 Aero Snap 纵向拉满与顶部坐标回弹限制。
+pub(crate) fn start_drag(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, POINT, RECT};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, GetSystemMetrics, GetWindowRect, IsWindow, SetWindowPos, SM_SWAPBUTTON,
+            SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        };
+
+        let Some(hwnd_raw) = app
+            .get_webview_window("desktop-lyrics")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as isize)
+        else {
+            return;
+        };
+        if DLYRICS_DRAGGING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let app2 = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("dlyrics-drag".into())
+            .spawn(move || {
+                unsafe {
+                    let hwnd = HWND(hwnd_raw as *mut _);
+                    let (mut origin_pt, mut origin_rc) = (POINT::default(), RECT::default());
+                    if GetCursorPos(&mut origin_pt).is_ok()
+                        && GetWindowRect(hwnd, &mut origin_rc).is_ok()
+                    {
+                        let btn = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+                            VK_RBUTTON
+                        } else {
+                            VK_LBUTTON
+                        };
+                        let mut last_pt = origin_pt;
+                        let mut moved = false;
+                        let mut cancelled = false;
+                        while IsWindow(Some(hwnd)).as_bool() && GetAsyncKeyState(btn.0 as i32) < 0 {
+                            if GetAsyncKeyState(VK_ESCAPE.0 as i32) < 0 {
+                                let _ = SetWindowPos(
+                                    hwnd,
+                                    None,
+                                    origin_rc.left,
+                                    origin_rc.top,
+                                    0,
+                                    0,
+                                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                                );
+                                cancelled = true;
+                                break;
+                            }
+                            let mut cur = POINT::default();
+                            if GetCursorPos(&mut cur).is_ok() && cur != last_pt {
+                                last_pt = cur;
+                                moved = true;
+                                let nx = origin_rc.left + (cur.x - origin_pt.x);
+                                let ny = origin_rc.top + (cur.y - origin_pt.y);
+                                let _ = SetWindowPos(
+                                    hwnd,
+                                    None,
+                                    nx,
+                                    ny,
+                                    0,
+                                    0,
+                                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                                );
+                            }
+                            std::thread::sleep(Duration::from_millis(4));
+                        }
+                        if moved && !cancelled {
+                            persist_dlyrics_geom(&app2);
+                        }
+                    }
+                }
+                DLYRICS_DRAGGING.store(false, Ordering::Release);
+            });
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(w) = app.get_webview_window("desktop-lyrics") {
+            let _ = w.start_dragging();
+        }
+    }
+}
+
 fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
-    const CTRL_STRIP: f64 = 40.0;
     let w = app.get_webview_window("desktop-lyrics")?;
     if !w.is_visible().ok()? || w.is_minimized().ok()? {
         return None;
@@ -34,7 +128,7 @@ fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
         size.width,
         size.height,
         80,
-        48,
+        24,
     ) {
         return None;
     }
@@ -43,7 +137,7 @@ fn capture_dlyrics_geom(app: &AppHandle) -> Option<String> {
         pos.x,
         pos.y,
         size.width as f64 / scale,
-        ((size.height as f64 / scale) - CTRL_STRIP).max(32.0)
+        ((size.height as f64 / scale) - CTRL_STRIP).clamp(32.0, MAX_BODY_H)
     ))
 }
 
@@ -88,11 +182,25 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("desktop-lyrics") {
         if w.outer_position().is_ok() {
             let _ = w.unminimize();
-            if let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) {
+            let _ = w.set_max_size(Some(tauri::LogicalSize::new(
+                2400.0,
+                MAX_BODY_H + CTRL_STRIP,
+            )));
+            if let (Ok(mut p), Ok(mut s)) = (w.outer_position(), w.outer_size()) {
+                let sf = w.scale_factor().unwrap_or(1.0).max(0.5);
+                let max_ph = ((MAX_BODY_H + CTRL_STRIP) * sf).round() as u32;
+                if s.height > max_ph + 8 {
+                    let target_lh = 96.0 + CTRL_STRIP;
+                    let target_ph = (target_lh * sf).round() as u32;
+                    p.y += ((s.height.saturating_sub(target_ph)) / 2) as i32;
+                    s.height = target_ph;
+                    let _ = w.set_size(tauri::LogicalSize::new(s.width as f64 / sf, target_lh));
+                    let _ = w.set_position(tauri::PhysicalPosition::new(p.x, p.y));
+                }
                 if s.width >= 80
-                    && s.height >= 48
+                    && s.height >= 24
                     && !crate::window_geom::is_rect_visible_on_monitors(
-                        &app, p.x, p.y, s.width, s.height, 80, 48,
+                        &app, p.x, p.y, s.width, s.height, 80, 24,
                     )
                 {
                     let _ = w.center();
@@ -148,7 +256,6 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             .unwrap_or((120.0, 640.0))
     };
 
-    const CTRL_STRIP: f64 = 40.0;
     let primary_sf = app
         .primary_monitor()
         .ok()
@@ -161,6 +268,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
         let conn = st.db.lock();
         db::get_setting(&conn, "dlyrics_geom")
     };
+    let mut sanitized_oversized = false;
     let parsed = saved.and_then(|s| {
         let (is_v2, rest) = match s.strip_prefix("v2,") {
             Some(r) => (true, r),
@@ -174,37 +282,57 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
         (p.len() == 4 && p.iter().all(|n| n.is_finite()))
             .then(|| (p[0], p[1], p[2].max(256.0), p[3].max(32.0), is_v2))
     });
-    // 在建窗前校验目标物理矩形是否落在任一在线显示器内，避免 Linux/macOS 在未 show 前读取
-    // 异步/未初始化的 outer_position/outer_size 误判越界并重置为居中。
+    // 在建窗前校验目标物理矩形是否落在任一在线显示器内，并自动修复曾被 Aero Snap 拉满的异常高度。
     let (builder_x, builder_y, ww, hh, physical_pos) = match parsed {
-        Some((x, y, ww, hh, true)) => {
+        Some((x, y, ww, raw_hh, true)) => {
             let px = x.round() as i32;
-            let py = y.round() as i32;
-            let total_h = hh + CTRL_STRIP;
+            let mut py = y.round() as i32;
             let est_sf = crate::window_geom::monitor_scale_factor_for_rect(
                 &app,
                 px,
                 py,
                 (ww * primary_sf).round() as u32,
-                (total_h * primary_sf).round() as u32,
+                ((raw_hh + CTRL_STRIP) * primary_sf).round() as u32,
             )
             .unwrap_or(primary_sf);
+            let hh = if raw_hh > MAX_BODY_H {
+                sanitized_oversized = true;
+                let clamped = if raw_hh > 320.0 { 96.0 } else { MAX_BODY_H };
+                py += ((raw_hh - clamped) * 0.5 * est_sf).round() as i32;
+                clamped
+            } else {
+                raw_hh
+            };
+            let total_h = hh + CTRL_STRIP;
             let pw = (ww * est_sf).round() as u32;
             let ph = (total_h * est_sf).round() as u32;
-            if crate::window_geom::is_rect_visible_on_monitors(&app, px, py, pw, ph, 80, 48) {
-                (px as f64 / primary_sf, py as f64 / primary_sf, ww, hh, Some((px, py)))
+            if crate::window_geom::is_rect_visible_on_monitors(&app, px, py, pw, ph, 80, 24) {
+                (
+                    px as f64 / primary_sf,
+                    py as f64 / primary_sf,
+                    ww,
+                    hh,
+                    Some((px, py)),
+                )
             } else {
                 let (dx, dy) = default_pos();
                 (dx, dy - CTRL_STRIP, ww, hh, None)
             }
         }
-        Some((x, y, ww, hh, false)) => {
-            let ly = y - CTRL_STRIP;
+        Some((x, y, ww, raw_hh, false)) => {
+            let (hh, y_adj) = if raw_hh > MAX_BODY_H {
+                sanitized_oversized = true;
+                let clamped = if raw_hh > 320.0 { 96.0 } else { MAX_BODY_H };
+                (clamped, y + (raw_hh - clamped) * 0.5)
+            } else {
+                (raw_hh, y)
+            };
+            let ly = y_adj - CTRL_STRIP;
             let px = (x * primary_sf).round() as i32;
             let py = (ly * primary_sf).round() as i32;
             let pw = (ww * primary_sf).round() as u32;
             let ph = ((hh + CTRL_STRIP) * primary_sf).round() as u32;
-            if crate::window_geom::is_rect_visible_on_monitors(&app, px, py, pw, ph, 80, 48) {
+            if crate::window_geom::is_rect_visible_on_monitors(&app, px, py, pw, ph, 80, 24) {
                 (x, ly, ww, hh, None)
             } else {
                 let (dx, dy) = default_pos();
@@ -236,6 +364,7 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
             .resizable(true)
             .maximizable(false)
             .min_inner_size(256.0, 72.0)
+            .max_inner_size(2400.0, MAX_BODY_H + CTRL_STRIP)
             .focused(false)
             .shadow(false);
 
@@ -271,6 +400,9 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
         let _ = win.set_size(tauri::LogicalSize::new(ww, hh + CTRL_STRIP));
     }
     win.show().map_err(|e| e.to_string())?;
+    if sanitized_oversized {
+        persist_dlyrics_geom_async(&app);
+    }
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         use windows::Win32::Foundation::HWND;

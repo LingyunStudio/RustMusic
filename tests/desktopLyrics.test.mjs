@@ -19,3 +19,16 @@ test("恢复大窗口时短句背景只包住工具栏和歌词", () => {
   const panel = layout.chrome + 1.25 * layout.primary(22) + 1.2 * layout.secondary(12) + 2;
   assert.ok(panel < 136);
 });
+
+test("下一句字号支持从默认比例调至与正在播放的主行等大且不溢出窗口", () => {
+  for (const ratio of [0.58, 0.75, 0.9, 1.0]) {
+    for (const [width, height] of [[360, 118], [760, 118], [760, 150], [1200, 220]]) {
+      const layout = lyricLayout(width, height, ratio);
+      const heightUsed = layout.primary(8) * 1.25 + (layout.showSecond ? layout.secondary(8) * 1.2 + 2 : 0);
+      assert.ok(heightUsed + layout.chrome <= height - 2, `ratio=${ratio} ${width}×${height}`);
+      if (ratio === 1.0) {
+        assert.equal(layout.secondary(10), layout.primary(10));
+      }
+    }
+  }
+});

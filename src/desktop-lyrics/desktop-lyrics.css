@@ -17,35 +17,6 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-:root {
-  --dl-bar-bg: rgba(24, 21, 18, 0.82);
-  --dl-bar-border: rgba(255, 255, 255, 0.14);
-}
-
-html[data-theme="light"] {
-  --dl-bar-bg: rgba(34, 30, 26, 0.84);
-  --dl-bar-border: rgba(255, 255, 255, 0.18);
-}
-
-html[data-ui="liquid"] {
-  --dl-bar-bg: rgba(22, 24, 34, 0.72);
-}
-
-html[data-ui="skeuo"] {
-  --dl-bar-bg: rgba(34, 29, 24, 0.88);
-  --dl-bar-border: rgba(255, 232, 194, 0.18);
-}
-
-html[data-ui="sheep"] {
-  --dl-bar-bg: rgba(12, 22, 32, 0.88);
-  --dl-bar-border: rgba(230, 195, 122, 0.34);
-}
-
-html[data-ui="sheep"][data-theme="light"] {
-  --dl-bar-bg: rgba(114, 24, 24, 0.90);
-  --dl-bar-border: rgba(242, 206, 138, 0.42);
-}
-
 .dl-root {
   width: 100%;
   height: 100%;
@@ -86,6 +57,7 @@ html[data-ui="sheep"][data-theme="light"] {
 }
 
 .dl-frame.is-hover .dl-group {
+  pointer-events: auto;
   background: rgba(18, 18, 23, 0.68);
   box-shadow: inset 0 0 0 1px #ffffff30, 0 2px 5px #0003;
 }
@@ -96,13 +68,12 @@ html[data-ui="sheep"][data-theme="light"] {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 2px;
-  padding: 2px 5px;
-  border-radius: 16px;
+  gap: 3px;
+  padding: 0 2px;
   color: #fff;
   pointer-events: auto;
-  background: var(--dl-bar-bg);
-  box-shadow: inset 0 0 0 1px var(--dl-bar-border);
+  background: transparent;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.48));
 }
 
 /* Reserve the same space without moving the text on hover or lock. */
@@ -119,19 +90,19 @@ html[data-ui="sheep"][data-theme="light"] {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  transition: filter 120ms ease, background-color 120ms ease;
+  border-radius: 999px;
+  transition: transform 120ms ease, filter 120ms ease, background-color 120ms ease;
 }
 
 .dl-btn:hover {
   filter: brightness(1.22);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .dl-btn-lg {
   font-size: 15px;
-  width: 32px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
 }
 
 .dl-btn-sm {
@@ -152,12 +123,16 @@ html[data-ui="sheep"][data-theme="light"] {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 0;
+  padding: 2px 4px;
   text-shadow: 0 1px 3px #0009;
   border-radius: 16px;
-  pointer-events: none;
+  pointer-events: auto;
   max-width: 100%;
   background: transparent;
+}
+
+.dl-card * {
+  pointer-events: none;
 }
 
 .dl-line-wrap {
@@ -188,23 +163,22 @@ html[data-ui="sheep"][data-theme="light"] {
 
 .dl-resize {
   position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 15px;
-  height: 15px;
-  border-radius: 8px;
+  right: 4px;
+  bottom: 4px;
+  width: 14px;
+  height: 14px;
   cursor: nwse-resize;
   z-index: 12;
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  background: rgba(14, 13, 16, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-  color: rgba(255, 255, 255, 0.92);
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.65);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
   opacity: 0;
-  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: opacity 140ms ease, color 140ms ease;
 }
 
 .dl-frame.is-hover .dl-resize {
@@ -213,8 +187,6 @@ html[data-ui="sheep"][data-theme="light"] {
 }
 
 .dl-resize:hover {
-  background: rgba(14, 13, 16, 0.92);
-  border-color: rgba(255, 196, 94, 0.85);
   color: #ffc45e;
 }
 

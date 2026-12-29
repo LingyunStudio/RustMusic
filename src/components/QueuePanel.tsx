@@ -118,6 +118,25 @@ export default function QueuePanel() {
   });
 
   const asideRef = useRef<HTMLElement | null>(null);
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelLeave = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  const scheduleLeave = () => {
+    cancelLeave();
+    if (saveModalOpen || pinnedIndex >= 0) return;
+    leaveTimerRef.current = setTimeout(() => {
+      leaveTimerRef.current = null;
+      if (!saveModalOpen) setQueueOpen(false);
+    }, 240);
+  };
+
+  useEffect(() => () => cancelLeave(), []);
 
   // 点击队列面板外部或按 Esc 自动关闭（保存歌单弹窗打开期间暂停外部点击关闭，避免点输入框误关面板）
   useEffect(() => {
@@ -152,7 +171,13 @@ export default function QueuePanel() {
     // 窗口级浮层（与音量弹出/右键菜单同语言：glass-strong + 圆角 + 浮起阴影）：
     // 悬挂在播放条上方右侧，不挤占内容区布局——侧栏挤位会把窄页面的
     // 标题/搜索框压到竖排换行；bottom 88px = 播放条占位 84px + 4px 空隙
-    <aside data-surface="player" ref={asideRef} className={asideClass}>
+    <aside
+      data-surface="player"
+      ref={asideRef}
+      className={asideClass}
+      onMouseEnter={cancelLeave}
+      onMouseLeave={scheduleLeave}
+    >
       <div className={`h-14 px-5 flex items-center justify-between shrink-0 ${isLiquid || isSheep ? "border-b border-[var(--line)]" : ""}`}>
         <span className="text-[13.5px] font-semibold flex items-center gap-2.5 text-[var(--ink)]">
           <ListMusic size={15} className="text-[var(--accent)]" />
@@ -298,10 +323,21 @@ export default function QueuePanel() {
         </div>
         <LocateCurrentPill
           show={pill.show}
+          atTop={pill.atTop}
+          atBottom={pill.atBottom}
+          onTop={() => {
+            followRef.current = false;
+            pill.toTop();
+          }}
           onClick={() => {
             followRef.current = true;
             pill.locate();
           }}
+          onBottom={() => {
+            followRef.current = false;
+            pill.toBottom();
+          }}
+          className="absolute inset-x-0 bottom-3"
         />
       </div>
 

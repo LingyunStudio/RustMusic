@@ -35,6 +35,14 @@ use transport::{Mode, Playback};
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 static CUES: std::sync::LazyLock<Mutex<cues::Cues>> = std::sync::LazyLock::new(Default::default);
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Align {
+    Left,
+    Center,
+    #[default]
+    Right,
+}
+
 #[derive(Clone)]
 struct Shared {
     /// 功能开关；关闭时销毁全部歌词窗口
@@ -42,10 +50,13 @@ struct Shared {
     playback: Playback,
     fill: Option<u16>,
     text: String,
-    /// 用户自选颜色（"#rrggbb[aa]"；None/非法 = 默认色随任务栏深浅）
-    color: Option<String>,
+    /// 与桌面歌词一致的配色：已唱染色（默认 #ffc45e）与未唱底色（默认 #ffffff）
+    sung: windows::Win32::Foundation::COLORREF,
+    unsung: windows::Win32::Foundation::COLORREF,
     /// 显示器选择："all" = 全部；其它 = 显示器设备名（\\.\DISPLAYn）
     display: String,
+    /// 歌词对齐方式：默认右对齐（贴近右侧托盘图标，消除空白间隙）
+    align: Align,
 }
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -59,8 +70,10 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     },
     fill: None,
     text: String::new(),
-    color: None,
+    sung: windows::Win32::Foundation::COLORREF(0x5ec4ff),
+    unsung: windows::Win32::Foundation::COLORREF(0xffffff),
     display: String::new(),
+    align: Align::Right,
 });
 
 /// 控制枢纽窗口（HWND_MESSAGE，渲染线程内创建）
@@ -129,12 +142,59 @@ pub fn set_display(display: String) {
     SHARED.lock().display = display;
     wake_render();
 }
+pub fn set_align(align: &str) {
+    let next = match align.trim() {
+        "left" => Align::Left,
+        "center" => Align::Center,
+        _ => Align::Right,
+    };
+    let mut s = SHARED.lock();
+    if s.align != next {
+        s.align = next;
+        let repaint = s.enabled;
+        drop(s);
+        if repaint {
+            wake_render();
+        }
+    }
+}
 pub fn set_color(color: Option<String>) {
-    SHARED.lock().color = color;
-    wake_render();
+    if let Some(c) = color.as_deref().and_then(render::parse_color) {
+        SHARED.lock().unsung = c;
+        wake_render();
+    }
 }
 pub fn ingest(patch: &serde_json::Value) {
     CUES.lock().update(patch);
+    if let Some(colors) = patch.get("colors") {
+        let mut shared = SHARED.lock();
+        let mut changed = false;
+        if let Some(sung) = colors
+            .get("sung")
+            .and_then(|v| v.as_str())
+            .and_then(render::parse_color)
+        {
+            if shared.sung != sung {
+                shared.sung = sung;
+                changed = true;
+            }
+        }
+        if let Some(unsung) = colors
+            .get("unsung")
+            .and_then(|v| v.as_str())
+            .and_then(render::parse_color)
+        {
+            if shared.unsung != unsung {
+                shared.unsung = unsung;
+                changed = true;
+            }
+        }
+        let repaint = shared.enabled && changed;
+        drop(shared);
+        if repaint {
+            wake_render();
+        }
+    }
 }
 
 pub fn tick(

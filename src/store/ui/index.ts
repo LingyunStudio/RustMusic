@@ -6,12 +6,15 @@ import {
   applyAccent,
   applyTheme,
   applyUiTheme,
+  DLYRICS_DEFAULT_SUB_SCALE,
   loadAccent,
   loadDesktopLyricsColors,
+  loadDesktopLyricsSubScale,
   loadTheme,
   loadUiTheme,
   saveAccent,
   saveDesktopLyricsColors,
+  saveDesktopLyricsSubScale,
   saveTheme,
   saveUiTheme,
   type DesktopLyricsColors,
@@ -62,6 +65,7 @@ type Fields = Pick<
   | "desktopLyricsOn"
   | "desktopLyricsLock"
   | "dlyricsColors"
+  | "dlyricsSubScale"
   | "menubarLyricsOn"
   | "setMenubarLyrics"
   | "taskbarLyricsOn"
@@ -102,6 +106,7 @@ type Fields = Pick<
   | "closeDesktopLyrics"
   | "unlockDesktopLyrics"
   | "setDlyricsColors"
+  | "setDlyricsSubScale"
   | "setSourcesResult"
   | "setSourcesTab"
 >;
@@ -166,6 +171,7 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
   menubarLyricsOn: false,
   taskbarLyricsOn: false,
   dlyricsColors: loadDesktopLyricsColors(),
+  dlyricsSubScale: loadDesktopLyricsSubScale(),
   lyricsShowTrans:
     ((): boolean => {
       try {
@@ -513,6 +519,13 @@ export const createUiSlice: StateCreator<Store, [], [], Fields> = (set, get, sto
     set({ dlyricsColors: c });
     saveDesktopLyricsColors(c);
     // 即时生效：推一帧新颜色给悬浮窗（窗口没开时 push 内部自跳过）
+    pushDesktopLyrics(get());
+  },
+  setDlyricsSubScale(scale) {
+    const clamped =
+      Math.round(Math.min(1, Math.max(DLYRICS_DEFAULT_SUB_SCALE, scale)) * 100) / 100;
+    set({ dlyricsSubScale: clamped });
+    saveDesktopLyricsSubScale(clamped);
     pushDesktopLyrics(get());
   },
   setMenubarLyrics(v) {

@@ -11,10 +11,13 @@ import { createUiSlice } from "./ui";
 export type { Store } from "./contract";
 export { getMenubarLyricsColor, setMenubarLyricsColor } from "./menubar";
 export {
+  getTaskbarLyricsAlign,
   getTaskbarLyricsColor,
   getTaskbarLyricsDisplay,
+  setTaskbarLyricsAlign,
   setTaskbarLyricsColor,
   setTaskbarLyricsDisplay,
+  type TaskbarLyricsAlign,
 } from "./taskbar";
 export { capOnlineCache, pinnedIdsOf } from "./onlineCache";
 export { scheduleMemoryTrim } from "./util";

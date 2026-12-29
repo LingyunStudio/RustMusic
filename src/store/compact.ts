@@ -8,8 +8,9 @@ export type CompactState = {
   volume: number;
   playing: boolean;
   index: number;
+  upNextCount?: number;
   revision: number;
-  rows?: { title: string; artist: string }[];
+  rows?: { title: string; artist: string; cover?: string }[];
 };
 
 /** Only the main WebView owns the queue. Serialise labels once per edit,
@@ -28,10 +29,16 @@ export function compactBridge(store: StoreApi<Store>) {
         s.qqCache !== prev.qqCache || s.kugouCache !== prev.kugouCache ||
         s.biliCache !== prev.biliCache || s.ndCache !== prev.ndCache);
       if (!updateLabels && prev && s.volume === prev.volume && (!queue ||
-        (s.qIndex === prev.qIndex && s.playing === prev.playing))) return;
+        (s.qIndex === prev.qIndex && s.playing === prev.playing && s.upNextCount === prev.upNextCount))) return;
 
       if (changed) revision++;
-      const patch: CompactState = { volume: s.volume, playing: s.playing, index: s.qIndex, revision };
+      const patch: CompactState = {
+        volume: s.volume,
+        playing: s.playing,
+        index: s.qIndex,
+        upNextCount: s.upNextCount ?? 0,
+        revision,
+      };
       if (updateLabels) {
         const ctx: LabelCtx = {
           tracksById: new Map(s.tracks.map((t) => [t.id, t])),
@@ -40,8 +47,8 @@ export function compactBridge(store: StoreApi<Store>) {
           bili: s.biliCache, nd: s.ndCache,
         };
         patch.rows = s.queue.map((item) => {
-          const { title, artist } = queueLabel(item, ctx, tr);
-          return { title, artist };
+          const { title, artist, cover } = queueLabel(item, ctx, tr);
+          return cover ? { title, artist, cover } : { title, artist };
         });
       }
       void emitTo("compact", "compact://update", patch).catch(() => {});

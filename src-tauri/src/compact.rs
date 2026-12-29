@@ -50,9 +50,9 @@ fn open(app: &AppHandle, queue: bool) -> tauri::Result<()> {
     let scale = monitor.scale_factor();
     let px = |v: f64| (v * scale).round() as i32;
     let (w, h) = if queue {
-        (px(346.), px(406.))
+        (px(344.), px(432.))
     } else {
-        (px(268.), px(96.))
+        (px(276.), px(100.))
     };
     let (w, h) = (
         w.min(area.size.width as i32),
@@ -68,7 +68,7 @@ fn open(app: &AppHandle, queue: bool) -> tauri::Result<()> {
             top + area.size.height as i32,
         ),
         (w, h),
-        px(22.),
+        px(14.),
     );
     QUEUE.store(queue, Ordering::Release);
     let existing = app.get_webview_window("compact");
@@ -92,7 +92,24 @@ fn open(app: &AppHandle, queue: bool) -> tauri::Result<()> {
         let builder = builder.additional_browser_args(
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --memory-usage-target-level=low",
         );
-        builder.build()?
+        let win = builder.build()?;
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::Graphics::Dwm::{
+                DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+            };
+            let corner = DWMWCP_ROUND;
+            let _ = unsafe {
+                DwmSetWindowAttribute(
+                    HWND(hwnd.0 as *mut _),
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &corner as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of_val(&corner) as u32,
+                )
+            };
+        }
+        win
     };
     window.set_position(PhysicalPosition::new(x, y))?;
     window.set_size(PhysicalSize::new(w as u32, h as u32))?;

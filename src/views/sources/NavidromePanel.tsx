@@ -415,8 +415,12 @@ export default function NavidromePanel() {
     <div className="h-full flex flex-col min-h-0" ref={listRef}>
       <LocateCurrentPill
         show={pill.show}
+        atTop={pill.atTop}
+        atBottom={pill.atBottom}
+        onTop={pill.toTop}
         onClick={pill.locate}
-        className="fixed bottom-[92px] left-1/2 -translate-x-1/2"
+        onBottom={pill.toBottom}
+        className="fixed inset-x-0 bottom-[92px]"
       />
       {!connected ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-4">

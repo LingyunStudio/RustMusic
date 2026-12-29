@@ -60,6 +60,12 @@ pub async fn desktop_lyrics_is_open(app: AppHandle) -> Result<bool, String> {
     Ok(crate::desktop_lyrics::is_open(&app))
 }
 
+#[tauri::command]
+pub fn desktop_lyrics_start_drag(app: AppHandle) -> Result<(), String> {
+    crate::desktop_lyrics::start_drag(&app);
+    Ok(())
+}
+
 // ---------- 菜单栏歌词（Linux / GNOME 顶栏） ----------
 
 #[tauri::command]
@@ -165,6 +171,20 @@ pub async fn taskbar_lyrics_set_display(display: String) -> Result<(), String> {
             "Taskbar lyrics are only supported on Windows",
         )
         .into())
+    }
+}
+
+#[tauri::command]
+pub async fn taskbar_lyrics_set_align(align: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        crate::taskbar_lyric::set_align(&align);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = align;
+        Ok(())
     }
 }
 

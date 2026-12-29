@@ -1,19 +1,22 @@
 import { useEffect, useState } from "react";
-import { api, listenEvent } from "../../api";
+import { api } from "../../api";
 import { Select } from "../../components/Select";
+import Slider from "../../components/Slider";
 import { SheepLogo } from "../../components/sheep/SheepArt";
 import { useI18n } from "../../i18n";
 import {
   getMenubarLyricsColor,
-  getTaskbarLyricsColor,
+  getTaskbarLyricsAlign,
   getTaskbarLyricsDisplay,
   setMenubarLyricsColor,
-  setTaskbarLyricsColor,
+  setTaskbarLyricsAlign,
   setTaskbarLyricsDisplay,
+  type TaskbarLyricsAlign,
   useStore,
 } from "../../store";
 import {
   ACCENTS,
+  DLYRICS_DEFAULT_SUB_SCALE,
   UI_THEMES,
   accentLabel,
   loadCustomAccentHex,
@@ -21,10 +24,6 @@ import {
   uiThemeLabel,
 } from "../../theme";
 import { LyricColorPickers } from "./SettingsControls";
-
-function revealThumbnail(node: HTMLDivElement | null) {
-  node?.scrollIntoView({ block: "nearest" });
-}
 
 export function AppearanceLyricsSection({
   sectionClass,
@@ -58,6 +57,8 @@ export function AppearanceLyricsSection({
   const unlockDesktopLyrics = useStore((s) => s.unlockDesktopLyrics);
   const dlyricsColors = useStore((s) => s.dlyricsColors);
   const setDlyricsColors = useStore((s) => s.setDlyricsColors);
+  const dlyricsSubScale = useStore((s) => s.dlyricsSubScale);
+  const setDlyricsSubScale = useStore((s) => s.setDlyricsSubScale);
   const lyricOffsetMs = useStore((s) => s.lyricOffsetMs);
   const setLyricOffsetMs = useStore((s) => s.setLyricOffsetMs);
   const menubarLyricsOn = useStore((s) => s.menubarLyricsOn);
@@ -65,19 +66,12 @@ export function AppearanceLyricsSection({
   const taskbarLyricsOn = useStore((s) => s.taskbarLyricsOn);
   const setTaskbarLyrics = useStore((s) => s.setTaskbarLyrics);
 
-  const [thumbnail, setThumbnail] = useState<Awaited<ReturnType<typeof api.taskbarThumbnailPreview>>>();
-  useEffect(() => {
-    if (platform !== "windows") return;
-    const unbind = listenEvent("taskbar://thumbnail-accepted", () => {
-      setThumbnail((snapshot) => snapshot && { ...snapshot, requested: true, delivered: true });
-    });
-    return () => { void unbind.then((off) => off()); };
-  }, [platform]);
-
   const [menubarColor, setMenubarColorState] = useState(() => getMenubarLyricsColor());
   const [installingExt, setInstallingExt] = useState(false);
-  const [taskbarColor, setTaskbarColorState] = useState(() => getTaskbarLyricsColor());
   const [taskbarDisplay, setTaskbarDisplayState] = useState(() => getTaskbarLyricsDisplay());
+  const [taskbarAlign, setTaskbarAlignState] = useState<TaskbarLyricsAlign>(() =>
+    getTaskbarLyricsAlign()
+  );
   const [taskbarDisplays, setTaskbarDisplays] = useState<
     { id: string; name: string; primary: boolean; has_taskbar: boolean }[]
   >([]);
@@ -281,15 +275,54 @@ export function AppearanceLyricsSection({
             </span>
           </div>
 
-          {/* 桌面歌词配色 */}
+          {/* 歌词配色（桌面歌词与任务栏歌词共用） */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 pl-0">
             <span className={labelClass}>
-              {tr("桌面歌词配色", "Lyrics Colors")}
+              {tr("歌词配色", "Lyrics Colors")}
             </span>
             <LyricColorPickers
               values={dlyricsColors}
               onChange={(k, v) => setDlyricsColors({ ...dlyricsColors, [k]: v })}
             />
+          </div>
+
+          {/* 桌面歌词下一句字号比例 */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 pl-0">
+            <span className={labelClass}>
+              {tr("下一句字号", "Next Line Size")}
+            </span>
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[210px]">
+              <Slider
+                value={dlyricsSubScale}
+                min={DLYRICS_DEFAULT_SUB_SCALE}
+                max={1}
+                showThumb="always"
+                onChange={setDlyricsSubScale}
+                ariaLabel={tr("下一句字号", "Next Line Size")}
+                className="w-[132px] shrink-0"
+              />
+              <span className="text-[12px] text-[var(--ink-2)] tabular-nums min-w-[40px] shrink-0">
+                {Math.round(dlyricsSubScale * 100)}%
+              </span>
+              {dlyricsSubScale < 0.995 && (
+                <button
+                  type="button"
+                  className="btn-secondary !py-1 !px-2.5 !text-[11px] whitespace-nowrap shrink-0"
+                  onClick={() => setDlyricsSubScale(1)}
+                >
+                  {tr("与主行等大", "Same as Current")}
+                </button>
+              )}
+              {Math.abs(dlyricsSubScale - DLYRICS_DEFAULT_SUB_SCALE) >= 0.01 && (
+                <button
+                  type="button"
+                  className="btn-secondary !py-1 !px-2.5 !text-[11px] whitespace-nowrap shrink-0"
+                  onClick={() => setDlyricsSubScale(DLYRICS_DEFAULT_SUB_SCALE)}
+                >
+                  {tr("默认", "Default")}
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 歌词时间偏移微调（蓝牙延迟等场景可手动延后/提前） */}
@@ -424,113 +457,75 @@ export function AppearanceLyricsSection({
 
           {/* 任务栏歌词（Windows） */}
           {platform === "windows" && (
-            <>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-4 pt-4 border-t border-[var(--line)]">
-                <span className={labelClass}>
-                  {tr("任务栏歌词", "Taskbar Lyrics")}
-                </span>
-                <button
-                  className={
-                    isSkeuo
-                      ? `skeuo-pill ${taskbarLyricsOn ? "active" : ""}`
-                      : `px-3.5 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
-                          taskbarLyricsOn
-                            ? "text-[var(--accent-strong)] font-medium"
-                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
-                        }`
-                  }
-                  style={!isSkeuo && taskbarLyricsOn ? { background: "var(--accent-weak)" } : undefined}
-                  onClick={() => setTaskbarLyrics(!taskbarLyricsOn)}
-                >
-                  {taskbarLyricsOn ? tr("已开启", "On") : tr("已关闭", "Off")}
-                </button>
-                <Select
-                  value={taskbarDisplay}
-                  className="!h-7 !text-[11.5px] min-w-[160px] flex-1 max-w-[260px]"
-                  options={[
-                    { value: "all", label: tr("全部显示器", "All Displays") },
-                    ...taskbarDisplays.map((d) => ({
-                      value: d.id,
-                      label: `${d.primary ? tr("主显示器", "Primary") : tr("副屏", "Secondary")} · ${d.name}${d.has_taskbar ? "" : tr("（无任务栏）", " (No taskbar)")}`,
-                    })),
-                  ]}
-                  onChange={(v) => {
-                    setTaskbarDisplayState(v);
-                    setTaskbarLyricsDisplay(v);
-                  }}
-                />
-                <label
-                  className="relative w-7 h-7 shrink-0 overflow-hidden rounded-full cursor-pointer transition-transform hover:scale-110"
-                  style={{
-                    background: taskbarColor || "var(--shade-strong)",
-                    boxShadow: "0 0 0 1px var(--line), inset 0 0 0 1px rgba(0,0,0,0.06)",
-                  }}
-                  title={tr("任务栏歌词颜色", "Taskbar lyrics color")}
-                >
-                  {!taskbarColor && (
-                    <span className="absolute inset-0 flex items-center justify-center text-[9px] text-[var(--ink-3)]">
-                      {tr("默认", "Auto")}
-                    </span>
-                  )}
-                  <input
-                    type="color"
-                    value={taskbarColor || "#ffffff"}
-                    onChange={(e) => {
-                      setTaskbarColorState(e.target.value);
-                      setTaskbarLyricsColor(e.target.value);
-                    }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                </label>
-                {taskbarColor && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mt-4 pt-4 border-t border-[var(--line)]">
+              <span className={labelClass}>
+                {tr("任务栏歌词", "Taskbar Lyrics")}
+              </span>
+              <button
+                className={
+                  isSkeuo
+                    ? `skeuo-pill ${taskbarLyricsOn ? "active" : ""}`
+                    : `px-3.5 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
+                        taskbarLyricsOn
+                          ? "text-[var(--accent-strong)] font-medium"
+                          : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                      }`
+                }
+                style={!isSkeuo && taskbarLyricsOn ? { background: "var(--accent-weak)" } : undefined}
+                onClick={() => setTaskbarLyrics(!taskbarLyricsOn)}
+              >
+                {taskbarLyricsOn ? tr("已开启", "On") : tr("已关闭", "Off")}
+              </button>
+              <div className={isSkeuo ? "skeuo-segmented" : "flex items-center gap-1 flex-wrap"}>
+                {(
+                  [
+                    { key: "left", label: tr("左对齐", "Left") },
+                    { key: "center", label: tr("居中", "Center") },
+                    { key: "right", label: tr("右对齐", "Right") },
+                  ] as const
+                ).map((o) => (
                   <button
-                    className="btn-secondary !py-1 !px-2.5 !text-[11px] whitespace-nowrap shrink-0"
+                    key={o.key}
+                    type="button"
                     onClick={() => {
-                      setTaskbarColorState("");
-                      setTaskbarLyricsColor("");
+                      setTaskbarAlignState(o.key);
+                      setTaskbarLyricsAlign(o.key);
                     }}
-                  >
-                    {tr("默认", "Default")}
-                  </button>
-                )}
-              </div>
-              <p className="text-xs text-[var(--ink-3)] leading-relaxed mt-2">
-                {tr("悬停歌词可调音量、打开播放列表或切换到桌面。拖动左侧手柄调整位置，双击复位。空间不足时自动隐藏。",
-                  "Hover for volume, queue and desktop lyrics. Drag the grip to move, double-click to reset. Hidden when space is limited.")}
-              </p>
-              <div className="flex items-center gap-3 mt-4 pt-4 border-t border-[var(--line)]">
-                <span className={labelClass}>{tr("任务栏缩略图", "Taskbar thumbnail")}</span>
-                <button type="button" className="btn-secondary !py-1 !px-3 !text-xs"
-                  aria-expanded={!!thumbnail}
-                  onClick={async () => {
-                    if (thumbnail) return setThumbnail(undefined);
-                    try {
-                      setThumbnail(await api.taskbarThumbnailPreview());
-                    } catch (error) {
-                      useStore.getState().toast(String(error), "error");
+                    className={
+                      isSkeuo
+                        ? `skeuo-segmented-btn ${taskbarAlign === o.key ? "active" : ""}`
+                        : `px-2.5 py-1 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-colors ${
+                            taskbarAlign === o.key
+                              ? "text-[var(--accent-strong)] font-medium"
+                              : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
+                          }`
                     }
-                  }}>
-                  {thumbnail ? tr("收起预览", "Hide preview") : tr("查看缩略图", "View thumbnail")}
-                </button>
+                    style={
+                      !isSkeuo && taskbarAlign === o.key
+                        ? { background: "var(--accent-weak)" }
+                        : undefined
+                    }
+                  >
+                    {o.label}
+                  </button>
+                ))}
               </div>
-              <p className="text-xs text-[var(--ink-3)] leading-relaxed mt-2">
-                {tr("将鼠标停在 Windows 任务栏上的 RustMusic 应用图标上，可查看歌曲和五个控制按钮。若只剩右下角托盘图标，请先打开主窗口。",
-                  "Hover over the RustMusic app icon on the Windows taskbar to see the track and five controls. If only the system tray icon remains, open the main window first.")}
-              </p>
-              {thumbnail && (
-                <div className="mt-3 flex flex-wrap items-center gap-4 scroll-mb-28"
-                  ref={revealThumbnail}>
-                  <img width={240} height={120} className="w-[240px] max-w-full h-auto rounded-xl" src={thumbnail.image}
-                    alt={tr("当前歌曲的缩略图快照", "Snapshot of the current thumbnail")} />
-                  <div className="text-xs text-[var(--ink-2)] leading-relaxed">
-                    <p>{thumbnail.buttons ? tr("五个按钮已注册", "Five controls registered") : tr("尚未注册控制按钮", "Controls not registered yet")}</p>
-                    <p>{thumbnail.delivered ? tr("Windows 已接收过缩略图", "Windows has received a thumbnail") :
-                      thumbnail.requested ? tr("Windows 未接受缩略图", "Windows did not accept the thumbnail") :
-                      tr("等待 Windows 请求预览，请悬停在任务栏应用图标上。", "Waiting for Windows. Hover over the taskbar app icon.")}</p>
-                  </div>
-                </div>
-              )}
-            </>
+              <Select
+                value={taskbarDisplay}
+                className="!h-7 !text-[11.5px] min-w-[160px] flex-1 max-w-[260px]"
+                options={[
+                  { value: "all", label: tr("全部显示器", "All Displays") },
+                  ...taskbarDisplays.map((d) => ({
+                    value: d.id,
+                    label: `${d.primary ? tr("主显示器", "Primary") : tr("副屏", "Secondary")} · ${d.name}${d.has_taskbar ? "" : tr("（无任务栏）", " (No taskbar)")}`,
+                  })),
+                ]}
+                onChange={(v) => {
+                  setTaskbarDisplayState(v);
+                  setTaskbarLyricsDisplay(v);
+                }}
+              />
+            </div>
           )}
         </section>
   );

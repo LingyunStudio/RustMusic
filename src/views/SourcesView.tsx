@@ -839,8 +839,12 @@ export default function SourcesView() {
     <div className="flex-1 min-h-0 flex flex-col">
       <LocateCurrentPill
         show={pill.show}
+        atTop={pill.atTop}
+        atBottom={pill.atBottom}
+        onTop={pill.toTop}
         onClick={pill.locate}
-        className="fixed bottom-[92px] left-1/2 -translate-x-1/2"
+        onBottom={pill.toBottom}
+        className="fixed inset-x-0 bottom-[92px]"
       />
       {isLiquid ? (
         <div className="flex-1 min-h-0 flex flex-col pl-3 pr-2 pt-2 pb-[90px]">

@@ -364,8 +364,12 @@ export default function TrackList({
         ) : (
           <LocateCurrentPill
             show={pill.show}
+            atTop={pill.atTop}
+            atBottom={pill.atBottom}
+            onTop={pill.toTop}
             onClick={pill.locate}
-            className={`absolute ${inCard ? "bottom-[98px]" : "bottom-[70px]"} left-1/2 -translate-x-1/2`}
+            onBottom={pill.toBottom}
+            className={`absolute inset-x-0 ${inCard ? "bottom-[98px]" : "bottom-[70px]"}`}
           />
         )}
       </div>

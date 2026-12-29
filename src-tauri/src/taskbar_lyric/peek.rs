@@ -242,8 +242,7 @@ unsafe fn buttons(hwnd: HWND, p: Playback) {
             render::resolve_color(None)
         };
         key.paint(p, color, 32, |x, y, ink| {
-            let v = &mut pixels[(y * 32 + x) as usize];
-            *v = (*v).max(ink);
+            pixels[(y * 32 + x) as usize] = ink;
         });
         let mask = CreateBitmap(32, 32, 1, 1, Some([0u32; 32].as_ptr().cast()));
         let icon = CreateIconIndirect(&ICONINFO {

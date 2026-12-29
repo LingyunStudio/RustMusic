@@ -1,6 +1,10 @@
 //! store 内部共享的小工具（无领域归属）。
 import { api } from "../api";
-import { loadDesktopLyricsColors, type DesktopLyricsColors } from "../theme";
+import {
+  loadDesktopLyricsColors,
+  loadDesktopLyricsSubScale,
+  type DesktopLyricsColors,
+} from "../theme";
 import type { Store } from "./contract";
 import { syncMenubarLyrics } from "./menubar";
 
@@ -49,7 +53,11 @@ export async function pushDesktopLyrics(
     | "desktopLyricsOn"
     | "speed"
     | "lyricOffsetMs"
-  > & { dlyricsColors?: DesktopLyricsColors; lyricsShowTrans?: boolean }
+  > & {
+    dlyricsColors?: DesktopLyricsColors;
+    dlyricsSubScale?: number;
+    lyricsShowTrans?: boolean;
+  }
 ) {
   syncMenubarLyrics(s);
   try {
@@ -59,9 +67,10 @@ export async function pushDesktopLyrics(
     const artist = s.current?.artist ?? "";
     const lyricOffsetMs = s.lyricOffsetMs ?? 0;
     const colors = s.dlyricsColors ?? loadDesktopLyricsColors();
+    const subScale = s.dlyricsSubScale ?? loadDesktopLyricsSubScale();
     const linesChanged = lines !== lastPushedLines;
     const showTrans = s.lyricsShowTrans !== false;
-    const metaKey = `${showTrans}|${s.playing ? 'playing' : s.pos}|${synced ? 1 : 0}|${title}|${artist}|${lyricOffsetMs}|${colors.sung}|${colors.unsung}|${colors.next}`;
+    const metaKey = `${showTrans}|${s.playing ? 'playing' : s.pos}|${synced ? 1 : 0}|${title}|${artist}|${lyricOffsetMs}|${colors.sung}|${colors.unsung}|${colors.next}|${subScale}`;
     if (!linesChanged && metaKey === lastMetaKey) return;
     lastPushedLines = lines;
     lastMetaKey = metaKey;
@@ -75,6 +84,7 @@ export async function pushDesktopLyrics(
       album: s.current?.album ?? "",
       cover: s.current?.cover ?? "",
       colors,
+      subScale,
     });
   } catch {
     // 忽略

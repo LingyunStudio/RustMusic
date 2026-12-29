@@ -298,6 +298,9 @@ export interface Store {
   /** 桌面歌词三色（已唱/未唱/下一句） */
   dlyricsColors: DesktopLyricsColors;
   setDlyricsColors(c: DesktopLyricsColors): void;
+  /** 桌面歌词下一句相对主行字号比例（0.58..1.0，1.0 = 与正在播放的歌词等大） */
+  dlyricsSubScale: number;
+  setDlyricsSubScale(scale: number): void;
   /** 菜单栏歌词（Linux/GNOME 顶栏）：独立于悬浮歌词窗口的显示位 */
   menubarLyricsOn: boolean;
   setMenubarLyrics(v: boolean): void;

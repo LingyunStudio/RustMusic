@@ -1,12 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
+export function scrollContainerTo(el: HTMLElement, targetTop: number) {
+  const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+  const target = Math.max(0, Math.min(targetTop, maxTop));
+  const dist = el.scrollTop - target;
+  if (Math.abs(dist) < 1) return;
+  if (Math.abs(dist) > el.clientHeight * 3.5) {
+    // 远距离跨屏先瞬移到目标附近（同时打断 Chromium 滚轮惯性），再平滑滑入目标位
+    el.scrollTop = target + Math.sign(dist) * el.clientHeight * 2;
+    requestAnimationFrame(() => {
+      el.scrollTo({ top: target, behavior: "smooth" });
+    });
+  } else {
+    el.scrollTop = el.scrollTop;
+    el.scrollTo({ top: target, behavior: "smooth" });
+  }
+}
+
 /**
  * 「回到当前歌曲」药丸的可见性与定位动作（配合 useVirtualWindow 使用）。
  *
  * 虚拟窗口列表行高恒定：行 i 是否在可视区用数学判断即可，不依赖行 DOM
  * （滚出可视区的行在窗口化下本来就没挂载）。滚动监听 rAF 节流，
- * show 值有变化才 setState——滚动高频路径上零重渲染。
+ * 状态值有变化才 setState——滚动高频路径上零多余重渲染。
  */
 export function useLocatePill(opts: {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -15,17 +32,17 @@ export function useLocatePill(opts: {
   currentIndex: number;
 }) {
   const { containerRef, rowHeight, currentIndex } = opts;
-  const [show, setShow] = useState(false);
-  const showRef = useRef(false);
+  const [state, setState] = useState({ show: false, atTop: true, atBottom: false });
+  const stateRef = useRef(state);
   const rafRef = useRef(0);
 
   const update = useCallback(() => {
     const el = containerRef.current;
     if (!el || currentIndex < 0) {
-      // 无当前行/容器：药丸隐藏
-      if (showRef.current) {
-        showRef.current = false;
-        setShow(false);
+      if (stateRef.current.show) {
+        const next = { show: false, atTop: true, atBottom: false };
+        stateRef.current = next;
+        setState(next);
       }
       return;
     }
@@ -35,11 +52,17 @@ export function useLocatePill(opts: {
     const visible =
       rowTop < el.scrollTop + el.clientHeight + rowHeight / 2 &&
       rowBottom > el.scrollTop - rowHeight / 2;
-    // 药丸在行**不可见**时显示——此前漏了取反，可见性恰好写反
-    const next = !visible;
-    if (next !== showRef.current) {
-      showRef.current = next;
-      setShow(next);
+    const nextShow = !visible;
+    const nextTop = el.scrollTop <= 8;
+    const nextBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+    const cur = stateRef.current;
+    if (
+      nextShow !== cur.show ||
+      (nextShow && (nextTop !== cur.atTop || nextBottom !== cur.atBottom))
+    ) {
+      const next = { show: nextShow, atTop: nextTop, atBottom: nextBottom };
+      stateRef.current = next;
+      setState(next);
     }
   }, [containerRef, rowHeight, currentIndex]);
 
@@ -67,7 +90,6 @@ export function useLocatePill(opts: {
       }
     };
     tryAttach();
-    // 容器可能随列表异步加载晚于 hook 首次 effect 才挂载：短轮询一次后绑定
     const retry = !attachedEl ? requestAnimationFrame(tryAttach) : 0;
     return () => {
       cancelAnimationFrame(retry);
@@ -80,14 +102,27 @@ export function useLocatePill(opts: {
   const locate = useCallback(() => {
     const el = containerRef.current;
     if (!el || currentIndex < 0) return;
-    el.scrollTo({
-      top: Math.max(
-        0,
-        currentIndex * rowHeight - el.clientHeight / 2 + rowHeight / 2
-      ),
-      behavior: "smooth",
-    });
+    scrollContainerTo(el, currentIndex * rowHeight - el.clientHeight / 2 + rowHeight / 2);
   }, [containerRef, rowHeight, currentIndex]);
 
-  return { show, locate };
+  const toTop = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    scrollContainerTo(el, 0);
+  }, [containerRef]);
+
+  const toBottom = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    scrollContainerTo(el, el.scrollHeight);
+  }, [containerRef]);
+
+  return {
+    show: state.show,
+    atTop: state.atTop,
+    atBottom: state.atBottom,
+    locate,
+    toTop,
+    toBottom,
+  };
 }

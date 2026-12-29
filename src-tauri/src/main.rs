@@ -2,10 +2,10 @@
 
 mod bilibili;
 mod commands;
+mod compact;
 mod cover;
 mod credentials;
 mod db;
-mod compact;
 mod desktop_lyrics;
 mod engine;
 mod eq;
@@ -25,13 +25,18 @@ mod netease;
 mod provider_auth;
 mod qq;
 mod qrc;
-mod recognize;
 #[cfg(test)]
 mod quality_audit;
+mod recognize;
 mod single_instance;
 mod smtc;
 mod streaming;
 mod symdec;
+#[cfg(windows)]
+mod taskbar_lyric;
+#[cfg(not(windows))]
+#[path = "taskbar_lyric_stub.rs"]
+mod taskbar_lyric;
 mod tray;
 mod updater;
 #[cfg(windows)]
@@ -39,11 +44,6 @@ mod wasapi_out;
 #[cfg(not(windows))]
 #[path = "wasapi_out_stub.rs"]
 mod wasapi_out;
-#[cfg(windows)]
-mod taskbar_lyric;
-#[cfg(not(windows))]
-#[path = "taskbar_lyric_stub.rs"]
-mod taskbar_lyric;
 mod webview_suspend;
 mod window_geom;
 
@@ -105,9 +105,16 @@ fn is_virtual_machine() -> bool {
     let vendor = std::fs::read_to_string("/sys/class/dmi/id/sys_vendor")
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
-    ["vmware", "innotek", "oracle", "qemu", "microsoft corporation", "xen"]
-        .iter()
-        .any(|v| vendor.contains(v))
+    [
+        "vmware",
+        "innotek",
+        "oracle",
+        "qemu",
+        "microsoft corporation",
+        "xen",
+    ]
+    .iter()
+    .any(|v| vendor.contains(v))
 }
 
 fn main() {
@@ -325,8 +332,7 @@ fn main() {
                 .allow_directory(cache_root.join("cover-cache"), true);
             let output_device_pref =
                 db::get_setting(&conn, "output_device").filter(|s| !s.is_empty());
-            let close_to_tray =
-                db::get_setting(&conn, "close_action").as_deref() != Some("exit");
+            let close_to_tray = db::get_setting(&conn, "close_action").as_deref() != Some("exit");
             let eng = engine::Engine::new(
                 handle.clone(),
                 &cache_root,
@@ -555,6 +561,7 @@ fn main() {
             commands::main_paint_ready,
             commands::drain_wake_events,
             commands::desktop_lyrics_set_always_top,
+            commands::desktop_lyrics_start_drag,
             commands::dlyrics_menubar_line,
             commands::menubar_extension_install,
             commands::engine_preload_next,
@@ -563,6 +570,7 @@ fn main() {
             commands::taskbar_lyrics_set_enabled,
             commands::taskbar_lyrics_list_displays,
             commands::taskbar_lyrics_set_display,
+            commands::taskbar_lyrics_set_align,
             commands::dlyrics_taskbar_color,
             commands::play_pause,
             commands::get_play_state,

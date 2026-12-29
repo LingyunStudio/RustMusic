@@ -402,12 +402,6 @@ export default function ShortcutsSection({
               );
             })}
           </div>
-          <p className="text-[11px] text-[var(--ink-3)] mt-2">
-            {tr(
-              "开启后即使窗口最小化到托盘也可全局切歌、调音量与开关桌面歌词；若某项出现警告图标，换用其它组合键即可。",
-              "Works even when minimized to tray. If a warning icon appears, pick another combo."
-            )}
-          </p>
         </div>
       )}
     </section>

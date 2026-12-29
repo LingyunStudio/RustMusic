@@ -520,8 +520,8 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
         applyPlayState(set, get, livePlay, livePlay.pos);
       } else if (!get().current && !get().queue.length) {
         restoreColdPlaySession(set, get, tracks, sources);
-        if (PLATFORM === "windows") void pushDesktopLyrics(get());
       }
+      if (PLATFORM === "windows") void pushDesktopLyrics(get());
 
       unbinds.push(...setupSessionPersistence(set, get, store));
       set({ ready: true });

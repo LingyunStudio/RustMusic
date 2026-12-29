@@ -121,20 +121,20 @@ export function computeMiniLayout(
   const qualityPadX = Math.round(clamp(4.5 * scale, 3, 8));
   const qualityPadY = Math.round(clamp(1.4 * scale, 1, 3));
 
-  const winBtnSize = Math.round(clamp(20 * scale, 17, 30));
-  const winIconSize = Math.round(clamp(11.5 * scale, 10, 17));
-  const winCloseIconSize = Math.round(clamp(12.5 * scale, 11, 18));
+  const winBtnSize = Math.round(clamp(22 * scale, 19, 32));
+  const winIconSize = Math.round(clamp(13.5 * scale, 12, 19));
+  const winCloseIconSize = Math.round(clamp(14.5 * scale, 13, 20));
   const winGap = Math.round(clamp(2 * scale, 1, 5));
 
-  const ctrlBtnSize = Math.round(clamp(24 * scale, 20, 36));
-  const ctrlIconSize = Math.round(clamp(13 * scale, 11, 20));
-  const playBtnSize = Math.round(clamp(26 * scale, 22, 40));
-  const playIconSize = Math.round(clamp(12 * scale, 10, 18));
+  const ctrlBtnSize = Math.round(clamp(26 * scale, 22, 38));
+  const ctrlIconSize = Math.round(clamp(15 * scale, 13, 22));
+  const playBtnSize = Math.round(clamp(28 * scale, 24, 42));
+  const playIconSize = Math.round(clamp(14 * scale, 12, 20));
   const ctrlGap = Math.round(clamp(4 * scale, 2, 8));
 
   const rightStackHeight = Math.max(
     coverSize,
-    winBtnSize + playBtnSize + Math.round(4 * scale)
+    winBtnSize + playBtnSize + Math.round(3 * scale)
   );
 
   const progressHeight = Math.round(clamp(3 * scale, 3, 5));

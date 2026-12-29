@@ -248,6 +248,9 @@ export function createAudioActions(set: SetFn, get: GetFn): Pick<Store, AudioAct
           if (get().desktopLyricsOn) void get().setTaskbarLyrics(false);
         });
         break;
+      case "taskbar_lyrics_off":
+        void s.setTaskbarLyrics(false);
+        break;
       case "play":
         if (!s.playing) {
           if (isColdRestoredSession() || (s.queueFinished && s.queue.length)) {

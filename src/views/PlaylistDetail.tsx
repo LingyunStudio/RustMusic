@@ -431,8 +431,12 @@ export default function PlaylistDetail({ id }: { id: number }) {
         )}
         <LocateCurrentPill
           show={pill.show}
+          atTop={pill.atTop}
+          atBottom={pill.atBottom}
+          onTop={pill.toTop}
           onClick={pill.locate}
-          className="absolute bottom-[72px] left-1/2 -translate-x-1/2"
+          onBottom={pill.toBottom}
+          className="absolute inset-x-0 bottom-[72px]"
         />
       </ViewShell>
 

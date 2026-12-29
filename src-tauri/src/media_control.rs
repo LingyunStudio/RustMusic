@@ -27,6 +27,12 @@ pub(crate) fn dispatch(app: &AppHandle, action: &str, value: Option<f64>) {
         show_main(app);
         return;
     }
+    if action == "taskbar_lyrics_off" {
+        #[cfg(windows)]
+        {
+            let _ = crate::taskbar_lyric::enable(false, false);
+        }
+    }
     let suspended = app
         .state::<AppState>()
         .webview_suspended
@@ -53,9 +59,7 @@ pub(crate) fn dispatch(app: &AppHandle, action: &str, value: Option<f64>) {
             return;
         }
         let eng = app.state::<AppState>().engine.clone();
-        if eng.current.read().is_some()
-            && matches!(action, "toggle" | "play" | "pause" | "stop")
-        {
+        if eng.current.read().is_some() && matches!(action, "toggle" | "play" | "pause" | "stop") {
             let act = action.to_string();
             let app2 = app.clone();
             std::thread::spawn(move || {
