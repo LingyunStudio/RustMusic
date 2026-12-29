@@ -8,7 +8,7 @@
  * 播放控制：emit "media://control"（主窗口 store 处理，与托盘一致）。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { LockOpen, PanelBottom, Pause, Pin, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { ListMusic, LockOpen, PanelBottom, Pause, Pin, Play, SkipBack, SkipForward, Volume2, X } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import type { LyricLine } from "../types";
 import { estimateLyricWidth, findActiveLyricIndex, lyricLineProgress } from "../utils";
@@ -75,9 +75,9 @@ const DEBUG_HOVER = (() => {
   }
 })();
 
-async function mediaControl(action: string) {
+async function mediaControl(action: string, value?: number) {
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("dlyrics_media_control", { action });
+  await invoke("dlyrics_media_control", { action, value });
 }
 
 function DesktopLyrics() {
@@ -256,7 +256,6 @@ function DesktopLyrics() {
     };
   }, []);
 
-  // 窗口尺寸监听（缩放 → 字号基准）。初始尺寸主动查一次：位置记忆恢复的
   // CSS 像素与 DOM 排版同坐标，跨屏缩放时无需重复换算 DPI。
   useEffect(() => {
     const resize = () => setViewport({ width: innerWidth, height: innerHeight });
@@ -494,9 +493,9 @@ function DesktopLyrics() {
       >
       <div className="dl-stage">
         <div className="dl-group">
-        {showChrome && (
           <div
             data-tauri-drag-region
+            aria-hidden={!showChrome}
             className="dl-controls"
           >
           <button
@@ -522,6 +521,15 @@ function DesktopLyrics() {
             title={tr("下一首", "Next")}
           >
             <SkipForward size={16} />
+          </button>
+          <button className="dl-btn dl-btn-sm" onClick={() => mediaControl("compact_volume")}
+            onWheel={(e) => void mediaControl("compact_step", -Math.sign(e.deltaY))}
+            title={tr("音量 · 滚轮调节", "Volume · Scroll to adjust")}>
+            <Volume2 size={16} />
+          </button>
+          <button className="dl-btn dl-btn-sm" onClick={() => mediaControl("compact_queue")}
+            title={tr("播放列表", "Play queue")}>
+            <ListMusic size={16} />
           </button>
           <span className="dl-sep" />
           {PLATFORM === "windows" && (
@@ -566,7 +574,6 @@ function DesktopLyrics() {
             <X size={16} />
           </button>
           </div>
-        )}
         <div className="dl-card">
         {data.synced && active ? (
           <>
@@ -632,10 +639,7 @@ function DesktopLyrics() {
           </div>
         )}
         </div>
-        </div>
-      </div>
-      {/* 缩放手柄：固定在悬停阴影框右下角，深色圆角底座 + 双斜线高对比抓手，白底/深底均清晰可见；
-          macOS 上 tao 的 drag_resize_window 返回 NotSupported，隐藏以免误导 */}
+      {/* The grip belongs to the visible lyric panel, even in a large saved window. */}
       {!locked && PLATFORM !== "macos" && (
         <div
           onMouseDown={startResize}
@@ -652,6 +656,8 @@ function DesktopLyrics() {
           </svg>
         </div>
       )}
+        </div>
+      </div>
       </div>
     </div>
   );

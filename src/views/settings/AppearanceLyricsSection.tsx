@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { api, listenEvent } from "../../api";
 import { Select } from "../../components/Select";
 import { SheepLogo } from "../../components/sheep/SheepArt";
 import { useI18n } from "../../i18n";
@@ -21,6 +21,10 @@ import {
   uiThemeLabel,
 } from "../../theme";
 import { LyricColorPickers } from "./SettingsControls";
+
+function revealThumbnail(node: HTMLDivElement | null) {
+  node?.scrollIntoView({ block: "nearest" });
+}
 
 export function AppearanceLyricsSection({
   sectionClass,
@@ -60,6 +64,15 @@ export function AppearanceLyricsSection({
   const setMenubarLyrics = useStore((s) => s.setMenubarLyrics);
   const taskbarLyricsOn = useStore((s) => s.taskbarLyricsOn);
   const setTaskbarLyrics = useStore((s) => s.setTaskbarLyrics);
+
+  const [thumbnail, setThumbnail] = useState<Awaited<ReturnType<typeof api.taskbarThumbnailPreview>>>();
+  useEffect(() => {
+    if (platform !== "windows") return;
+    const unbind = listenEvent("taskbar://thumbnail-accepted", () => {
+      setThumbnail((snapshot) => snapshot && { ...snapshot, requested: true, delivered: true });
+    });
+    return () => { void unbind.then((off) => off()); };
+  }, [platform]);
 
   const [menubarColor, setMenubarColorState] = useState(() => getMenubarLyricsColor());
   const [installingExt, setInstallingExt] = useState(false);
@@ -481,10 +494,42 @@ export function AppearanceLyricsSection({
                   </button>
                 )}
               </div>
-              <p className="text-xs text-[var(--ink-3)] leading-relaxed">
-                {tr("悬停歌词可控制播放或切换到桌面。拖动左侧手柄调整位置，双击复位。空间不足时自动隐藏。",
-                  "Hover for controls or desktop lyrics. Drag the grip to move, double-click to reset. Hidden when space is limited.")}
+              <p className="text-xs text-[var(--ink-3)] leading-relaxed mt-2">
+                {tr("悬停歌词可调音量、打开播放列表或切换到桌面。拖动左侧手柄调整位置，双击复位。空间不足时自动隐藏。",
+                  "Hover for volume, queue and desktop lyrics. Drag the grip to move, double-click to reset. Hidden when space is limited.")}
               </p>
+              <div className="flex items-center gap-3 mt-4 pt-4 border-t border-[var(--line)]">
+                <span className={labelClass}>{tr("任务栏缩略图", "Taskbar thumbnail")}</span>
+                <button type="button" className="btn-secondary !py-1 !px-3 !text-xs"
+                  aria-expanded={!!thumbnail}
+                  onClick={async () => {
+                    if (thumbnail) return setThumbnail(undefined);
+                    try {
+                      setThumbnail(await api.taskbarThumbnailPreview());
+                    } catch (error) {
+                      useStore.getState().toast(String(error), "error");
+                    }
+                  }}>
+                  {thumbnail ? tr("收起预览", "Hide preview") : tr("查看缩略图", "View thumbnail")}
+                </button>
+              </div>
+              <p className="text-xs text-[var(--ink-3)] leading-relaxed mt-2">
+                {tr("将鼠标停在 Windows 任务栏上的 RustMusic 应用图标上，可查看歌曲和五个控制按钮。若只剩右下角托盘图标，请先打开主窗口。",
+                  "Hover over the RustMusic app icon on the Windows taskbar to see the track and five controls. If only the system tray icon remains, open the main window first.")}
+              </p>
+              {thumbnail && (
+                <div className="mt-3 flex flex-wrap items-center gap-4 scroll-mb-28"
+                  ref={revealThumbnail}>
+                  <img width={240} height={120} className="w-[240px] max-w-full h-auto rounded-xl" src={thumbnail.image}
+                    alt={tr("当前歌曲的缩略图快照", "Snapshot of the current thumbnail")} />
+                  <div className="text-xs text-[var(--ink-2)] leading-relaxed">
+                    <p>{thumbnail.buttons ? tr("五个按钮已注册", "Five controls registered") : tr("尚未注册控制按钮", "Controls not registered yet")}</p>
+                    <p>{thumbnail.delivered ? tr("Windows 已接收过缩略图", "Windows has received a thumbnail") :
+                      thumbnail.requested ? tr("Windows 未接受缩略图", "Windows did not accept the thumbnail") :
+                      tr("等待 Windows 请求预览，请悬停在任务栏应用图标上。", "Waiting for Windows. Hover over the taskbar app icon.")}</p>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </section>

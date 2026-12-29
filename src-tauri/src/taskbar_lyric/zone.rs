@@ -125,7 +125,7 @@ unsafe fn refresh() {
 // free interval, so a new pinned app never permanently changes the preference.
 fn choose(spans: &[Span], end: i32, unit: i32, centre: Option<i32>) -> Option<Span> {
     let margin = render::scale(unit, 6);
-    let min = render::scale(unit, 116);
+    let min = render::scale(unit, transport::STRIP.len() as i32 * 18);
     let ideal = render::scale(unit, 296);
     let mut start = margin;
     let mut best = None;

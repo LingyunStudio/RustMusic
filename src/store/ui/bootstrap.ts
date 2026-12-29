@@ -6,6 +6,7 @@ import { loadSkin } from "../../skins";
 import { loadAccent, loadTheme, loadUiTheme } from "../../theme";
 import type { PlayState, ScanState } from "../../types";
 import type { Store } from "../contract";
+import { compactBridge } from "../compact";
 import { initMenubarLyrics } from "../menubar";
 import { PLATFORM } from "../../platform";
 import { persistPlaySession, transportMode } from "../playSession";
@@ -125,6 +126,11 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
       }
     };
 
+    const compact = compactBridge(store);
+    unbinds.push(compact.close);
+    unbinds.push(await listenEvent("compact://closed", compact.close));
+    unbinds.push(await listenEvent<string>("compact://error", (error) => get().toast(error, "error")));
+
     const replayWakeEvents = async () => {
       try {
         const queued = await api.drainWakeEvents();
@@ -137,7 +143,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
             handleSleepEnded();
           } else if (ev === "media://control") {
             const p = payload as { action: string; value?: number };
-            if (p?.action) get().applyMediaControl(p.action, p.value);
+            if (p?.action) compact.control(p.action, p.value);
           }
         }
       } catch {
@@ -338,7 +344,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
 
     unbinds.push(
       await listenEvent<{ action: string; value?: number }>("media://control", (p) =>
-        get().applyMediaControl(p.action, p.value),
+        compact.control(p.action, p.value),
       ),
     );
 
@@ -514,6 +520,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
         applyPlayState(set, get, livePlay, livePlay.pos);
       } else if (!get().current && !get().queue.length) {
         restoreColdPlaySession(set, get, tracks, sources);
+        if (PLATFORM === "windows") void pushDesktopLyrics(get());
       }
 
       unbinds.push(...setupSessionPersistence(set, get, store));

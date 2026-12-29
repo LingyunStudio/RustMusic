@@ -2,9 +2,22 @@ use crate::models::LyricLine;
 use serde_json::Value;
 
 #[derive(Default)]
+pub(super) struct Sample<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub cover: &'a str,
+    pub line: &'a str,
+    pub fill: Option<u16>,
+}
+
+#[derive(Default)]
 pub(super) struct Cues {
     song: String,
     artist: String,
+    album: String,
+    cover: String,
+    paused: Option<(u64, u64)>,
     shift: i64,
     lines: Vec<LyricLine>,
 }
@@ -22,6 +35,16 @@ impl Cues {
         if let Some(s) = patch["artist"].as_str() {
             s.clone_into(&mut self.artist);
         }
+        if let Some(s) = patch["album"].as_str() {
+            s.clone_into(&mut self.album);
+        }
+        if let Some(s) = patch["cover"].as_str() {
+            s.clone_into(&mut self.cover);
+        }
+        if let Some(playing) = patch["playing"].as_bool() {
+            let ms = |key: &str| patch[key].as_f64().unwrap_or(0.) as u64;
+            self.paused = (!playing && !self.song.is_empty()).then(|| (ms("pos"), ms("dur")));
+        }
         if patch["synced"] == false {
             self.lines.clear();
         } else if let Some(lines) = patch.get("lines") {
@@ -31,7 +54,40 @@ impl Cues {
         }
     }
 
-    pub fn at(&self, song: &str, artist: &str, clock: u64, duration: u64) -> (&str, Option<u16>) {
+    // Cold restore populates the UI before a decoder exists. Once the engine
+    // has a track, its metadata and clock always take priority.
+    pub fn sample<'a>(
+        &'a self,
+        track: Option<&'a crate::engine::TrackInfo>,
+        pos: u64,
+        duration: u64,
+    ) -> Sample<'a> {
+        let (title, artist, album, cover, pos, duration) = if let Some(t) = track {
+            (&t.title, &t.artist, &t.album, &t.cover, pos, duration)
+        } else if let Some((saved, dur)) = self.paused {
+            (
+                &self.song,
+                &self.artist,
+                &self.album,
+                &self.cover,
+                saved,
+                dur,
+            )
+        } else {
+            return Sample::default();
+        };
+        let (line, fill) = self.at(title, artist, pos, duration);
+        Sample {
+            title,
+            artist,
+            album,
+            cover,
+            line,
+            fill,
+        }
+    }
+
+    fn at(&self, song: &str, artist: &str, clock: u64, duration: u64) -> (&str, Option<u16>) {
         if self.song != song || self.artist != artist {
             return ("", None);
         }
@@ -88,6 +144,27 @@ use serde::Deserialize;
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn paused_restore_supplies_metadata_and_clock_until_playback() {
+        let mut c = Cues::default();
+        c.update(
+            &json!({"title":"A", "artist":"B", "album":"C", "cover":"art.jpg",
+            "playing":false, "pos":2500.5, "dur":3000,
+            "lines":[{"timeMs":2000,"text":"line"}]}),
+        );
+        c.update(&json!({"lyricOffsetMs":0}));
+        let s = c.sample(None, 0, 0);
+        assert_eq!(
+            (s.title, s.artist, s.album, s.cover),
+            ("A", "B", "C", "art.jpg")
+        );
+        assert_eq!((s.line, s.fill), ("line", Some(500)));
+        c.update(&json!({"playing":true}));
+        assert_eq!(c.sample(None, 0, 0).title, "");
+        c.update(&json!({"playing":false, "title":""}));
+        assert_eq!(c.sample(None, 0, 0).line, "");
+    }
 
     #[test]
     fn sparse_updates_preserve_words_and_signed_time() {

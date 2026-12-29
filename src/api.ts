@@ -569,8 +569,8 @@ export const api = {
   dlyricsSetState: (payload: Record<string, unknown>) =>
     invoke<void>("dlyrics_set_state", { payload }),
   dlyricsGetState: () => invoke<Record<string, unknown>>("dlyrics_get_state"),
-  dlyricsMediaControl: (action: string) =>
-    invoke<void>("dlyrics_media_control", { action }),
+  dlyricsMediaControl: (action: string, value?: number) =>
+    invoke<void>("dlyrics_media_control", { action, value }),
   enterMiniMode: () => invoke<void>("enter_mini_mode"),
   exitMiniMode: () => invoke<void>("exit_mini_mode"),
   setFullscreen: (fullscreen: boolean) =>
@@ -583,6 +583,8 @@ export const api = {
   dlyricsMenubarLine: (line: string, color: string) =>
     invoke<void>("dlyrics_menubar_line", { line, color }),
   menubarExtensionInstall: () => invoke<string>("menubar_extension_install"),
+  taskbarThumbnailPreview: () =>
+    invoke<{ image: string; buttons: boolean; requested: boolean; delivered: boolean }>("taskbar_thumbnail_preview"),
   taskbarTransport: (mode: string) => invoke<void>("taskbar_transport", { mode }),
   /** 预载"自然播完后的下一曲"（本库曲目直接起播；已命中本地缓存的在线曲目同样免唤醒续播；null = 清除） */
   enginePreloadNext: (

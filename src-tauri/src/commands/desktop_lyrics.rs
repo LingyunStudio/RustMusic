@@ -31,8 +31,12 @@ pub fn dlyrics_get_state(state: State<'_, AppState>) -> Result<serde_json::Value
 }
 
 #[tauri::command]
-pub fn dlyrics_media_control(app: AppHandle, action: String) -> Result<(), String> {
-    crate::media_control::dispatch(&app, &action, None);
+pub fn dlyrics_media_control(
+    app: AppHandle,
+    action: String,
+    value: Option<f64>,
+) -> Result<(), String> {
+    crate::media_control::dispatch(&app, &action, value);
     Ok(())
 }
 
@@ -93,6 +97,18 @@ pub async fn menubar_extension_install() -> Result<String, String> {
 // ---------- 任务栏歌词（Windows） ----------
 
 #[tauri::command]
+pub async fn taskbar_thumbnail_preview() -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        super::blocking(crate::taskbar_lyric::peek::preview).await
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Windows only".into())
+    }
+}
+
+#[tauri::command]
 pub fn taskbar_transport(mode: String) {
     #[cfg(windows)]
     crate::taskbar_lyric::transport(&mode);
@@ -118,8 +134,8 @@ pub async fn taskbar_lyrics_set_enabled(on: bool, confirm: Option<bool>) -> Resu
 }
 
 #[tauri::command]
-pub async fn taskbar_lyrics_list_displays(
-) -> Result<Vec<crate::taskbar_lyric::DisplayInfo>, String> {
+pub async fn taskbar_lyrics_list_displays() -> Result<Vec<crate::taskbar_lyric::DisplayInfo>, String>
+{
     #[cfg(windows)]
     {
         super::blocking(|| Ok(crate::taskbar_lyric::list_displays())).await

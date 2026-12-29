@@ -20,6 +20,7 @@ export default defineConfig({
       input: {
         main: "index.html",
         "desktop-lyrics": "desktop-lyrics.html",
+        compact: "compact.html",
       },
     },
   },

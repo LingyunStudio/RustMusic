@@ -187,6 +187,10 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// 音频由后端 rodio 播放，桌面歌词进度由后端 monitor 线程直接驱动，
 /// 因此即使桌面歌词正在显示，隐藏主窗口后仍可安全挂起主 WebView 回收内存。
 pub(crate) fn suspend_main_webview(app: &AppHandle) {
+    // The compact queue is an interactive client of the main store.
+    if app.get_webview_window("compact").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        return;
+    }
     WAKE_GEN.fetch_add(1, Ordering::SeqCst);
     WAKE_NOTIFY_GEN.fetch_add(1, Ordering::SeqCst);
     MAIN_REVEAL_WANTED.store(false, Ordering::SeqCst);
@@ -640,7 +644,7 @@ pub(crate) fn emit_to_frontend(
                 .get_webview_window("main")
                 .map(|w| !w.is_visible().unwrap_or(true))
                 .unwrap_or(false);
-            if hidden {
+            if hidden && !app.get_webview_window("compact").is_some_and(|w| w.is_visible().unwrap_or(false)) {
                 schedule_resuspend(app);
             }
         }

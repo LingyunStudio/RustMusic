@@ -5,6 +5,7 @@ mod commands;
 mod cover;
 mod credentials;
 mod db;
+mod compact;
 mod desktop_lyrics;
 mod engine;
 mod eq;
@@ -194,6 +195,15 @@ fn main() {
                             api.prevent_close();
                             app.exit(0);
                         }
+                    }
+                    _ => {}
+                }
+            } else if window.label() == "compact" {
+                match event {
+                    tauri::WindowEvent::Focused(false) => compact::dismiss(window.app_handle()),
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        compact::dismiss(window.app_handle());
                     }
                     _ => {}
                 }
@@ -548,6 +558,7 @@ fn main() {
             commands::dlyrics_menubar_line,
             commands::menubar_extension_install,
             commands::engine_preload_next,
+            commands::taskbar_thumbnail_preview,
             commands::taskbar_transport,
             commands::taskbar_lyrics_set_enabled,
             commands::taskbar_lyrics_list_displays,

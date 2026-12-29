@@ -72,6 +72,8 @@ export async function pushDesktopLyrics(
       lyricOffsetMs,
       title,
       artist,
+      album: s.current?.album ?? "",
+      cover: s.current?.cover ?? "",
       colors,
     });
   } catch {

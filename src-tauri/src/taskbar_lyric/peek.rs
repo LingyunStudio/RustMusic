@@ -2,7 +2,7 @@
 //! Shell COM and the window subclass are main-thread only.
 use super::{render::FrameBuf, transport::PEEK, *};
 use std::sync::{Arc, LazyLock};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use windows::Win32::{
     Foundation::{COLORREF, RECT},
     Graphics::{Dwm::*, Gdi::*},
@@ -23,6 +23,8 @@ struct Card {
 
 static CARD: LazyLock<Mutex<Card>> = LazyLock::new(Default::default);
 static WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static REQUESTED: AtomicBool = AtomicBool::new(false);
+static DELIVERED: AtomicBool = AtomicBool::new(false);
 static ADDED: AtomicBool = AtomicBool::new(false);
 static CREATED: LazyLock<u32> =
     LazyLock::new(|| unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) });
@@ -43,17 +45,15 @@ fn refresh(buttons: bool) {
     }
 }
 
-pub(super) fn update(track: Option<&crate::engine::TrackInfo>, line: &str, p: Playback) {
-    let (title, artist, album, source) = track
-        .map(|t| {
-            (
-                t.title.as_str(),
-                t.artist.as_str(),
-                t.album.as_str(),
-                t.cover.as_str(),
-            )
-        })
-        .unwrap_or_default();
+pub(super) fn update(sample: cues::Sample<'_>, p: Playback) {
+    let cues::Sample {
+        title,
+        artist,
+        album,
+        cover: source,
+        line,
+        ..
+    } = sample;
     let mut card = CARD.lock();
     let buttons = card.playback != Some(p);
     let new_art = source != card.source;
@@ -125,20 +125,31 @@ fn request_art(source: &str) {
 
 pub(crate) fn attach(window: &tauri::WebviewWindow) {
     let Ok(handle) = window.hwnd() else { return };
-    attach_hwnd(HWND(handle.0));
+    // A subclass must be installed by the thread that owns the HWND.
+    let id = handle.0 as isize;
+    if let Err(e) = window.run_on_main_thread(move || attach_hwnd(HWND(id as *mut _))) {
+        eprintln!("[thumbnail] {e}");
+    }
 }
 
 fn attach_hwnd(hwnd: HWND) {
     unsafe {
         if !SetWindowSubclass(hwnd, Some(subclass), 1, 0).as_bool() {
+            eprintln!("[thumbnail] cannot attach window subclass");
             return;
         }
         WINDOW.store(hwnd.0 as isize, Ordering::Release);
-        for attr in [DWMWA_HAS_ICONIC_BITMAP, DWMWA_FORCE_ICONIC_REPRESENTATION] {
-            let _ = DwmSetWindowAttribute(hwnd, attr, (&1u32 as *const u32).cast(), 4);
-        }
+        configure(hwnd);
     }
     refresh(true);
+}
+
+unsafe fn configure(hwnd: HWND) {
+    for attr in [DWMWA_HAS_ICONIC_BITMAP, DWMWA_FORCE_ICONIC_REPRESENTATION] {
+        if let Err(e) = DwmSetWindowAttribute(hwnd, attr, (&1u32 as *const u32).cast(), 4) {
+            eprintln!("[thumbnail] DwmSetWindowAttribute {attr:?}: {e}");
+        }
+    }
 }
 
 unsafe extern "system" fn subclass(
@@ -162,20 +173,41 @@ unsafe extern "system" fn subclass(
             }
         }
         WM_DWMSENDICONICTHUMBNAIL => {
+            REQUESTED.store(true, Ordering::Release);
             let w = ((lp.0 >> 16) & 65535).min(1024) as i32;
             let h = (lp.0 & 65535).min(640) as i32;
             let card = CARD.lock().clone();
             if let Some(buf) = draw(&card, w, h) {
-                if DwmSetIconicThumbnail(hwnd, buf.bmp, 0).is_ok() {
-                    return LRESULT(0);
+                match DwmSetIconicThumbnail(hwnd, buf.bmp, 0) {
+                    Ok(()) => {
+                        // Only the first successful handoff changes the settings status.
+                        // Keep WebView dispatch out of the DWM window procedure.
+                        if !DELIVERED.swap(true, Ordering::AcqRel) {
+                            if let Some(app) = APP.get() {
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = app.emit_to("main", "taskbar://thumbnail-accepted", ());
+                                });
+                            }
+                        }
+                        return LRESULT(0);
+                    }
+                    Err(e) => eprintln!("[thumbnail] DwmSetIconicThumbnail: {e}"),
                 }
             }
         }
         n if n != 0 && n == *CREATED => {
             ADDED.store(false, Ordering::Release);
+            configure(hwnd);
             refresh(true);
         }
-        WM_SHOWWINDOW if wp.0 != 0 => refresh(true),
+        WM_SHOWWINDOW if wp.0 != 0 => {
+            configure(hwnd);
+            refresh(true);
+        }
+        WM_DWMCOMPOSITIONCHANGED => {
+            configure(hwnd);
+            refresh(true);
+        }
         n if n != 0 && n == *CHANGED => {
             let playback = CARD.lock().playback;
             if let Some(p) = playback.filter(|_| wp.0 != 0 || !ADDED.load(Ordering::Acquire)) {
@@ -237,9 +269,17 @@ unsafe fn buttons(hwnd: HWND, p: Playback) {
     }
     if items.len() == PEEK.len() {
         if ADDED.load(Ordering::Acquire) {
-            let _ = bar.ThumbBarUpdateButtons(hwnd, &items);
-        } else if bar.ThumbBarAddButtons(hwnd, &items).is_ok() {
-            ADDED.store(true, Ordering::Release);
+            if bar.ThumbBarUpdateButtons(hwnd, &items).is_err() {
+                ADDED.store(false, Ordering::Release);
+            }
+        }
+        if !ADDED.load(Ordering::Acquire) {
+            // Explorer may already own the buttons after a hide/show cycle.
+            let ok = bar
+                .ThumbBarAddButtons(hwnd, &items)
+                .or_else(|_| bar.ThumbBarUpdateButtons(hwnd, &items))
+                .is_ok();
+            ADDED.store(ok, Ordering::Release);
         }
     }
     for item in items {
@@ -382,6 +422,34 @@ unsafe fn draw(card: &Card, width: i32, height: i32) -> Option<FrameBuf> {
     Some(buf)
 }
 
+// The settings page uses the very same renderer as Explorer. Do not send
+// the cover path or the playback metadata to an unrelated window.
+pub(crate) fn preview() -> Result<serde_json::Value, String> {
+    use base64::Engine;
+    use image::ImageEncoder;
+    let card = CARD.lock().clone();
+    let mut frame =
+        unsafe { draw(&card, 360, 180) }.ok_or_else(|| "Thumbnail unavailable".to_string())?;
+    let rgb: Vec<_> = frame
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let [_, r, g, b] = p.to_be_bytes();
+            [r, g, b]
+        })
+        .collect();
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(&rgb, 360, 180, image::ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "image": format!("data:image/png;base64,{}",base64::engine::general_purpose::STANDARD.encode(bytes)),
+        "buttons":ADDED.load(Ordering::Acquire),
+        "requested":REQUESTED.load(Ordering::Acquire),
+        "delivered":DELIVERED.load(Ordering::Acquire)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,9 +488,56 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             let registered = ADDED.load(Ordering::Acquire);
+            // Let the compositor request its own size. A synthetic message
+            // without a matching DWM request cannot validate bitmap delivery.
+            let dest = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("RustMusic preview test"),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let _ = ShowWindow(dest, SW_SHOWNOACTIVATE);
+            let thumb = DwmRegisterThumbnail(dest, hwnd).unwrap();
+            DwmUpdateThumbnailProperties(
+                thumb,
+                &DWM_THUMBNAIL_PROPERTIES {
+                    dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY,
+                    rcDestination: RECT {
+                        left: 0,
+                        top: 0,
+                        right: 200,
+                        bottom: 100,
+                    },
+                    opacity: 255,
+                    fVisible: true.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let _ = DwmInvalidateIconicBitmaps(hwnd);
+            let start = std::time::Instant::now();
+            while !DELIVERED.load(Ordering::Acquire) && start.elapsed().as_secs() < 2 {
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let delivered = DELIVERED.load(Ordering::Acquire);
+            let _ = DwmUnregisterThumbnail(thumb);
+            let _ = DestroyWindow(dest);
             let _ = DestroyWindow(hwnd);
             CoUninitialize();
             assert!(registered);
+            assert!(delivered, "DWM rejected the thumbnail");
             assert_eq!(WINDOW.load(Ordering::Acquire), 0);
         }
     }

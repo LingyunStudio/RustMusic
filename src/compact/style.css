@@ -1,0 +1,43 @@
+html, body, #root { height: 100%; overflow: hidden; background: var(--bg); }
+.compact-panel {
+  height: 100%;
+  font-size: 13px;
+  color: var(--ink);
+  background: linear-gradient(140deg, var(--accent-weak), transparent 55%), var(--bg);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.compact-panel section { display: flex; flex-direction: column; height: 100%; }
+.compact-panel header, .volume-track, .compact-row { display: flex; align-items: center; }
+.compact-panel header { padding: 10px 12px; gap: 7px; flex-shrink: 0; }
+.compact-panel header strong { font-size: 14px; }
+.compact-panel header > span { margin-right: auto; color: var(--ink-3); }
+.compact-panel header > svg, .compact-panel output { color: var(--accent-strong); }
+.compact-panel output { margin-left: auto; font-weight: 600; }
+.compact-panel button {
+  height: 28px;
+  min-width: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.compact-panel button:hover { background: var(--shade-hover); color: var(--ink); }
+.compact-panel button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.compact-panel p { display: grid; place-items: center; height: 100%; color: var(--ink-2); }
+.volume-track { gap: 8px; padding: 0 12px 8px; flex: 1; }
+.volume-track input { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
+.compact-queue header { padding-left: 18px; border-bottom: 1px solid var(--line); }
+.compact-rows { flex: 1; overflow-y: auto; padding: 4px 6px; overscroll-behavior: contain; }
+.compact-row { height: 48px; border-radius: 10px; padding-right: 4px; }
+.compact-row:hover { background: var(--shade-hover); }
+.compact-panel .track { flex: 1; min-width: 0; height: 100%; display: flex; text-align: left; color: var(--ink); }
+.compact-panel .track:hover { background: transparent; }
+.compact-row[aria-current] { background: var(--accent-weak); }
+.compact-row[aria-current] .track, .compact-row[aria-current] .row-number { color: var(--accent-strong); }
+.row-number { display: grid; place-items: center; width: 38px; flex-shrink: 0; color: var(--ink-3); font-size: 11px; }
+.track-label { min-width: 0; }
+.track-label > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-label strong { font-weight: 550; }
+.track-label small { color: var(--ink-2); font-size: 11px; }

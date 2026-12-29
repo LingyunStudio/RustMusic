@@ -128,15 +128,11 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
     }
 
     let url = {
-        let dev = cfg!(debug_assertions);
         let vm_transparent = cfg!(target_os = "linux")
             && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_some();
         let suffix = if vm_transparent { "?transparent=1" } else { "" };
-        if dev {
-            format!("http://localhost:1420/desktop-lyrics.html{suffix}")
-        } else {
-            format!("desktop-lyrics.html{suffix}")
-        }
+        // WebviewUrl::App resolves against the dev server or bundled assets.
+        format!("desktop-lyrics.html{suffix}")
     };
     let (w, h) = (760.0f64, 78.0f64);
     let default_pos = || {

@@ -56,73 +56,59 @@ html[data-ui="sheep"][data-theme="light"] {
   padding: 1px;
 }
 
-/* 悬停桌面歌词窗口时浮现高对比度深色半透明圆角框与柔和阴影：
-   无论下方是纯白网页还是深色桌面壁纸，拖动边界与右下角缩放手柄都一目了然 */
-.dl-frame {
-  flex: 1 1 0%;
-  min-height: 0;
+/* The saved window sets a maximum. Only the measured lyric group paints
+   a backdrop, so even a tall restored window has no empty gray margins. */
+.dl-frame, .dl-stage {
   display: flex;
-  flex-direction: column;
-  position: relative;
-  border-radius: 16px;
-  border: 1px solid transparent;
-  background: transparent;
-  box-shadow: none;
-  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
-}
-
-.dl-frame.is-hover {
-  background: rgba(16, 15, 18, 0.48);
-  border-color: rgba(255, 255, 255, 0.24);
-  box-shadow:
-    0 6px 22px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
-}
-
-.dl-frame.is-opaque {
-  background: #1a1510;
-  border-color: rgba(255, 244, 220, 0.08);
-}
-
-.dl-frame.is-opaque.is-hover {
-  background: #241d15;
-  border-color: rgba(255, 244, 220, 0.22);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-}
-
-.dl-stage {
-  flex: 1 1 0%;
+  flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  min-width: 0;
+  align-items: center;
   justify-content: center;
-  padding: 38px 8px 2px;
-  pointer-events: none;
+  width: 100%;
+  height: 100%;
 }
+
+.dl-stage { pointer-events: none; }
 
 .dl-group {
-  position: relative;
   display: flex;
+  position: relative;
   flex-direction: column;
   align-items: center;
-  align-self: center;
-  width: fit-content;
-  max-width: 100%;
+  width: max-content;
+  max-width: calc(100% - 6px);
+  gap: 4px;
+  padding: 6px 16px 8px;
+  border-radius: 17px;
+  box-shadow: none;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 
+.dl-frame.is-hover .dl-group {
+  background: rgba(18, 18, 23, 0.68);
+  box-shadow: inset 0 0 0 1px #ffffff30, 0 2px 5px #0003;
+}
+
+.dl-frame.is-opaque { background: #1a1510; }
+
 .dl-controls {
-  position: absolute;
-  bottom: calc(100% + 2px);
-  color: #fff;
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
   padding: 2px 5px;
   border-radius: 16px;
+  color: #fff;
   pointer-events: auto;
-  z-index: 10;
   background: var(--dl-bar-bg);
-  border: 1px solid var(--dl-bar-border);
+  box-shadow: inset 0 0 0 1px var(--dl-bar-border);
+}
+
+/* Reserve the same space without moving the text on hover or lock. */
+.dl-controls[aria-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .dl-btn {
@@ -166,7 +152,7 @@ html[data-ui="sheep"][data-theme="light"] {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: 0 4px;
+  padding: 0;
   text-shadow: 0 1px 3px #0009;
   border-radius: 16px;
   pointer-events: none;
@@ -202,17 +188,17 @@ html[data-ui="sheep"][data-theme="light"] {
 
 .dl-resize {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
-  width: 17px;
-  height: 17px;
+  right: 2px;
+  bottom: 2px;
+  width: 15px;
+  height: 15px;
   border-radius: 8px;
   cursor: nwse-resize;
   z-index: 12;
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: auto;
+  pointer-events: none;
   background: rgba(14, 13, 16, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.28);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
@@ -222,6 +208,7 @@ html[data-ui="sheep"][data-theme="light"] {
 }
 
 .dl-frame.is-hover .dl-resize {
+  pointer-events: auto;
   opacity: 1;
 }
 
@@ -229,4 +216,16 @@ html[data-ui="sheep"][data-theme="light"] {
   background: rgba(14, 13, 16, 0.92);
   border-color: rgba(255, 196, 94, 0.85);
   color: #ffc45e;
+}
+
+@media (max-width: 358px) {
+  .dl-group { padding-inline: 11px; }
+  .dl-controls { padding-inline: 3px; gap: 1px; }
+  .dl-controls .dl-btn { width: clamp(22px, 8.6vw, 27px); }
+  .dl-sep { margin-inline: 2px; }
+}
+@media (max-height: 106px) {
+  .dl-group { padding-block: 3px 5px; gap: 2px; }
+  .dl-controls .dl-btn { height: 24px; }
+  .dl-controls { padding-block: 1px; }
 }

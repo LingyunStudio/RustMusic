@@ -122,6 +122,18 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, _l: LPARAM) -> Opt
         }
         return None;
     }
+    if msg == WM_MOUSEWHEEL {
+        let volume =
+            POINTERS.with_borrow(|m| m.get(&id).and_then(|s| s.hovered) == Some(Key::Volume));
+        if volume {
+            let delta = ((w.0 >> 16) as i16).signum();
+            if let Some(app) = APP.get() {
+                crate::media_control::dispatch(app, "compact_step", Some(delta as f64));
+            }
+            return Some(LRESULT(0));
+        }
+        return None;
+    }
     if !matches!(
         msg,
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_TIMER | WM_SETCURSOR

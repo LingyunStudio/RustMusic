@@ -14,6 +14,15 @@ use crate::AppState;
 /// - `dlyrics_toggle` → 直接在 Rust 侧开关/解锁桌面歌词，零唤醒主 WebView；
 /// - `prev` / `next` 等依赖前端队列编排的操作 → 短暂唤醒主 WebView 转发，8s 后自动重新挂起。
 pub(crate) fn dispatch(app: &AppHandle, action: &str, value: Option<f64>) {
+    match action {
+        "compact_volume" | "compact_queue" => {
+            crate::compact::show(app.clone(), action == "compact_queue");
+            return;
+        }
+        "compact_init" => return crate::compact::notify(app),
+        "compact_dismiss" => return crate::compact::dismiss(app),
+        _ => {}
+    }
     if action == "show" {
         show_main(app);
         return;

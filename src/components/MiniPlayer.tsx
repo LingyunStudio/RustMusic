@@ -2,6 +2,9 @@
 //! 窗口缩成桌面独立悬浮小窗（~360x118），带实时同步歌词、整窗拖拽、全置顶、还原、最小化与完整播控。
 import {
   Heart,
+  ListMusic,
+  Volume2,
+  VolumeX,
   Maximize2,
   Minus,
   Pause,
@@ -15,6 +18,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatQualityLabel, useI18n } from "../i18n";
 import { useStore } from "../store";
+import { api } from "../api";
 import { waitForWindowTransition } from "../store/ui";
 import { useCurrentTrackLike } from "../hooks/useCurrentTrackLike";
 import CoverImg from "./CoverImg";
@@ -38,6 +42,8 @@ export default function MiniPlayer() {
   const togglePlay = useStore((s) => s.togglePlay);
   const next = useStore((s) => s.next);
   const prev = useStore((s) => s.prev);
+  const volume = useStore((s) => s.volume);
+  const setVolume = useStore((s) => s.setVolume);
   const setMiniPlayer = useStore((s) => s.setMiniPlayer);
 
   const [miniLyricScale, setMiniLyricScale] = useState<number>(loadMiniLyricScale);
@@ -284,7 +290,25 @@ export default function MiniPlayer() {
           style={{ height: layout.rightStackHeight }}
         >
           {/* 顶排窗口控制按钮 */}
-          <div className="flex items-center -mt-0.5" style={{ gap: layout.winGap }}>
+          <div className="flex items-center -mt-0.5" style={{ gap: layout.winGap }}
+            onDoubleClick={(e) => e.stopPropagation()}>
+            <button
+              style={{ width: layout.winBtnSize, height: layout.winBtnSize }}
+              className="grid place-items-center rounded text-[var(--ink-2)] hover:bg-[var(--shade)] hover:text-[var(--accent)]"
+              onClick={() => void api.dlyricsMediaControl("compact_volume")}
+              onWheel={(e) => setVolume(volume - Math.sign(e.deltaY) * 0.05)}
+              title={tr("音量", "Volume") + " " + Math.round(volume * 100) + "%"}
+            >
+              {volume === 0 ? <VolumeX size={layout.winIconSize + 2} /> : <Volume2 size={layout.winIconSize + 2} />}
+            </button>
+            <button
+              style={{ width: layout.winBtnSize, height: layout.winBtnSize }}
+              className="grid place-items-center rounded text-[var(--ink-2)] hover:bg-[var(--shade)] hover:text-[var(--accent)]"
+              onClick={() => void api.dlyricsMediaControl("compact_queue")}
+              title={tr("播放列表", "Play queue")}
+            >
+              <ListMusic size={layout.winIconSize + 2} />
+            </button>
             <button
               style={{ width: layout.winBtnSize, height: layout.winBtnSize }}
               className="flex items-center justify-center rounded hover:bg-[var(--shade)] transition-colors"

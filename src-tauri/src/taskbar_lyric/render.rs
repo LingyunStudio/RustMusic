@@ -149,11 +149,12 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
     };
     if let Some((hot, p)) = key.controls {
         let pixels = buf.pixels();
-        let size = (len / 6 - 2).min(scale(unit, 20)).min(cross - 2);
+        let count = STRIP.len() as i32;
+        let size = (len / count - 2).min(scale(unit, 20)).min(cross - 2);
         // Nonzero alpha keeps the spaces between glyphs hit-testable.
         pixels.fill(0x01000000);
         for (i, button) in STRIP.into_iter().enumerate() {
-            let mid = (2 * i as i32 + 1) * len / 12;
+            let mid = (2 * i as i32 + 1) * len / (2 * count);
             let (cx, cy) = if vertical {
                 (cross / 2, mid)
             } else {
@@ -165,7 +166,7 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
                 color
             };
             if button == hot {
-                let r = (size / 2 + 4).min(cross / 2).min(len / 12);
+                let r = (size / 2 + 4).min(cross / 2).min(len / (2 * count));
                 for j in -r..r {
                     for i in -r..r {
                         if i * i + j * j <= r * r {

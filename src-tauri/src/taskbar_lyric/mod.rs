@@ -146,9 +146,8 @@ pub fn tick(
     locked: bool,
 ) {
     let cues = CUES.lock();
-    let (line, fill) = track
-        .map(|t| cues.at(&t.title, &t.artist, pos, duration))
-        .unwrap_or_default();
+    let sample = cues.sample(track, pos, duration);
+    let fill = sample.fill;
     let mut shared = SHARED.lock();
     let playback = Playback {
         mode: shared.playback.mode,
@@ -157,10 +156,10 @@ pub fn tick(
         locked,
         lang: crate::i18n::current_lang(),
     };
-    let text = if line.is_empty() {
-        track.map(|t| t.title.as_str()).unwrap_or("")
+    let text = if sample.line.is_empty() {
+        sample.title
     } else {
-        line
+        sample.line
     };
     let repaint = shared.enabled
         && (shared.text != text || shared.fill != fill || shared.playback != playback);
@@ -173,7 +172,7 @@ pub fn tick(
     if repaint {
         wake_render();
     }
-    peek::update(track, line, playback);
+    peek::update(sample, playback);
 }
 
 // Explorer may raise its own topmost window after Start or the tray opens.

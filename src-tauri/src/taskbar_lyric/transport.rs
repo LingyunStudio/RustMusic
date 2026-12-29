@@ -27,12 +27,14 @@ pub(super) enum Key {
     Forward,
     Cycle,
     Detach,
+    Volume,
+    Queue,
     Grip,
     Lyrics,
 }
 
 use Key::*;
-pub(super) const STRIP: [Key; 6] = [Grip, Back, Toggle, Forward, Cycle, Detach];
+pub(super) const STRIP: [Key; 8] = [Grip, Back, Toggle, Forward, Cycle, Volume, Queue, Detach];
 pub(super) const PEEK: [Key; 5] = [Back, Toggle, Forward, Cycle, Lyrics];
 
 impl Key {
@@ -42,6 +44,8 @@ impl Key {
             Toggle => "toggle",
             Forward => "next",
             Cycle => "cycle_transport",
+            Volume => "compact_volume",
+            Queue => "compact_queue",
             Detach => "float_lyrics",
             Lyrics => "dlyrics_toggle",
             Grip => return,
@@ -61,6 +65,8 @@ impl Key {
             Forward => pick("下一首", "Next"),
             Toggle if p.playing => pick("暂停", "Pause"),
             Toggle => pick("播放", "Play"),
+            Volume => pick("音量 · 滚轮调节", "Volume · Scroll to adjust"),
+            Queue => pick("播放列表", "Play queue"),
             Detach => pick("切换到悬浮歌词", "Move lyrics to desktop"),
             Lyrics if p.desktop && p.locked => pick("解锁悬浮歌词", "Unlock desktop lyrics"),
             Lyrics if p.desktop => pick("关闭悬浮歌词", "Hide desktop lyrics"),
@@ -94,10 +100,34 @@ impl Key {
             Forward => &[&[(16, 4), (16, 16)], &[(4, 4), (13, 10), (4, 16), (4, 4)]],
             Toggle if p.playing => &[&[(7, 4), (7, 16)], &[(13, 4), (13, 16)]],
             Toggle => &[&[(5, 3), (16, 10), (5, 17), (5, 3)]],
+            Volume => &[
+                &[(3, 8), (6, 8), (10, 4), (10, 16), (6, 12), (3, 12), (3, 8)],
+                &[(13, 7), (14, 9), (14, 11), (13, 13)],
+                &[(16, 4), (18, 8), (18, 12), (16, 16)],
+            ],
+            Queue => &[
+                &[(3, 5), (16, 5)],
+                &[(3, 10), (9, 10)],
+                &[(3, 15), (8, 15)],
+                &[(13, 10), (18, 13), (13, 16), (13, 10)],
+            ],
+            // A monitor with a line of captions, distinct from an external link.
             Detach => &[
-                &[(8, 4), (3, 4), (3, 17), (16, 17), (16, 12)],
-                &[(9, 11), (17, 3)],
-                &[(11, 3), (17, 3), (17, 9)],
+                &[
+                    (3, 3),
+                    (17, 3),
+                    (18, 4),
+                    (18, 13),
+                    (17, 14),
+                    (3, 14),
+                    (2, 13),
+                    (2, 4),
+                    (3, 3),
+                ],
+                &[(5, 10), (8, 10)],
+                &[(11, 10), (15, 10)],
+                &[(10, 14), (10, 17)],
+                &[(6, 17), (14, 17)],
             ],
             Lyrics => &[
                 &[
