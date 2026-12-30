@@ -1,0 +1,13 @@
+RustMusic  ·  Windows x64 便携版
+
+1. 请先从托盘退出已运行的 RustMusic。需要 Microsoft Edge WebView2 运行时。
+2. 将整个 ZIP 解压到可写文件夹，运行 RustMusic-portable.exe。请保留文件名，程序通过它识别便携模式。
+3. 曲库、设置和默认缓存保存在旁边的 data 文件夹。请妥善保管个人数据。登录凭据由 Windows 单独保管，换电脑后需要重新登录。音乐文件路径变化时请重新添加音乐目录。
+4. 更新时先退出程序，将新便携 ZIP 解压到原目录，覆盖程序并保留 data 文件夹。
+
+RustMusic  ·  Windows x64 Portable
+
+1. Exit any running copy of RustMusic from the system tray. Microsoft Edge WebView2 Runtime is required.
+2. Extract the ZIP into a writable folder and run RustMusic-portable.exe. Keep this filename to stay in portable mode.
+3. Your library, settings and default cache live in the adjacent data folder. Keep it private. Windows stores credentials separately. Sign in again on a new PC and re-add music folders if their paths change.
+4. To update, exit RustMusic and extract the new portable ZIP into the same folder. Keep the data folder.

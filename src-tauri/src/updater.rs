@@ -238,7 +238,8 @@ fn running_appimage() -> Option<PathBuf> {
 /// 当前安装方式是否支持应用内自动更新
 #[cfg(windows)]
 fn can_install_in_app() -> bool {
-    true
+    // 便携版只提示到发布页下载 ZIP，避免静默切换成安装版。
+    crate::portable::data_dir().is_none()
 }
 
 #[cfg(target_os = "linux")]
@@ -950,6 +951,8 @@ mod tests {
     fn setup_pick_prefers_setup_exe() {
         use serde_json::json;
         let assets = vec![
+            json!({"name": "RustMusic_1.0.1_x64-portable.zip", "size": 4,
+                   "browser_download_url": "https://example.com/portable.zip"}),
             json!({"name": "RustMusic_0.1.2_x64_en-US.msi", "size": 3,
                    "browser_download_url": "https://example.com/a.msi"}),
             json!({"name": "RustMusic_0.1.2_x64-setup.exe", "size": 2,

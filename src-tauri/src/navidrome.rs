@@ -19,7 +19,12 @@ fn keyring_entry(server: &str, username: &str) -> Result<keyring::Entry, String>
     // 键统一用归一化后的服务器名（补 scheme、去尾斜杠），
     // 避免"存的是 http://…、取的是原始输入"导致键对不上
     let server = norm_base(server);
-    keyring::Entry::new("RustMusic Navidrome", &format!("{server}|{username}")).map_err(|e| {
+    let service = if crate::portable::data_dir().is_some() {
+        "RustMusic Portable Navidrome"
+    } else {
+        "RustMusic Navidrome"
+    };
+    keyring::Entry::new(service, &format!("{server}|{username}")).map_err(|e| {
         crate::i18n::pick(
             format!("凭据管理器不可用: {e}"),
             format!("Credential manager unavailable: {e}"),

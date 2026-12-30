@@ -22,6 +22,7 @@ mod monitor;
 mod navidrome;
 mod net;
 mod netease;
+mod portable;
 mod provider_auth;
 mod qq;
 mod qrc;
@@ -123,6 +124,18 @@ fn main() {
     let Some(instance_guard) = single_instance::InstanceGuard::acquire() else {
         return;
     };
+
+    // 必须在创建第一个 WebView 前指定用户配置目录。
+    #[cfg(windows)]
+    if let Err(error) = portable::prepare() {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+        let message = HSTRING::from(format!(
+            "无法打开数据目录，请将便携版解压到可写文件夹。\nPlease extract the portable version to a writable folder.\n\n{error}"
+        ));
+        unsafe { MessageBoxW(None, &message, w!("RustMusic"), MB_ICONERROR) };
+        return;
+    }
 
     // WebKitGTK 2.4x 默认的 DMABUF 渲染器在虚拟机（vmwgfx）等无 DMA-BUF
     // 支持的显卡驱动上整窗黑屏（界面与音频均正常，仅画面不绘制）。
@@ -251,7 +264,17 @@ fn main() {
                     let _ = main.set_focus();
                 }
             }
-            let app_data = handle.path().app_data_dir().map_err(|e| e.to_string())?;
+            let app_data = if let Some(dir) = portable::data_dir() {
+                // 便携目录不在默认的 $APPDATA 范围内，只放行界面使用的图片。
+                for subdir in ["covers", "skins"] {
+                    handle
+                        .asset_protocol_scope()
+                        .allow_directory(dir.join(subdir), true)?;
+                }
+                dir.to_path_buf()
+            } else {
+                handle.path().app_data_dir().map_err(|e| e.to_string())?
+            };
             std::fs::create_dir_all(app_data.join("covers")).map_err(|e| e.to_string())?;
             std::fs::create_dir_all(app_data.join("downloads")).map_err(|e| e.to_string())?;
 

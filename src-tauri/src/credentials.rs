@@ -24,9 +24,6 @@ fn cache() -> &'static RwLock<HashMap<String, Option<String>>> {
     CRED_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-/// keyring 服务名（Entry::new(SERVICE, user)，user 复用 settings 表历史键名）
-const SERVICE: &str = "RustMusic";
-
 /// 走 keyring 的 token 键
 const KEYS: [&str; 6] = [
     "qq_musickey",
@@ -38,7 +35,13 @@ const KEYS: [&str; 6] = [
 ];
 
 fn entry(key: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, key).map_err(|e| {
+    // 便携版独立登录，退出账号时不影响同一台电脑上的安装版。
+    let service = if crate::portable::data_dir().is_some() {
+        "RustMusic Portable"
+    } else {
+        "RustMusic"
+    };
+    keyring::Entry::new(service, key).map_err(|e| {
         crate::i18n::pick(
             format!("凭据管理器不可用: {e}"),
             format!("Credential manager unavailable: {e}"),
