@@ -4,7 +4,7 @@
 
 A high-performance, crafted cross-platform desktop music player built with **Rust + Tauri 2 + React**.
 
-![Release](https://img.shields.io/badge/release-v1.0.0-f0a24a) ![Rust](https://img.shields.io/badge/Rust-1.87%2B-DEA584?logo=rust&logoColor=white) ![Tauri](https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black) ![Node](https://img.shields.io/badge/Node-20%2B-5FA04E?logo=nodedotjs&logoColor=white) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6) ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Release](https://img.shields.io/badge/release-v1.0.1-f0a24a) ![Rust](https://img.shields.io/badge/Rust-1.87%2B-DEA584?logo=rust&logoColor=white) ![Tauri](https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black) ![Node](https://img.shields.io/badge/Node-20%2B-5FA04E?logo=nodedotjs&logoColor=white) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6) ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ![RustMusic v1.0.0 Four UI Themes Showcase](docs/images/themes-showcase-en.webp)
 
@@ -122,6 +122,7 @@ Head to [Releases](https://github.com/LingyunStudio/RustMusic/releases/latest) t
 | Platform | Architecture / Notes | Installer Filename | Auto-Update |
 | --- | --- | --- | --- |
 | **Windows** | 10 / 11 x64 (Inno Setup installer) | `RustMusic_<version>_x64-setup.exe` | ✅ Verified silent upgrade |
+| **Windows Portable** | 10 / 11 x64 (extract and run, requires WebView2) | `RustMusic_<version>_x64-portable.zip` | Update manually and keep `data` |
 | **Linux** | x64 / arm64 portable (`chmod +x` to run) | `RustMusic_<version>_{amd64,aarch64}.AppImage` | ✅ Verified atomic swap |
 | **Linux** | Debian / Ubuntu (x64 / arm64) | `RustMusic_<version>_{amd64,arm64}.deb` | ↗ Guided manual download |
 | **macOS** | Apple Silicon / Intel (experimental, macOS 11+) | `RustMusic_<version>_{aarch64,x64}.dmg` | ↗ Guided manual download |
@@ -169,7 +170,7 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
   npm run tauri icon scripts/icon-tool/icon-1024.png
   ```
 - **Custom update repository**: Defaults to `LingyunStudio/RustMusic`; override with `RUSTMUSIC_UPDATE_REPO` (`owner/name`).
-- **Windows installer & releases**: Install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `powershell -ExecutionPolicy Bypass -File installer\build.ps1` (outputs installer + `.sig` to `installer/output/`; pass `-SkipBuild` to repackage). Pushing a `v<version>` tag triggers `release.yml` to build Linux & macOS bundles into a draft Release; local Windows artifacts and offline `.sig` signatures are attached before publishing.
+- **Windows installer & releases**: Install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `powershell -ExecutionPolicy Bypass -File installer\build.ps1` (writes the installer, portable ZIP and their `.sig` files to `installer/output/`. Use `-SkipBuild` to repackage). Pushing a `v<version>` tag triggers `release.yml` to build Linux & macOS bundles into a draft Release. Attach the local Windows packages and offline `.sig` signatures before publishing.
 
 </details>
 

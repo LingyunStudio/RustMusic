@@ -4,7 +4,7 @@
 
 一款用 **Rust + Tauri 2 + React** 打造的高性能、精美界面的跨平台桌面音乐播放器。
 
-![Release](https://img.shields.io/badge/release-v1.0.0-f0a24a) ![Rust](https://img.shields.io/badge/Rust-1.87%2B-DEA584?logo=rust&logoColor=white) ![Tauri](https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black) ![Node](https://img.shields.io/badge/Node-20%2B-5FA04E?logo=nodedotjs&logoColor=white) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6) ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Release](https://img.shields.io/badge/release-v1.0.1-f0a24a) ![Rust](https://img.shields.io/badge/Rust-1.87%2B-DEA584?logo=rust&logoColor=white) ![Tauri](https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black) ![Node](https://img.shields.io/badge/Node-20%2B-5FA04E?logo=nodedotjs&logoColor=white) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6) ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ![RustMusic v1.0.0 四套界面风格展示](docs/images/themes-showcase-zh.webp)
 
@@ -122,6 +122,7 @@
 | 平台 | 架构 / 说明 | 安装包文件名 | 自动更新 |
 | --- | --- | --- | --- |
 | **Windows** | 10 / 11 x64（Inno Setup 安装器） | `RustMusic_<版本>_x64-setup.exe` | ✅ 应用内验签静默升级 |
+| **Windows 便携版** | 10 / 11 x64（解压运行，需 WebView2） | `RustMusic_<版本>_x64-portable.zip` | 从发布页手动更新，保留 `data` |
 | **Linux** | x64 / arm64 便携单文件（`chmod +x` 运行） | `RustMusic_<版本>_{amd64,aarch64}.AppImage` | ✅ 应用内验签原子替换 |
 | **Linux** | Debian / Ubuntu 系（x64 / arm64） | `RustMusic_<版本>_{amd64,arm64}.deb` | ↗ 弹窗引导手动下载 |
 | **macOS** | Apple Silicon / Intel（实验性支持，macOS 11+） | `RustMusic_<版本>_{aarch64,x64}.dmg` | ↗ 弹窗引导手动下载 |
@@ -169,7 +170,7 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
   npm run tauri icon scripts/icon-tool/icon-1024.png
   ```
 - **自定义更新源**：默认为 `LingyunStudio/RustMusic`，可通过环境变量 `RUSTMUSIC_UPDATE_REPO`（`owner/name`）覆盖。
-- **Windows 安装包与发布**：安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后运行 `powershell -ExecutionPolicy Bypass -File installer\build.ps1`（产物与 `.sig` 签名输出至 `installer/output/`，加 `-SkipBuild` 跳过重新编译）。推送 `v<版本>` tag 触发 `release.yml` 云端构建 Linux 与 macOS 产物上传至草稿 Release，本地补齐 Windows 安装包与离线 `.sig` 签名后转正发布。
+- **Windows 安装包与发布**：安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 后运行 `powershell -ExecutionPolicy Bypass -File installer\build.ps1`（安装包、便携 ZIP 及各自的 `.sig` 签名输出至 `installer/output/`，加 `-SkipBuild` 跳过重新编译）。推送 `v<版本>` tag 触发 `release.yml` 云端构建 Linux 与 macOS 产物上传至草稿 Release，本地补齐 Windows 安装包、便携 ZIP 与离线 `.sig` 签名后转正发布。
 
 </details>
 

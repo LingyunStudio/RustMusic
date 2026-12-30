@@ -2,13 +2,14 @@
 
 # RustMusic 下载文件选择指南
 
-前往 [Releases 页面](https://github.com/LingyunStudio/RustMusic/releases/latest) 后，底部的 **Assets** 会列出各平台安装包及附加文件。请按自己的操作系统和芯片架构挑选对应的一个安装包下载即可。
+前往 [Releases 页面](https://github.com/LingyunStudio/RustMusic/releases/latest) 后，在底部的 **Assets** 中选择与你的操作系统和芯片架构匹配的文件。Windows 用户可以选择安装版或便携版。
 
 ## 快速对照表
 
 | 操作系统 | 适用设备 / 架构 | 应下载的文件 | 说明 |
 | --- | --- | --- | --- |
 | **Windows** | Windows 10 / 11（64 位 x64，绝大多数 PC） | `RustMusic_<版本>_x64-setup.exe` | 安装向导程序，双击按提示安装即可（需 WebView2 运行时，Win10/11 通常已自带） |
+| **Windows 便携版** | Windows 10 / 11 x64 | `RustMusic_<版本>_x64-portable.zip` | 解压即用，需要 WebView2 运行时，手动更新 |
 | **macOS**（实验性支持） | Apple Silicon（M1 / M2 / M3 / M4 等 M 系列芯片，macOS 11.0+） | `RustMusic_<版本>_aarch64.dmg` | 打开后将 `RustMusic.app` 拖入「应用程序」 |
 | **macOS**（实验性支持） | Intel 处理器 Mac（macOS 11.0+） | `RustMusic_<版本>_x64.dmg` | 打开后将 `RustMusic.app` 拖入「应用程序」 |
 | **Linux**（x64） | Ubuntu / Debian / Linux Mint / Deepin 等 Debian 系（`x86_64` / `amd64`） | `RustMusic_<版本>_amd64.deb` | 系统安装包，如 `sudo apt install ./RustMusic_<版本>_amd64.deb` |
@@ -16,10 +17,16 @@
 | **Linux**（arm64） | 树莓派、ARM 开发板、ARM 云主机等 Debian / Ubuntu 系（`aarch64` / `arm64`） | `RustMusic_<版本>_arm64.deb` | CI 构建的 ARM64 系统安装包 |
 | **Linux**（arm64） | ARM64 通用发行版或便携运行 | `RustMusic_<版本>_aarch64.AppImage` | 便携单文件，赋可执行权限后直接运行 |
 
+## Windows 便携版如何使用
+
+1. 从托盘退出已运行的 RustMusic，将整个 ZIP 解压到可写文件夹，双击 `RustMusic-portable.exe`。请保留文件名，程序通过它识别便携模式。
+2. 曲库、设置和默认缓存保存在程序旁的 `data` 文件夹，与安装版分开。请妥善保管个人数据。Windows 单独保存登录凭据，换电脑后需要重新登录。音乐路径变化时请重新添加音乐目录。
+3. 收到更新提示后，前往发布页下载新版便携 ZIP。退出程序后解压覆盖原目录，保留 `data` 文件夹。
+
 ## 这些文件不用手动下载
 
 - **`*.sig` 文件**（如 `RustMusic_<版本>_x64-setup.exe.sig`、`*.AppImage.sig`、`*.deb.sig`）  
-  这是**应用内自动更新器**用来校验安装包完整性和发布者身份的 Ed25519 数字签名文件。手动下载安装时**不需要**下载 `.sig` 文件，只下主安装包即可。
+  这是用于校验文件完整性和发布者身份的 Ed25519 数字签名。应用内更新时会自动验签。手动下载时只需选择对应的安装包或便携包。
 - **`Source code (zip)` / `Source code (tar.gz)`**  
   GitHub 自动生成的源代码压缩包，仅供开发者阅读源码或自行编译使用，不是可安装运行的软件。
 

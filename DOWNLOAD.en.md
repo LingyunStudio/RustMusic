@@ -2,13 +2,14 @@
 
 # RustMusic Download Guide
 
-Visit the [Releases page](https://github.com/LingyunStudio/RustMusic/releases/latest) and look under **Assets** at the bottom of the release. Choose the single installer matching your operating system and CPU architecture.
+Visit the [Releases page](https://github.com/LingyunStudio/RustMusic/releases/latest) and look under **Assets** at the bottom of the release. Choose the package matching your operating system and CPU architecture. Windows users can choose an installer or a portable ZIP.
 
 ## Quick Reference
 
 | Operating System | Device / Architecture | File to Download | Notes |
 | --- | --- | --- | --- |
 | **Windows** | Windows 10 / 11 (64-bit x64, most PCs) | `RustMusic_<version>_x64-setup.exe` | Standard setup wizard. Double-click and follow prompts (requires WebView2 Runtime, preinstalled on Win10/11). |
+| **Windows Portable** | Windows 10 / 11 x64 | `RustMusic_<version>_x64-portable.zip` | Extract and run. Requires WebView2 Runtime. Update manually. |
 | **macOS** (Experimental) | Apple Silicon (M1 / M2 / M3 / M4, macOS 11.0+) | `RustMusic_<version>_aarch64.dmg` | Open the `.dmg` and drag `RustMusic.app` into **Applications**. |
 | **macOS** (Experimental) | Intel Mac (macOS 11.0+) | `RustMusic_<version>_x64.dmg` | Open the `.dmg` and drag `RustMusic.app` into **Applications**. |
 | **Linux** (x64) | Ubuntu / Debian / Linux Mint / Deepin (`x86_64` / `amd64`) | `RustMusic_<version>_amd64.deb` | System package, e.g. `sudo apt install ./RustMusic_<version>_amd64.deb`. |
@@ -16,10 +17,16 @@ Visit the [Releases page](https://github.com/LingyunStudio/RustMusic/releases/la
 | **Linux** (arm64) | Raspberry Pi / ARM SBC / ARM Cloud VM running Debian/Ubuntu (`aarch64` / `arm64`) | `RustMusic_<version>_arm64.deb` | CI-built ARM64 system package. |
 | **Linux** (arm64) | General ARM64 distros or portable use | `RustMusic_<version>_aarch64.AppImage` | Portable single executable (`chmod +x` and run). |
 
+## Using Windows Portable
+
+1. Exit any running copy of RustMusic from the system tray. Extract the ZIP to a writable folder and run `RustMusic-portable.exe`. Keep this filename to stay in portable mode.
+2. Your library, settings and default cache live in the adjacent `data` folder, separate from the installed version. Keep this folder private. Windows stores credentials separately. Sign in again on a new PC and re-add music folders if their paths change.
+3. When prompted to update, download the new portable ZIP from Releases. Exit RustMusic, then extract it over the existing files and keep the `data` folder.
+
 ## Files You Do Not Need to Download Manually
 
 - **`*.sig` files** (e.g. `RustMusic_<version>_x64-setup.exe.sig`, `*.AppImage.sig`, `*.deb.sig`)  
-  Ed25519 digital signatures used automatically by the **in-app auto-updater** to verify integrity and authenticity. You do **not** need them when installing manually.
+  Ed25519 signatures verify package integrity and authenticity. In-app updates check signatures automatically. For manual downloads, just choose the installer or portable package.
 - **`Source code (zip)` / `Source code (tar.gz)`**  
   Source archives generated automatically by GitHub for developers building from source; they are not runnable installers.
 
