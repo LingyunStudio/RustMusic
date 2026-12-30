@@ -13,7 +13,7 @@ pub(super) fn write_tags(
 ) {
     let _ = (|| -> Result<(), String> {
         use lofty::prelude::*;
-        let mut tagged = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+        let mut tagged = crate::library::read_from_path(path).map_err(|e| e.to_string())?;
         let tag_type = tagged.file_type().primary_tag_type();
         {
             let tag = match tagged.primary_tag_mut() {

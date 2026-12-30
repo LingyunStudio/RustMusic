@@ -3,6 +3,7 @@
 mod covers;
 mod metadata;
 mod scanner;
+mod tags;
 
 use std::path::Path;
 
@@ -13,7 +14,8 @@ pub use covers::{gc_orphan_covers, migrate_cover_thumbs};
 #[allow(unused_imports)]
 pub use metadata::{parse_track, probe_replay_gain};
 #[allow(unused_imports)]
-pub use scanner::{run_scan, spawn_folder_watcher, spawn_scan};
+pub use scanner::{migrate_local_tags, run_scan, spawn_folder_watcher, spawn_scan};
+pub(crate) use tags::read_from_path;
 
 pub const AUDIO_EXTS: [&str; 9] = [
     "mp3", "flac", "wav", "ogg", "oga", "m4a", "aac", "mp4", "m4b",

@@ -17,7 +17,7 @@ pub fn probe_replay_gain(path: &Path) -> f32 {
     if !path.is_file() {
         return 0.0;
     }
-    let Ok(probed) = lofty::probe::Probe::open(path).and_then(|p| {
+    let Ok(probed) = super::tags::open(path).and_then(|p| {
         p.options(
             ParseOptions::new()
                 .read_properties(false)
@@ -55,6 +55,17 @@ pub fn probe_replay_gain(path: &Path) -> f32 {
     0.0
 }
 
+pub(super) fn filename_fields(path: &Path) -> (&str, &str) {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_else(|| crate::i18n::pick("未知曲目", "Unknown Track"));
+    match stem.split_once(" - ") {
+        Some((a, t)) => (t.trim(), a.trim()),
+        None => (stem, ""),
+    }
+}
+
 pub fn parse_track(path: &Path, app_data: &Path) -> Option<NewTrack> {
     let np = norm_path(path);
     let (mtime, size) = file_stat(path);
@@ -88,22 +99,12 @@ pub fn parse_track(path: &Path, app_data: &Path) -> Option<NewTrack> {
 
     // Relaxed：个别文件内嵌标签字段不规范（如年份非 4 位数字），默认模式整体
     // 解析失败导致时长/标签全丢，宽松模式跳过坏字段照常出结果
-    let tagged = lofty::probe::Probe::open(path)
-        .and_then(|p| {
-            p.options(ParseOptions::new().parsing_mode(ParsingMode::Relaxed))
-                .read()
-        })
-        .ok();
-    if let Some(tagged) = &tagged {
+    let options = ParseOptions::new().parsing_mode(ParsingMode::Relaxed);
+    if let Ok(metadata) = super::tags::read(path, options) {
+        [title, artist, album, album_artist] = metadata.text;
+        let tagged = metadata.file;
         let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
         if let Some(tag) = tag {
-            title = tag.title().map(|s| s.to_string()).unwrap_or_default();
-            artist = tag.artist().map(|s| s.to_string()).unwrap_or_default();
-            album = tag.album().map(|s| s.to_string()).unwrap_or_default();
-            album_artist = tag
-                .get_string(&lofty::tag::ItemKey::AlbumArtist)
-                .unwrap_or("")
-                .to_string();
             track_no = tag.track().map(|v| v as i64).unwrap_or(0);
             disc = tag.disk().map(|v| v as i64).unwrap_or(0);
             year = tag
@@ -159,17 +160,10 @@ pub fn parse_track(path: &Path, app_data: &Path) -> Option<NewTrack> {
 
     // 无标签时回退到文件名解析
     if title.is_empty() {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_else(|| crate::i18n::pick("未知曲目", "Unknown Track"));
-        if let Some((a, t)) = stem.split_once(" - ") {
-            if artist.is_empty() {
-                artist = a.trim().to_string();
-            }
-            title = t.trim().to_string();
-        } else {
-            title = stem.to_string();
+        let (t, a) = filename_fields(path);
+        title = t.to_string();
+        if artist.is_empty() {
+            artist = a.to_string();
         }
     }
 

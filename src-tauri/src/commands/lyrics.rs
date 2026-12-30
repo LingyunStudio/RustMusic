@@ -366,7 +366,7 @@ pub async fn get_lyrics(
                 }
             }
             // 4. 音频内嵌标签歌词
-            if let Ok(tagged) = lofty::read_from_path(&path_for_io) {
+            if let Ok(tagged) = crate::library::read_from_path(&path_for_io) {
                 if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
                     if let Some(text) = tag.get_string(&lofty::tag::ItemKey::Lyrics) {
                         let p = lyrics::parse(text);
@@ -594,7 +594,7 @@ pub async fn export_local_lyric(
             };
             let path_clone = path.clone();
             let write_res = super::blocking(move || -> Result<(), String> {
-                let mut tagged = lofty::read_from_path(&path_clone).map_err(|e| e.to_string())?;
+                let mut tagged = crate::library::read_from_path(&path_clone).map_err(|e| e.to_string())?;
                 let tag_type = tagged.primary_tag_type();
                 let tag = match tagged.primary_tag_mut() {
                     Some(t) => t,

@@ -575,7 +575,7 @@ pub(crate) fn load_local_lyrics_sync(
             }
         }
     }
-    if let Ok(tagged) = lofty::read_from_path(path) {
+    if let Ok(tagged) = crate::library::read_from_path(path) {
         if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
             if let Some(text) = tag.get_string(&lofty::tag::ItemKey::Lyrics) {
                 let p = parse(text);

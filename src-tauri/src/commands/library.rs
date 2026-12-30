@@ -343,7 +343,6 @@ pub async fn update_track_tags(
 fn update_track_tags_task(app: &AppHandle, req: UpdateTrackTagsReq) -> Result<TrackMeta, String> {
     use lofty::config::WriteOptions;
     use lofty::prelude::*;
-    use lofty::probe::Probe;
     use lofty::tag::Tag;
 
     let state = app.state::<AppState>();
@@ -368,8 +367,7 @@ fn update_track_tags_task(app: &AppHandle, req: UpdateTrackTagsReq) -> Result<Tr
     let track_no = req.track_no.max(0);
     let year = req.year.max(0);
 
-    let mut tagged_file = Probe::open(&path)
-        .and_then(|p| p.read())
+    let mut tagged_file = library::read_from_path(&path)
         .map_err(|e| {
             crate::i18n::pick(
                 format!("读取音频标签失败（格式可能不支持写入）：{e}"),

@@ -192,13 +192,30 @@ pub fn run_scan(app: AppHandle) {
         db::referenced_covers(&conn)
     };
     gc_orphan_covers(&st.app_data, &referenced_covers);
-    st.library_rev
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     emit(total, total, false);
+    notify_library_changed(&app);
+}
+
+fn notify_library_changed(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+
+    let st = app.state::<AppState>();
+    st.library_rev.fetch_add(1, Ordering::Relaxed);
     // 若主窗口可见且非挂起，通知前端静默刷新（覆盖后台目录自动监听触发的增量扫描）
-    if !st.webview_suspended.load(std::sync::atomic::Ordering::Relaxed) {
+    if !st.webview_suspended.load(Ordering::Relaxed) {
         let _ = app.emit_to("main", "library://changed", serde_json::json!({}));
     }
+}
+
+pub fn migrate_local_tags(app: AppHandle) {
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        match super::tags::repair_cache(&state.db) {
+            Ok(0) => {}
+            Ok(_) => notify_library_changed(&app),
+            Err(e) => eprintln!("[library] 旧曲库标签修复失败: {e}"),
+        }
+    });
 }
 
 /// 跨平台实时目录自动监听（兼容本地磁盘与 SMB/NAS 网络映射盘）：

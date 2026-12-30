@@ -389,6 +389,8 @@ fn main() {
             // 定期检查并在过半后用 refresh_key/refresh_token 静默换新
             provider_auth::spawn_qq_keepalive(handle.clone());
 
+            // 后台补回旧版漏读或误解码的本地标签，包括单独拖入的曲目。
+            library::migrate_local_tags(handle.clone());
             // 监控目录实时变更自动监听：外部拷入/删除音频或 .lrc 歌词自动增量入库
             library::spawn_folder_watcher(handle.clone());
 

@@ -577,7 +577,7 @@ impl Engine {
     }
 }
 fn probe_duration(path: &Path) -> u64 {
-    lofty::read_from_path(path)
+    crate::library::read_from_path(path)
         .ok()
         .map(|t| t.properties().duration().as_millis() as u64)
         .unwrap_or(0)

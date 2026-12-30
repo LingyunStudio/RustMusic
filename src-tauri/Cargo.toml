@@ -56,7 +56,7 @@ rand = "0.8"
 keyring = { version = "~3.6", default-features = false }
 qrcode = { version = "0.14", default-features = false, features = ["image"] }
 filetime = "0.2"
-# .lrc 歌词文件的 GBK/GB18030 编码支持（Windows 记事本圈常见编码）
+# .lrc、.m3u 及旧版音频标签的 GBK/GB18030 编码支持
 encoding_rs = "0.8"
 # 更新包 ed25519 签名校验（updater 验签 + examples/asset_signer 签名工具）
 ed25519-dalek = "2"
