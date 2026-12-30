@@ -82,19 +82,23 @@ pub(crate) fn start_drag(app: &AppHandle) {
                             }
                             let mut cur = POINT::default();
                             if GetCursorPos(&mut cur).is_ok() && cur != last_pt {
-                                last_pt = cur;
-                                moved = true;
-                                let nx = origin_rc.left + (cur.x - origin_pt.x);
-                                let ny = origin_rc.top + (cur.y - origin_pt.y);
-                                let _ = SetWindowPos(
-                                    hwnd,
-                                    None,
-                                    nx,
-                                    ny,
-                                    0,
-                                    0,
-                                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                                );
+                                let dx = cur.x - origin_pt.x;
+                                let dy = cur.y - origin_pt.y;
+                                if moved || dx.abs() > 3 || dy.abs() > 3 {
+                                    last_pt = cur;
+                                    moved = true;
+                                    let nx = origin_rc.left + dx;
+                                    let ny = origin_rc.top + dy;
+                                    let _ = SetWindowPos(
+                                        hwnd,
+                                        None,
+                                        nx,
+                                        ny,
+                                        0,
+                                        0,
+                                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                                    );
+                                }
                             }
                             std::thread::sleep(Duration::from_millis(4));
                         }

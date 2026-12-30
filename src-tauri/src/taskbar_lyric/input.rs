@@ -179,6 +179,11 @@ pub(super) unsafe fn message(hwnd: HWND, msg: u32, w: WPARAM, _l: LPARAM) -> Opt
             position(tray, Some(None));
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            if over == Some(Key::Show) {
+                if let Some(app) = APP.get() {
+                    crate::webview_suspend::prewarm_main_webview(app);
+                }
+            }
             s.pressed = over;
             s.offset = at - start - len / 2;
         }

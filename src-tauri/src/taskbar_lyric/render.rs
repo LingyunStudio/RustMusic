@@ -1063,7 +1063,7 @@ mod tests {
         }));
 
         if let Some(path) = std::env::var_os("RUSTMUSIC_ICON_PREVIEW") {
-            let (sw, sh) = (920i32, 520i32);
+            let (sw, sh) = (980i32, 520i32);
             let mut canvas = vec![0xFF171A20u32; (sw * sh) as usize];
             // Top half dark surface, bottom strip light surface.
             for y in 360..sh {
@@ -1078,7 +1078,7 @@ mod tests {
                 locked: false,
                 lang: Lang::Zh,
             };
-            let variants: [(Key, Playback); 14] = [
+            let variants: [(Key, Playback); 15] = [
                 (Key::Grip, base_p),
                 (Key::Back, base_p),
                 (Key::Toggle, base_p),
@@ -1115,6 +1115,7 @@ mod tests {
                 (Key::Volume, base_p),
                 (Key::Queue, base_p),
                 (Key::Detach, base_p),
+                (Key::Show, base_p),
                 (Key::Lyrics, base_p),
                 (
                     Key::Lyrics,

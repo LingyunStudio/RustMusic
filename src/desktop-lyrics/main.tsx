@@ -587,11 +587,41 @@ function DesktopLyrics() {
   };
 
   const startWindowDrag = (e: React.MouseEvent) => {
-    if (e.button !== 0 || locked) return;
+    if (e.button !== 0 || locked || e.detail > 1) return;
     if ((e.target as HTMLElement | null)?.closest("button, .dl-resize")) return;
+    if (PLATFORM !== "windows") {
+      const ox = e.screenX;
+      const oy = e.screenY;
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", cleanup);
+      };
+      const onMove = (ev: MouseEvent) => {
+        if ((ev.buttons & 1) === 0) {
+          cleanup();
+          return;
+        }
+        if (Math.abs(ev.screenX - ox) > 3 || Math.abs(ev.screenY - oy) > 3) {
+          cleanup();
+          void import("@tauri-apps/api/core")
+            .then(({ invoke }) => invoke("desktop_lyrics_start_drag"))
+            .catch(() => {});
+        }
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", cleanup);
+      return;
+    }
     void import("@tauri-apps/api/core")
       .then(({ invoke }) => invoke("desktop_lyrics_start_drag"))
       .catch(() => {});
+  };
+
+  const showMainWindow = (e: React.MouseEvent) => {
+    if (locked) return;
+    if ((e.target as HTMLElement | null)?.closest("button, .dl-resize")) return;
+    e.stopPropagation();
+    void mediaControl("show");
   };
 
   const showChrome = !locked && (hover || DEBUG_HOVER);
@@ -600,11 +630,13 @@ function DesktopLyrics() {
     // 仅实际可见的歌词与悬停面板（.dl-card / .dl-group）响应悬停与拖拽，空白外边距不误触阴影
     <div className="dl-root">
       <div
+        onDoubleClick={!TRANSPARENT ? showMainWindow : undefined}
         className={`dl-frame${!TRANSPARENT ? " is-opaque" : ""}${showChrome ? " is-hover" : ""}`}
       >
       <div className="dl-stage">
         <div
           onMouseDown={showChrome ? startWindowDrag : undefined}
+          onDoubleClick={showMainWindow}
           onMouseMove={keepGroupHover}
           onMouseLeave={leaveGroupHover}
           className="dl-group"

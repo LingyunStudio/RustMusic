@@ -31,11 +31,11 @@ pub(super) enum Key {
     Queue,
     Grip,
     Lyrics,
-    Close,
+    Show,
 }
 
 use Key::*;
-pub(super) const STRIP: [Key; 8] = [Grip, Back, Toggle, Forward, Volume, Queue, Detach, Close];
+pub(super) const STRIP: [Key; 8] = [Grip, Back, Toggle, Forward, Volume, Queue, Detach, Show];
 pub(super) const PEEK: [Key; 5] = [Back, Toggle, Forward, Cycle, Lyrics];
 
 impl Key {
@@ -49,7 +49,7 @@ impl Key {
             Queue => "compact_queue",
             Detach => "float_lyrics",
             Lyrics => "dlyrics_toggle",
-            Close => "taskbar_lyrics_off",
+            Show => "show",
             Grip => return,
         };
         if let Some(app) = super::APP.get() {
@@ -70,7 +70,7 @@ impl Key {
             Volume => pick("音量 · 滚轮调节", "Volume · Scroll to adjust"),
             Queue => pick("播放列表", "Play queue"),
             Detach => pick("切换到悬浮歌词", "Move lyrics to desktop"),
-            Close => pick("关闭歌词", "Close lyrics"),
+            Show => pick("显示主界面", "Show main window"),
             Lyrics if p.desktop && p.locked => pick("解锁悬浮歌词", "Unlock desktop lyrics"),
             Lyrics if p.desktop => pick("关闭悬浮歌词", "Hide desktop lyrics"),
             Lyrics => pick("显示悬浮歌词", "Show desktop lyrics"),
@@ -155,12 +155,12 @@ impl Key {
                     - hw * 0.94;
                 frame.min(card).min(arrow)
             }
-            Close => {
-                sd_segment(pt, [6.5, 6.5], [17.5, 17.5]).min(sd_segment(
-                    pt,
-                    [17.5, 6.5],
-                    [6.5, 17.5],
-                )) - hw
+            Show => {
+                let tr = sd_polyline(pt, &[[14.2, 5.0], [19.0, 5.0], [19.0, 9.8]])
+                    .min(sd_segment(pt, [18.8, 5.2], [13.9, 10.1]));
+                let bl = sd_polyline(pt, &[[9.8, 19.0], [5.0, 19.0], [5.0, 14.2]])
+                    .min(sd_segment(pt, [5.2, 18.8], [10.1, 13.9]));
+                tr.min(bl) - hw
             }
             Lyrics => {
                 let bubble_box = sd_round_box(pt, [12.0, 10.5], [8.3, 6.0], 2.75);
