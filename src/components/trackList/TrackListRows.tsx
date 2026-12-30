@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n";
 import type { PlaylistEntryMeta, TrackMeta } from "../../types";
 import { fmtTime, trackArtist, trackTitle } from "../../utils";
 import CoverImg from "../CoverImg";
+import { PlayingBars } from "./TrackTable";
 
 interface SharedRowProps {
   animateIn: boolean;
@@ -156,15 +157,7 @@ export function LocalTrackRow({
             >
               {trackTitle(t)}
             </span>
-            {active && (
-              <span className="shrink-0 inline-flex">
-                <span className={`eq-bars ${playing ? "" : "paused"}`}>
-                  <i />
-                  <i />
-                  <i />
-                </span>
-              </span>
-            )}
+            {active && <PlayingBars playing={playing} />}
             {t.missing && (
               <span
                 className="text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--shade-strong)] text-[var(--ink-3)] font-medium shrink-0"
@@ -462,15 +455,7 @@ export function OnlineTrackRow({
                 {tr("无版权", "Unavailable")}
               </span>
             )}
-            {active && (
-              <span className="shrink-0 inline-flex">
-                <span className={`eq-bars ${playing ? "" : "paused"}`}>
-                  <i />
-                  <i />
-                  <i />
-                </span>
-              </span>
-            )}
+            {active && <PlayingBars playing={playing} />}
           </div>
           <button
             className={`block text-left text-[12px] truncate mt-1 max-w-full transition-colors ${

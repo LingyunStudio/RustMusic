@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ConfirmModal, InputModal, PlaylistDownloadConfirmModal } from "../components/Dialogs";
 import LocateCurrentPill from "../components/LocateCurrentPill";
+import { TrackTable } from "../components/trackList/TrackTable";
 import ViewShell from "../components/ViewShell";
 import { useDragList } from "../hooks/useDragList";
 import { useLocatePill } from "../hooks/useLocatePill";
@@ -386,14 +387,7 @@ export default function PlaylistDetail({ id }: { id: number }) {
                 )}
           </div>
         ) : (
-          <>
-            <div className="grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-9 px-6 border-b border-[var(--line)] text-[11px] font-semibold text-[var(--ink-3)] tracking-wider select-none shrink-0">
-              <span className="text-center">#</span>
-              <span className="pl-1">{tr("歌曲", "TITLE")}</span>
-              <span>{tr("专辑", "ALBUM")}</span>
-              <span className="text-right">{tr("时长", "DURATION")}</span>
-              <span className="text-right pr-2">{tr("操作", "ACTIONS")}</span>
-            </div>
+          <TrackTable isLiquid={isLiquid}>
             <div
               ref={win.containerRef}
               onScroll={win.onScroll}
@@ -427,7 +421,7 @@ export default function PlaylistDetail({ id }: { id: number }) {
                 );
               })}
             </div>
-          </>
+          </TrackTable>
         )}
         <LocateCurrentPill
           show={pill.show}

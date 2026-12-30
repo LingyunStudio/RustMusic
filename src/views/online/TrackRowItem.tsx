@@ -7,6 +7,7 @@ import { useStore } from "../../store";
 import { useI18n } from "../../i18n";
 import { fmtTime } from "../../utils";
 import CoverImg from "../../components/CoverImg";
+import { PlayingBars, trackTableRowClass } from "../../components/trackList/TrackTable";
 import type { OnlineRow } from "../../utils/online";
 
 function TrackRowItemInner({
@@ -61,11 +62,11 @@ function TrackRowItemInner({
   const isSheep = uiTheme === "sheep";
 
   const rowClass = isSkeuo
-    ? `${animateIn ? "anim-row" : ""} skeuo-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
+    ? `${animateIn ? "anim-row" : ""} skeuo-row ${trackTableRowClass} rounded-[12px] ${
         batchMode ? (checked ? "checked" : "") : active ? "active" : ""
       }`
     : isLiquid
-      ? `${animateIn ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
+      ? `${animateIn ? "anim-row" : ""} ${trackTableRowClass} rounded-2xl transition-colors duration-150 ${
           batchMode
             ? checked
               ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm"
@@ -75,10 +76,10 @@ function TrackRowItemInner({
               : "hover:bg-[var(--shade-hover)] border border-transparent"
         }`
       : isSheep
-        ? `${animateIn ? "anim-row" : ""} sheep-row group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] cursor-default ${
+        ? `${animateIn ? "anim-row" : ""} sheep-row ${trackTableRowClass} rounded-[13px] ${
             batchMode ? (checked ? "checked" : "") : active ? "active" : ""
           }`
-        : `${animateIn ? "anim-row" : ""} group grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
+        : `${animateIn ? "anim-row" : ""} ${trackTableRowClass} rounded-[13px] transition-colors ${
             batchMode
               ? checked
                 ? "bg-[var(--accent-weak)]"
@@ -143,7 +144,7 @@ function TrackRowItemInner({
         )}
       </div>
 
-      <div className="flex items-center gap-4 min-w-0">
+      <div className="flex items-center gap-4 @max-[800px]:gap-2 min-w-0">
         <CoverImg
           src={t.cover}
           seed={t.name}
@@ -153,7 +154,7 @@ function TrackRowItemInner({
         />
         <div className="min-w-0">
           <div
-            className={`text-[13.5px] truncate flex items-center gap-2 ${
+            className={`text-[13.5px] truncate flex items-center gap-2 @max-[800px]:gap-1 ${
               active
                 ? "text-[var(--accent-strong)] font-semibold"
                 : "text-[var(--ink)]"
@@ -165,15 +166,7 @@ function TrackRowItemInner({
                 VIP
               </span>
             )}
-            {active && (
-              <span className="shrink-0 inline-flex">
-                <span className={`eq-bars ${playing ? "" : "paused"}`}>
-                  <i />
-                  <i />
-                  <i />
-                </span>
-              </span>
-            )}
+            {active && <PlayingBars playing={playing} />}
           </div>
           <button
             className={`block text-left text-[12px] truncate mt-1 max-w-full hover:text-[var(--accent-strong)] transition-colors ${

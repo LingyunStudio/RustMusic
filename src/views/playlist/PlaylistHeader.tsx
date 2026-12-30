@@ -114,7 +114,7 @@ export function PlaylistHeader({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2 mt-3">
+        <div className="flex flex-wrap items-center gap-2 mt-3">
           <button className="btn-primary shrink-0 whitespace-nowrap" onClick={onPlayAll}>
             <Play size={13} className="fill-current" />
             {tr("播放全部", "Play All")}
@@ -212,7 +212,7 @@ export function PlaylistHeader({
             )}
           </div>
 
-          <div className="relative ml-auto w-[240px] max-w-full">
+          <div className="relative ml-auto grow basis-[144px] min-w-0 max-w-[240px]">
             <Search
               size={13}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-3)]"

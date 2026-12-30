@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
+import { TrackTable } from "../../components/trackList/TrackTable";
 import { useI18n } from "../../i18n";
 import type {
   OnlineAlbumItem,
@@ -109,29 +110,14 @@ export function OnlineResultsBody({
   onLoadMoreSearch: () => void;
 }) {
   const { tr } = useI18n();
+  const showTracks = isSongTableMode && rows.length > 0;
 
   return (
-    <>
-      {isSongTableMode && rows.length > 0 && (
-        <div
-          className={
-            isLiquid
-              ? "grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-11 px-5 border-b border-[var(--line)] bg-[var(--liquid-glass-bg-subtle)] text-[10.5px] text-[var(--ink-3)] tracking-[0.18em] font-medium"
-              : "grid grid-cols-[56px_minmax(200px,460px)_minmax(180px,300px)_92px_136px] items-center gap-4 h-10 px-5 border-b border-[var(--line)] text-[10.5px] text-[var(--ink-3)] tracking-[0.18em]"
-          }
-        >
-          <span className="text-center">{tr("序号", "#")}</span>
-          <span>{tr("歌曲", "TITLE")}</span>
-          <span>{tr("专辑", "ALBUM")}</span>
-          <span className="text-right">{tr("时长", "DURATION")}</span>
-          <span className="text-right">{tr("操作", "ACTIONS")}</span>
-        </div>
-      )}
-
+    <TrackTable isLiquid={isLiquid} showHeader={showTracks}>
       <div
         ref={win.containerRef}
         onScroll={win.onScroll}
-        className="flex-1 min-h-0 overflow-y-auto px-2.5 pt-2.5 pb-10"
+        className={`flex-1 min-h-0 overflow-y-auto pb-10 ${showTracks ? "px-2 pt-1.5" : "px-2.5 pt-2.5"}`}
       >
         {searching && activeResultCount === 0 && (
           <div className="flex items-center justify-center gap-2.5 text-[var(--ink-3)] text-[13px] pt-16">
@@ -327,6 +313,6 @@ export function OnlineResultsBody({
           </div>
         )}
       </div>
-    </>
+    </TrackTable>
   );
 }

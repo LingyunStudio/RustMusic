@@ -3,6 +3,7 @@ import { MenuSurface } from "../../components/MenuSurface";
 import { createPortal } from "react-dom";
 import { Ban, Check, Cloud, Heart, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
 import CoverImg from "../../components/CoverImg";
+import { PlayingBars, trackTableRowClass } from "../../components/trackList/TrackTable";
 import { useI18n } from "../../i18n";
 import type { PlaylistEntryMeta } from "../../types";
 import { clampMenuPos, fmtTime } from "../../utils";
@@ -94,18 +95,18 @@ export const PlaylistRowItem = memo(function PlaylistRowItem({
       style={{ ["--row-idx" as string]: Math.min(i, 12) }}
       className={
         isSkeuo
-          ? `${animateIn ? "anim-row" : ""} skeuo-row group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[12px] cursor-default ${
+          ? `${animateIn ? "anim-row" : ""} skeuo-row ${trackTableRowClass} rounded-[12px] ${
               isSelected ? "checked" : active ? "active" : ""
             } ${dead ? "opacity-45" : ""}`
           : isLiquid
-            ? `${animateIn ? "anim-row" : ""} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-2xl transition-colors duration-150 cursor-default ${
+            ? `${animateIn ? "anim-row" : ""} ${trackTableRowClass} rounded-2xl transition-colors duration-150 ${
                 isSelected
                   ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm"
                   : active
                     ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] border border-[var(--accent-soft)] shadow-sm font-medium"
                     : "hover:bg-[var(--shade-hover)] border border-transparent"
               } ${dead ? "opacity-45" : ""}`
-            : `${animateIn ? "anim-row" : ""} group grid grid-cols-[52px_minmax(200px,3fr)_minmax(130px,2fr)_104px_116px] items-center gap-4 h-[60px] px-4 rounded-[13px] transition-colors cursor-default ${
+            : `${animateIn ? "anim-row" : ""} ${trackTableRowClass} rounded-[13px] transition-colors ${
                 isSelected
                   ? "bg-[var(--accent-weak)] text-[var(--accent-strong)]"
                   : active
@@ -169,7 +170,7 @@ export const PlaylistRowItem = memo(function PlaylistRowItem({
         )}
       </div>
 
-      <div className="flex items-center gap-4 min-w-0">
+      <div className="flex items-center gap-4 @max-[800px]:gap-2 min-w-0">
         <CoverImg
           src={r.cover}
           seed={r.name}
@@ -179,7 +180,7 @@ export const PlaylistRowItem = memo(function PlaylistRowItem({
         />
         <div className="min-w-0">
           <div
-            className={`text-[13.5px] truncate flex items-center gap-2 ${
+            className={`text-[13.5px] truncate flex items-center gap-2 @max-[800px]:gap-1 ${
               active ? "text-[var(--accent-strong)] font-semibold" : "text-[var(--ink)]"
             }`}
           >
@@ -212,6 +213,7 @@ export const PlaylistRowItem = memo(function PlaylistRowItem({
                 {tr("无版权", "Unavailable")}
               </span>
             )}
+            {active && <PlayingBars playing={playing} />}
           </div>
           <button
             className="block text-left text-[12px] text-[var(--ink-3)] truncate mt-1 max-w-full hover:text-[var(--accent-strong)] transition-colors"
