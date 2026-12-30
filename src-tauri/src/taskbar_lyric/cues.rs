@@ -87,6 +87,10 @@ impl Cues {
         }
     }
 
+    pub fn fill_at(&self, song: &str, artist: &str, clock: u64, duration: u64) -> Option<u16> {
+        self.at(song, artist, clock, duration).1
+    }
+
     fn at(&self, song: &str, artist: &str, clock: u64, duration: u64) -> (&str, Option<u16>) {
         if self.song != song || self.artist != artist {
             return ("", None);

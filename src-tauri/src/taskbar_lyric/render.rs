@@ -91,18 +91,58 @@ struct RenderedKey {
     align: Align,
     text: String,
     fill: Option<u16>,
+    marquee_tick: u32,
     controls: Option<(Key, Playback)>,
 }
 static LAST: std::sync::LazyLock<Mutex<std::collections::HashMap<isize, RenderedKey>>> =
     std::sync::LazyLock::new(Default::default);
+static OVERFLOW_HWNDS: std::sync::LazyLock<Mutex<std::collections::HashSet<isize>>> =
+    std::sync::LazyLock::new(Default::default);
 pub(super) fn forget_hwnd(hwnd: isize) {
     LAST.lock().remove(&hwnd);
+    OVERFLOW_HWNDS.lock().remove(&hwnd);
 }
 
-pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool {
+/// 超宽有时间轴歌词横向跟随偏移：前段固定左起阅读，唱过视口 42% 后匀速平移至行尾
+#[inline]
+fn synced_scroll_offset(text_w: f32, max_w: f32, fill: u16) -> f32 {
+    let travel = (text_w - max_w).max(0.0);
+    if travel <= 0.5 {
+        return 0.0;
+    }
+    let head_x = text_w * (fill as f32 / 1000.0);
+    (head_x - max_w * 0.42).clamp(0.0, travel)
+}
+
+/// 无时间轴超宽文本（如超长歌名或纯文本歌词）往返平滑滚动偏移：首尾各停顿阅读，匀速平滑横移
+fn ping_pong_scroll(travel: f32, elapsed_ms: u64) -> f32 {
+    if travel <= 0.5 {
+        return 0.0;
+    }
+    const HOLD_START_MS: u64 = 1200;
+    const HOLD_END_MS: u64 = 1400;
+    let pan_ms = ((travel / 38.0) * 1000.0).round().max(1200.0) as u64;
+    let back_ms = (pan_ms / 2).max(650);
+    let cycle = HOLD_START_MS + pan_ms + HOLD_END_MS + back_ms;
+    let t = elapsed_ms % cycle;
+    if t < HOLD_START_MS {
+        0.0
+    } else if t < HOLD_START_MS + pan_ms {
+        let p = (t - HOLD_START_MS) as f32 / pan_ms as f32;
+        travel * p
+    } else if t < HOLD_START_MS + pan_ms + HOLD_END_MS {
+        travel
+    } else {
+        let p = (t - HOLD_START_MS - pan_ms - HOLD_END_MS) as f32 / back_ms as f32;
+        let smooth = p * p * (3.0 - 2.0 * p);
+        travel * (1.0 - smooth)
+    }
+}
+
+pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> (bool, bool) {
     let mut rect = RECT::default();
     if GetWindowRect(tray, &mut rect).is_err() {
-        return false;
+        return (false, false);
     }
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
     let thickness = width.min(height);
@@ -111,7 +151,7 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
     let Some((start, len)) = zone::place(tray, rect, unit, centre).filter(|_| thickness >= 16)
     else {
         let _ = ShowWindow(hwnd, SW_HIDE);
-        return false;
+        return (false, false);
     };
     let cross = scale(unit, 36).min(thickness);
     let inset = (thickness - cross) / 2;
@@ -121,9 +161,16 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
     } else {
         (start, inset, len, cross)
     };
+    let id = hwnd.0 as isize;
+    let prev_overflow = OVERFLOW_HWNDS.lock().contains(&id);
     let dark_taskbar = default_color().0 & 255 > 128;
     let unsung = state.unsung;
     let sung = state.sung;
+    let marquee_tick = if hover.is_none() && state.fill.is_none() && prev_overflow {
+        (state.line_elapsed_ms / 33) as u32
+    } else {
+        0
+    };
     let key = RenderedKey {
         rect: (x, y, w, h),
         unsung,
@@ -136,18 +183,21 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
             state.text.clone()
         },
         fill: state.fill.filter(|_| hover.is_none()),
+        marquee_tick,
         controls: hover.map(|k| (k, state.playback)),
     };
-    let id = hwnd.0 as isize;
+    let want_anim = |is_overflow: bool| -> bool {
+        hover.is_none() && is_overflow && (state.fill.is_none() || state.playback.playing)
+    };
     if LAST.lock().get(&id) == Some(&key) && IsWindowVisible(hwnd).as_bool() {
         raise_lyric(hwnd);
-        return true;
+        return (true, want_anim(prev_overflow));
     }
     let Some(mut buf) = FrameBuf::new(
         if hover.is_some() { w } else { len },
         if hover.is_some() { h } else { cross },
     ) else {
-        return false;
+        return (false, false);
     };
     let icon_base = if dark_taskbar {
         COLORREF(0xf4f4f6)
@@ -159,6 +209,7 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
     } else {
         sung
     };
+    let mut is_overflow = prev_overflow;
     if let Some((hot, p)) = key.controls {
         paint_controls(
             buf.pixels(),
@@ -177,10 +228,10 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
     } else {
         let mut guard = CTX.lock();
         let Some(ctx) = guard.as_mut() else {
-            return false;
+            return (false, false);
         };
         let Some(format) = ensure_format(ctx, scale(unit, 17)) else {
-            return false;
+            return (false, false);
         };
         let text = if key.text.is_empty() {
             "RustMusic"
@@ -190,27 +241,54 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
         let wide: Vec<u16> = text.encode_utf16().collect();
         let pad = scale(unit, 3).max(2) as f32;
         let max_w = (len as f32 - pad * 2.0).max(16.0);
-        let Some((layout, text_w, line_h)) = fit_text(ctx, &format, &wide, max_w, cross as f32)
+        let Some((layout, text_w, line_h)) = measure_single_line(ctx, &format, &wide, cross as f32)
         else {
-            return false;
+            return (false, false);
         };
         let Some(rt) = ensure_rt(ctx, buf.dc, len, cross) else {
-            return false;
+            return (false, false);
         };
         let Some(brush) = ensure_brush(ctx, &rt, unsung) else {
-            return false;
+            return (false, false);
         };
         let Ok(base) = brush.cast::<ID2D1Brush>() else {
-            return false;
+            return (false, false);
         };
-        let origin_x = match key.align {
-            Align::Left => pad,
-            Align::Center => (len as f32 - text_w) * 0.5,
-            Align::Right => (len as f32 - pad - text_w).max(pad),
+        let travel = (text_w - max_w).max(0.0);
+        is_overflow = travel > 0.5;
+        if is_overflow {
+            OVERFLOW_HWNDS.lock().insert(id);
+        } else {
+            OVERFLOW_HWNDS.lock().remove(&id);
+        }
+        let origin_x = if is_overflow {
+            let scroll_x = match key.fill {
+                Some(f) => synced_scroll_offset(text_w, max_w, f),
+                None => ping_pong_scroll(travel, state.line_elapsed_ms),
+            };
+            let raw_x = pad - scroll_x;
+            if scroll_x <= 0.05 || (travel - scroll_x) <= 0.05 {
+                raw_x.round()
+            } else {
+                raw_x
+            }
+        } else {
+            (match key.align {
+                Align::Left => pad,
+                Align::Center => (len as f32 - text_w) * 0.5,
+                Align::Right => (len as f32 - pad - text_w).max(pad),
+            })
+            .round()
         };
         let origin = Vector2 {
-            X: origin_x.round(),
+            X: origin_x,
             Y: ((cross as f32 - line_h) * 0.5).round(),
+        };
+        let vis_left = if is_overflow { pad } else { 0.0 };
+        let vis_right = if is_overflow {
+            (len as f32 - pad).max(vis_left)
+        } else {
+            len as f32
         };
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F {
@@ -218,10 +296,10 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
             ..Default::default()
         }));
         if let Some(fill) = key.fill {
-            let split = (origin.X + text_w * fill as f32 / 1000.).clamp(0., len as f32);
-            if split > 0. {
+            let split = (origin.X + text_w * fill as f32 / 1000.).clamp(vis_left, vis_right);
+            if split > vis_left {
                 let left_clip = D2D_RECT_F {
-                    left: 0.,
+                    left: vis_left,
                     top: 0.,
                     right: split,
                     bottom: cross as f32,
@@ -238,28 +316,38 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
                 brush.SetColor(&old);
                 rt.PopAxisAlignedClip();
             }
-            if split < len as f32 {
+            if split < vis_right {
                 let right_clip = D2D_RECT_F {
                     left: split,
                     top: 0.,
-                    right: len as f32,
+                    right: vis_right,
                     bottom: cross as f32,
                 };
                 rt.PushAxisAlignedClip(&right_clip, D2D1_ANTIALIAS_MODE_ALIASED);
                 rt.DrawTextLayout(origin, &layout, &base, D2D1_DRAW_TEXT_OPTIONS_NONE);
                 rt.PopAxisAlignedClip();
             }
+        } else if is_overflow {
+            let clip = D2D_RECT_F {
+                left: vis_left,
+                top: 0.,
+                right: vis_right,
+                bottom: cross as f32,
+            };
+            rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            rt.DrawTextLayout(origin, &layout, &base, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            rt.PopAxisAlignedClip();
         } else {
             rt.DrawTextLayout(origin, &layout, &base, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
         if rt.EndDraw(None, None).is_err() {
             ctx.rt = None;
             ctx.brush = None;
-            return false;
+            return (false, false);
         }
         if vertical {
             let Some(mut rotated) = FrameBuf::new(cross, len) else {
-                return false;
+                return (false, false);
             };
             let src = buf.pixels();
             let dest = rotated.pixels();
@@ -294,12 +382,12 @@ pub(super) unsafe fn render_line(hwnd: HWND, tray: HWND, state: &Shared) -> bool
     );
     let _ = ReleaseDC(Some(tray), screen_dc);
     if res.is_err() {
-        return false;
+        return (false, false);
     }
     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     raise_lyric(hwnd);
     LAST.lock().insert(id, key);
-    IsWindowVisible(hwnd).as_bool()
+    (IsWindowVisible(hwnd).as_bool(), want_anim(is_overflow))
 }
 
 unsafe fn raise_lyric(hwnd: HWND) {
@@ -412,52 +500,24 @@ unsafe fn ensure_brush(
     ctx.brush.clone()
 }
 
-/// 排版一帧文本：自然宽度内直接用；超宽二分最长前缀 + "…"。
-/// 返回（待绘制布局, 实际宽度 DIP, 行高 DIP）
-unsafe fn fit_text(
+/// 测量完整单行文本布局（不截断、不加省略号，超宽时由上层按播放进度/跑马灯平滑横向滚动）
+unsafe fn measure_single_line(
     ctx: &RenderCtx,
     format: &IDWriteTextFormat,
     text: &[u16],
-    max_w: f32,
     max_h: f32,
 ) -> Option<(IDWriteTextLayout, f32, f32)> {
     let layout = ctx
         .dwrite
-        .CreateTextLayout(text, format, max_w, max_h)
+        .CreateTextLayout(text, format, 32768.0, max_h)
         .ok()?;
     let mut m = DWRITE_TEXT_METRICS::default();
     layout.GetMetrics(&mut m).ok()?;
-    if m.width <= max_w {
-        return Some((layout, m.width, m.height));
-    }
-    let ell: Vec<u16> = "…".encode_utf16().collect();
-    let mut lo = 0usize;
-    let mut hi = text.len();
-    let mut best: Option<(IDWriteTextLayout, f32, f32)> = None;
-    while lo <= hi {
-        let mid = (lo + hi) / 2;
-        // 避免从 UTF-16 高代理项（Emoji/扩展汉字）中间截断产生乱码方框
-        let cut = if mid > 0 && (0xD800..=0xDBFF).contains(&text[mid - 1]) {
-            mid - 1
-        } else {
-            mid
-        };
-        let mut cand = text[..cut].to_vec();
-        cand.extend_from_slice(&ell);
-        if let Ok(l) = ctx.dwrite.CreateTextLayout(&cand, format, max_w, max_h) {
-            let mut cm = DWRITE_TEXT_METRICS::default();
-            if l.GetMetrics(&mut cm).is_ok() && cm.width <= max_w {
-                best = Some((l, cm.width, cm.height));
-                lo = mid + 1;
-                continue;
-            }
-        }
-        if mid == 0 {
-            break;
-        }
-        hi = mid - 1;
-    }
-    best.or(Some((layout, max_w, m.height)))
+    Some((
+        layout,
+        m.widthIncludingTrailingWhitespace.max(m.width),
+        m.height,
+    ))
 }
 
 /// 解析 CSS 颜色（"#rgb" / "#rrggbb" / "#rrggbbaa" / "rgb(...)" / "rgba(...)"）
@@ -843,8 +903,23 @@ mod tests {
             let wide: Vec<u16> = "用尽伤人的话去说".encode_utf16().collect();
             let (len, cross) = (240i32, 36i32);
             let (layout, text_w, line_h) =
-                fit_text(&ctx, &format, &wide, (len - 10) as f32, cross as f32).unwrap();
+                measure_single_line(&ctx, &format, &wide, cross as f32).unwrap();
             assert!(text_w > 40.0 && line_h > 10.0);
+
+            // 超长歌词不截断为省略号，随进度从头平滑滚至行尾
+            let long_wide: Vec<u16> = "这是一句超出任务栏展示区域的超长歌词应当平滑滚动而非省略号"
+                .encode_utf16()
+                .collect();
+            let (_, long_w, _) =
+                measure_single_line(&ctx, &format, &long_wide, cross as f32).unwrap();
+            let max_w = (len - 6) as f32;
+            assert!(long_w > max_w + 80.0);
+            assert_eq!(synced_scroll_offset(long_w, max_w, 0), 0.0);
+            let mid_scroll = synced_scroll_offset(long_w, max_w, 550);
+            assert!(mid_scroll > 0.0 && mid_scroll < long_w - max_w);
+            assert!((synced_scroll_offset(long_w, max_w, 1000) - (long_w - max_w)).abs() < 0.01);
+            assert_eq!(ping_pong_scroll(long_w - max_w, 200), 0.0);
+            assert!(ping_pong_scroll(long_w - max_w, 2200) > 10.0);
 
             if let Some(path) = std::env::var_os("RUSTMUSIC_TEXT_PREVIEW") {
                 let (cw, ch) = (540i32, 192i32);

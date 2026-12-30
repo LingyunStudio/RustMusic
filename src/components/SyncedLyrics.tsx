@@ -24,13 +24,13 @@ export default memo(function SyncedLyrics({
           seek(Math.max(0, line.timeMs - useStore.getState().lyricOffsetMs));
           renderFrameRef.current();
         }}
-        className={`lyric-line lyric-fill px-4 py-[9px] text-center cursor-pointer ${skeuo ? "select-none" : ""}`}
+        className={`lyric-line lyric-fill break-words px-4 py-[9px] text-center cursor-pointer ${skeuo ? "select-none" : ""}`}
       >
-        {skeuo ? <span className="inline-block transition-transform duration-300">{text}</span> : text}
+        {skeuo ? <span className="inline-block max-w-full break-words transition-transform duration-300">{text}</span> : text}
         {showTrans && line.trans && (
           <div className={skeuo
-            ? "text-[12.5px] leading-snug mt-1 opacity-70 font-normal tracking-normal"
-            : "text-[12.5px] leading-snug mt-0.5 opacity-80"}>
+            ? "text-[12.5px] leading-snug mt-1 opacity-70 font-normal tracking-normal break-words"
+            : "text-[12.5px] leading-snug mt-0.5 opacity-80 break-words"}>
             {line.trans}
           </div>
         )}

@@ -50,6 +50,13 @@ struct Shared {
     playback: Playback,
     fill: Option<u16>,
     text: String,
+    song: String,
+    artist: String,
+    pos_ms: u64,
+    dur_ms: u64,
+    pos_at: Option<std::time::Instant>,
+    line_changed_at: Option<std::time::Instant>,
+    line_elapsed_ms: u64,
     /// 与桌面歌词一致的配色：已唱染色（默认 #ffc45e）与未唱底色（默认 #ffffff）
     sung: windows::Win32::Foundation::COLORREF,
     unsung: windows::Win32::Foundation::COLORREF,
@@ -70,6 +77,13 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     },
     fill: None,
     text: String::new(),
+    song: String::new(),
+    artist: String::new(),
+    pos_ms: 0,
+    dur_ms: 0,
+    pos_at: None,
+    line_changed_at: None,
+    line_elapsed_ms: 0,
     sung: windows::Win32::Foundation::COLORREF(0x5ec4ff),
     unsung: windows::Win32::Foundation::COLORREF(0xffffff),
     display: String::new(),
@@ -82,6 +96,7 @@ static CTL_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize
 /// WM_APP 基址：共享状态有变更，按需创建/隐藏/渲染歌词窗口
 const WM_APP_RENDER: u32 = 0x8000;
 const TIMER_ANCHOR: usize = 1;
+const TIMER_SCROLL: usize = 3;
 
 const LYRIC_CLASS: PCWSTR = w!("RustMusic_TaskbarLyric");
 const CTL_CLASS: PCWSTR = w!("RustMusic_TaskbarLyricCtl");
@@ -90,6 +105,7 @@ const CTL_CLASS: PCWSTR = w!("RustMusic_TaskbarLyricCtl");
 static LYRIC_WINDOWS: Mutex<Vec<(isize, isize)>> = Mutex::new(Vec::new());
 
 static TIMER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static SCROLL_TIMER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SWITCH: Mutex<()> = Mutex::new(());
 static FIRST_PAINT: Mutex<Option<std::sync::mpsc::Sender<()>>> = Mutex::new(None);
 
@@ -221,11 +237,24 @@ pub fn tick(
     } else {
         sample.line
     };
+    let now = std::time::Instant::now();
     let repaint = shared.enabled
         && (shared.text != text || shared.fill != fill || shared.playback != playback);
     if shared.text != text {
         text.clone_into(&mut shared.text);
+        shared.line_changed_at = Some(now);
+    } else if shared.line_changed_at.is_none() {
+        shared.line_changed_at = Some(now);
     }
+    if shared.song != sample.title {
+        sample.title.clone_into(&mut shared.song);
+    }
+    if shared.artist != sample.artist {
+        sample.artist.clone_into(&mut shared.artist);
+    }
+    shared.pos_ms = pos;
+    shared.dur_ms = duration;
+    shared.pos_at = Some(now);
     shared.playback = playback;
     shared.fill = fill;
     drop(shared);
@@ -371,14 +400,14 @@ unsafe extern "system" fn ctl_wnd_proc(
             apply_state();
             LRESULT(0)
         }
-        WM_TIMER if wparam.0 == TIMER_ANCHOR => {
-            // 定时心跳与命令路径共用：顺带兜底显示器热插拔、
-            // explorer 重启、新任务栏出现等静默变化
+        WM_TIMER if wparam.0 == TIMER_ANCHOR || wparam.0 == TIMER_SCROLL => {
+            // 锚定心跳（600ms）与超宽歌词平滑滚动帧（33ms 按需启停）共用渲染入口
             apply_state();
             LRESULT(0)
         }
         WM_DESTROY => {
             let _ = KillTimer(Some(hwnd), TIMER_ANCHOR);
+            let _ = KillTimer(Some(hwnd), TIMER_SCROLL);
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -398,30 +427,66 @@ unsafe extern "system" fn lyric_wnd_proc(
 /// 按共享状态创建/隐藏/渲染全部歌词窗口（渲染线程内执行）。
 /// WM_TIMER 与 WM_APP_RENDER 共用，幂等无变更时开销极小
 unsafe fn apply_state() {
-    let state = SHARED.lock().clone();
+    let mut state = SHARED.lock().clone();
+    let h = CTL_HWND.load(Ordering::Acquire);
     if !state.enabled {
-        let h = CTL_HWND.load(Ordering::Acquire);
-        if h != 0 && TIMER_ACTIVE.swap(false, Ordering::SeqCst) {
-            let _ = KillTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR);
+        if h != 0 {
+            if TIMER_ACTIVE.swap(false, Ordering::SeqCst) {
+                let _ = KillTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR);
+            }
+            if SCROLL_TIMER_ACTIVE.swap(false, Ordering::SeqCst) {
+                let _ = KillTimer(Some(HWND(h as *mut _)), TIMER_SCROLL);
+            }
         }
         destroy_all();
         return;
     }
-    let h = CTL_HWND.load(Ordering::Acquire);
     if h != 0 && !TIMER_ACTIVE.swap(true, Ordering::SeqCst) {
         // 锚定心跳 600ms：歌词换行由 WM_APP_RENDER 0ms 即时驱动，定时器仅兜底托盘图标增减/资源管理器重启
         let _ = SetTimer(Some(HWND(h as *mut _)), TIMER_ANCHOR, 600, None);
     }
+    state.line_elapsed_ms = state
+        .line_changed_at
+        .map_or(0, |t| t.elapsed().as_millis() as u64);
+    if state.playback.playing && state.fill.is_some() {
+        if let Some(at) = state.pos_at {
+            let live_pos = state.pos_ms.saturating_add(at.elapsed().as_millis() as u64);
+            let capped = if state.dur_ms > 0 {
+                live_pos.min(state.dur_ms)
+            } else {
+                live_pos
+            };
+            if let Some(live_fill) =
+                CUES.lock()
+                    .fill_at(&state.song, &state.artist, capped, state.dur_ms)
+            {
+                state.fill = Some(live_fill);
+            }
+        }
+    }
     let taskbars = match_taskbars(&state.display);
     prune_windows(&taskbars);
+    let mut need_scroll_timer = false;
     for tray in taskbars {
         let Some(hwnd) = ensure_lyric_window(tray) else {
             continue;
         };
-        if render::render_line(hwnd, tray, &state) {
+        let (painted, animating_scroll) = render::render_line(hwnd, tray, &state);
+        need_scroll_timer |= animating_scroll;
+        if painted {
             if let Some(notify) = FIRST_PAINT.lock().take() {
                 let _ = notify.send(());
             }
+        }
+    }
+    if h != 0 {
+        let ctl = HWND(h as *mut _);
+        if need_scroll_timer {
+            if !SCROLL_TIMER_ACTIVE.swap(true, Ordering::SeqCst) {
+                let _ = SetTimer(Some(ctl), TIMER_SCROLL, 33, None);
+            }
+        } else if SCROLL_TIMER_ACTIVE.swap(false, Ordering::SeqCst) {
+            let _ = KillTimer(Some(ctl), TIMER_SCROLL);
         }
     }
 }

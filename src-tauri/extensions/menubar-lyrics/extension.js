@@ -17,10 +17,11 @@ const FILE_PATH = GLib.get_user_runtime_dir() + "/rustmusic-menubar.json";
 const POLL_MS = 400;
 const STALE_MS = 15000;
 // 按钮固定宽度：顶栏元素位置恒定，歌词长短不推移任何元素。
-// label 自适应文本并在按钮内右对齐（贴住右侧图标）——短句的间隙只
-// 出现在左侧空白处；超长行 max-width 截断 + 省略号
+// 短句在视口内右对齐（贴住右侧图标）；超长行禁用省略号并在裁剪视口内平滑往返滚动
+const VIEWPORT_W = 268;
 const BUTTON_STYLE = "width: 280px;";
-const LABEL_STYLE = "font-weight: 600; margin: 0 6px; max-width: 268px;";
+const VIEWPORT_STYLE = `width: ${VIEWPORT_W}px; margin: 0 6px;`;
+const LABEL_STYLE = "font-weight: 600;";
 
 const RustMusicLyricsIndicator = GObject.registerClass(
   class RustMusicLyricsIndicator extends PanelMenu.Button {
@@ -28,15 +29,23 @@ const RustMusicLyricsIndicator = GObject.registerClass(
       // dontCreateMenu=true：纯文本指示器，点击不弹菜单
       super._init(0.0, "RustMusic 歌词", true);
       this._timer = null;
+      this._scrollTimer = null;
+      this._lineStartMs = 0;
       this.set_style(BUTTON_STYLE);
+      this._viewport = new St.Widget({
+        clip_to_allocation: true,
+        y_align: Clutter.ActorAlign.CENTER,
+        style: VIEWPORT_STYLE,
+      });
       this._label = new St.Label({
         text: "",
         y_align: Clutter.ActorAlign.CENTER,
-        x_align: Clutter.ActorAlign.END,
+        x_align: Clutter.ActorAlign.START,
       });
-      this._label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+      this._label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
       this._label.set_style(LABEL_STYLE);
-      this.add_child(this._label);
+      this._viewport.add_child(this._label);
+      this.add_child(this._viewport);
       this.visible = false;
       this._timer = null;
       // 面板销毁路径可能不走我们的 destroy()：挂 destroy 信号兜底停轮询
@@ -48,10 +57,67 @@ const RustMusicLyricsIndicator = GObject.registerClass(
       });
     }
 
+    _stopScrollTimer() {
+      if (this._scrollTimer) {
+        GLib.source_remove(this._scrollTimer);
+        this._scrollTimer = null;
+      }
+    }
+
     _stopTimer() {
       if (this._timer) {
         GLib.source_remove(this._timer);
         this._timer = null;
+      }
+      this._stopScrollTimer();
+    }
+
+    _syncScroll() {
+      try {
+        const [, natW] = this._label.get_preferred_width(-1);
+        const travel = Math.max(0, natW - VIEWPORT_W);
+        if (travel <= 1 || !this.visible) {
+          this._stopScrollTimer();
+          this._label.translation_x = Math.max(0, VIEWPORT_W - natW);
+          return;
+        }
+        const updateOffset = () => {
+          try {
+            const [, w] = this._label.get_preferred_width(-1);
+            const ov = Math.max(0, w - VIEWPORT_W);
+            if (ov <= 1 || !this.visible) {
+              this._label.translation_x = Math.max(0, VIEWPORT_W - w);
+              this._stopScrollTimer();
+              return GLib.SOURCE_REMOVE;
+            }
+            const holdStart = 1200;
+            const panMs = Math.max(1200, Math.round((ov / 38) * 1000));
+            const holdEnd = 1400;
+            const backMs = Math.max(650, Math.round(panMs / 2));
+            const cycle = holdStart + panMs + holdEnd + backMs;
+            const t = (Date.now() - this._lineStartMs) % cycle;
+            let x = 0;
+            if (t >= holdStart && t < holdStart + panMs) {
+              x = (ov * (t - holdStart)) / panMs;
+            } else if (t >= holdStart + panMs && t < holdStart + panMs + holdEnd) {
+              x = ov;
+            } else if (t >= holdStart + panMs + holdEnd) {
+              const p = (t - holdStart - panMs - holdEnd) / backMs;
+              x = ov * (1 - p * p * (3 - 2 * p));
+            }
+            this._label.translation_x = -x;
+            return GLib.SOURCE_CONTINUE;
+          } catch {
+            this._scrollTimer = null;
+            return GLib.SOURCE_REMOVE;
+          }
+        };
+        updateOffset();
+        if (!this._scrollTimer) {
+          this._scrollTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, updateOffset);
+        }
+      } catch {
+        // 忽略销毁期布局查询
       }
     }
 
@@ -79,6 +145,7 @@ const RustMusicLyricsIndicator = GObject.registerClass(
         color !== this._lastColor ||
         fresh !== this._lastFresh
       ) {
+        const lineChanged = text !== this._lastText;
         this._lastText = text;
         this._lastColor = color;
         this._lastFresh = fresh;
@@ -87,6 +154,8 @@ const RustMusicLyricsIndicator = GObject.registerClass(
         // 应用在写入期间（含间奏的空行）保留占位，顶栏元素位置完全稳定；
         // 仅在停止写入（过期/无文件）时隐藏
         this.visible = fresh;
+        if (lineChanged) this._lineStartMs = Date.now();
+        this._syncScroll();
       }
       if (fresh) this._reposition();
     }

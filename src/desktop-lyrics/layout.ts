@@ -10,8 +10,13 @@ export function lyricLayout(width: number, height: number, subScale = 0.58) {
     Math.max(19, width / 21),
     (available - 2) / (showSecond ? twoLineFactor : 1.25)
   );
-  const fit = (units: number, size: number) =>
-    Math.floor(Math.max(11, Math.min(size, (width - 44) / Math.max(1, units * 0.57))));
+  // 略长的句子仅温和微缩（不低于 78% 字号），保持清晰可读；真正超出展示区域的超长句交由横向平滑滚动展示
+  const fit = (units: number, size: number) => {
+    const minReadable = Math.min(size, Math.max(14, size * 0.78));
+    return Math.floor(
+      Math.max(minReadable, Math.min(size, (width - 44) / Math.max(1, units * 0.57)))
+    );
+  };
   return {
     showSecond,
     chrome,

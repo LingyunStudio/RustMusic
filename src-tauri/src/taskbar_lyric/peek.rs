@@ -4,7 +4,7 @@ use super::{render::FrameBuf, transport::PEEK, *};
 use std::sync::{Arc, LazyLock};
 use tauri::{Emitter, Manager};
 use windows::Win32::{
-    Foundation::{COLORREF, RECT},
+    Foundation::{COLORREF, RECT, SIZE},
     Graphics::{Dwm::*, Gdi::*},
     System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
     UI::{Shell::*, WindowsAndMessaging::*},
@@ -16,6 +16,7 @@ struct Card {
     artist: String,
     album: String,
     line: String,
+    fill: Option<u16>,
     source: String,
     art: Option<Arc<image::RgbImage>>,
     playback: Option<Playback>,
@@ -52,13 +53,18 @@ pub(super) fn update(sample: cues::Sample<'_>, p: Playback) {
         album,
         cover: source,
         line,
-        ..
+        fill,
     } = sample;
     let mut card = CARD.lock();
     let buttons = card.playback != Some(p);
     let new_art = source != card.source;
+    // 超长歌词在缩略图内跟随 fill 横向滚动：按 2.5% 分桶触发重绘，短句则不因 fill 高频刷新 DWM 缩略图
+    let scroll_step_changed =
+        line.chars().count() > 14 && card.fill.map(|f| f / 25) != fill.map(|f| f / 25);
+    card.fill = fill;
     if !buttons
         && !new_art
+        && !scroll_step_changed
         && card.line == line
         && card.title == title
         && card.artist == artist
@@ -407,14 +413,70 @@ unsafe fn draw(card: &Card, width: i32, height: i32) -> Option<FrameBuf> {
         false,
         0xc4b9b1,
     );
-    label(
-        &card.line,
-        gap,
-        h - gap - unit / 12,
-        unit * 13 / 100,
-        true,
-        0x87d6ff,
-    );
+    if !card.line.is_empty() {
+        let size = (unit * 13 / 100).max(7);
+        let mid = h - gap - unit / 12;
+        let font = CreateFontW(
+            -size,
+            0,
+            0,
+            0,
+            650,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY,
+            0,
+            w!("Microsoft YaHei UI"),
+        );
+        let prev = SelectObject(buf.dc, font.into());
+        SetTextColor(buf.dc, COLORREF(0x87d6ff));
+        let mut wide: Vec<u16> = card.line.encode_utf16().collect();
+        let mut ext = SIZE::default();
+        let _ = GetTextExtentPoint32W(buf.dc, &wide, &mut ext);
+        let avail_w = (w - gap * 2).max(16);
+        if ext.cx > avail_w {
+            let travel = (ext.cx - avail_w) as f32;
+            let progress = card.fill.unwrap_or(0) as f32 / 1000.0;
+            let head_x = ext.cx as f32 * progress;
+            let scroll_px = (head_x - avail_w as f32 * 0.42).clamp(0.0, travel).round() as i32;
+            let saved_dc = SaveDC(buf.dc);
+            let _ = IntersectClipRect(buf.dc, gap, mid - size, w - gap, mid + size);
+            let mut area = RECT {
+                left: gap - scroll_px,
+                top: mid - size,
+                right: gap - scroll_px + ext.cx + 8,
+                bottom: mid + size,
+            };
+            DrawTextW(
+                buf.dc,
+                &mut wide,
+                &mut area,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP,
+            );
+            if saved_dc != 0 {
+                let _ = RestoreDC(buf.dc, saved_dc);
+            }
+        } else {
+            let mut area = RECT {
+                left: gap,
+                top: mid - size,
+                right: w - gap,
+                bottom: mid + size,
+            };
+            DrawTextW(
+                buf.dc,
+                &mut wide,
+                &mut area,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+            );
+        }
+        SelectObject(buf.dc, prev);
+        let _ = DeleteObject(font.into());
+    }
     for pixel in buf.pixels() {
         *pixel |= 0xff000000;
     }

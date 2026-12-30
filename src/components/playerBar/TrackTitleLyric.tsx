@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import { useStore } from "../../store";
 
-/** 左侧文案：未打开播放页时显示当前歌词行（随 pos 换行，溢出走 marquee），否则曲名。
+/** 左侧文案：未打开播放页时显示当前歌词行（随 pos 换行，溢出走 marquee 滚动而非省略号），否则曲名。
  *  pos 是 250ms 一帧的高频更新——隔离在这个小组件里，播放条主体不再每帧重渲染 */
 export function TrackTitleLyric() {
   const { tr } = useI18n();
@@ -13,6 +13,7 @@ export function TrackTitleLyric() {
   const current = useStore((s) => s.current);
   const nowPlayingOpen = useStore((s) => s.nowPlayingOpen);
   const setNowPlayingOpen = useStore((s) => s.setNowPlayingOpen);
+  const uiFontScale = useStore((s) => s.uiFontScale);
 
   const timedLines = useMemo(
     () =>
@@ -42,53 +43,69 @@ export function TrackTitleLyric() {
   }, [nowPlayingOpen, timedLines, pos, lyricOffsetMs]);
 
   const lyricWrapRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
   const [lyricOverflow, setLyricOverflow] = useState(false);
   const overflowText = activeLyric?.text;
-  useEffect(() => {
+
+  useLayoutEffect(() => {
     const el = lyricWrapRef.current;
-    if (!el || overflowText == null) {
+    const ruler = measureRef.current;
+    if (!el || !ruler || overflowText == null) {
       setLyricOverflow(false);
       return;
     }
     const measure = () => {
       const e2 = lyricWrapRef.current;
-      if (e2) setLyricOverflow(e2.scrollWidth > e2.clientWidth + 1);
+      const r2 = measureRef.current;
+      if (e2 && r2) {
+        setLyricOverflow(r2.offsetWidth > e2.clientWidth);
+      }
     };
-    const raf = requestAnimationFrame(measure);
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
     window.addEventListener("resize", measure);
     return () => {
-      cancelAnimationFrame(raf);
+      ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [overflowText]);
+  }, [overflowText, uiFontScale]);
 
   if (!current) return null;
   return activeLyric != null ? (
     <div
       ref={lyricWrapRef}
-      className={`text-[13px] font-medium text-[var(--accent-strong)] cursor-pointer overflow-hidden whitespace-nowrap ${
+      className={`relative text-[13px] font-medium text-[var(--accent-strong)] cursor-pointer overflow-hidden whitespace-nowrap ${
         lyricOverflow ? "marquee-wrap" : ""
       }`}
       onClick={() => setNowPlayingOpen(!nowPlayingOpen)}
       title={tr("点击展开播放页", "Click to open Now Playing")}
     >
+      <span
+        ref={measureRef}
+        aria-hidden="true"
+        className="fixed -left-[9999px] -top-[9999px] text-[13px] font-medium whitespace-nowrap pointer-events-none opacity-0 select-none"
+      >
+        {activeLyric.text}
+      </span>
       {lyricOverflow ? (
         <span
+          key={`${activeLyric.text}-${uiFontScale}`}
           className="marquee-inner"
           style={{
             ["--dur" as string]: `${Math.max(
-              9,
-              activeLyric.text.length * 0.55
+              7,
+              activeLyric.text.length * 0.5
             )}s`,
           }}
         >
-          {activeLyric.text}
-          <span className="inline-block w-14" />
-          {activeLyric.text}
-          <span className="inline-block w-14" />
+          <span>{activeLyric.text}</span>
+          <span className="inline-block w-12 shrink-0" />
+          <span>{activeLyric.text}</span>
+          <span className="inline-block w-12 shrink-0" />
         </span>
       ) : (
-        <span className="inline-block">{activeLyric.text}</span>
+        <span className="inline-block whitespace-nowrap">{activeLyric.text}</span>
       )}
     </div>
   ) : (

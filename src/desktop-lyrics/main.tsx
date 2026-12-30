@@ -118,7 +118,21 @@ function DesktopLyrics() {
   const syncedLinesRef = useRef<LyricLine[]>([]);
   const activeIdxRef = useRef(-1);
   const lastFillRatioRef = useRef(-1);
+  const mainWrapRef = useRef<HTMLDivElement>(null);
+  const mainTrackRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const subWrapRef = useRef<HTMLDivElement>(null);
+  const subTrackRef = useRef<HTMLDivElement>(null);
+  const scrollMetricsRef = useRef({
+    mainTrackW: 0,
+    mainWrapW: 0,
+    subTrackW: 0,
+    subWrapW: 0,
+  });
+  const isActiveTransRef = useRef(false);
+  const [mainOverflowing, setMainOverflowing] = useState(false);
+  const [subOverflowing, setSubOverflowing] = useState(false);
+  const [subPingPongPx, setSubPingPongPx] = useState(0);
   const syncLyricFrameRef = useRef<(forceClip: boolean) => void>(() => {});
 
   useEffect(() => {
@@ -384,6 +398,30 @@ function DesktopLyrics() {
     if (forceClip || Math.abs(ratio - lastFillRatioRef.current) >= 0.0015) {
       lastFillRatioRef.current = ratio;
       ov.style.clipPath = `inset(0 ${100 - ratio * 100}% 0 0)`;
+      const { mainTrackW, mainWrapW, subTrackW, subWrapW } = scrollMetricsRef.current;
+      const mainTrack = mainTrackRef.current;
+      if (mainTrack) {
+        const mainOverflow = mainWrapW > 0 ? Math.max(0, mainTrackW - mainWrapW) : 0;
+        if (mainOverflow > 1) {
+          const headX = mainTrackW * ratio;
+          const scrollX = Math.min(mainOverflow, Math.max(0, headX - mainWrapW * 0.42));
+          mainTrack.style.transform = `translate3d(${-scrollX.toFixed(2)}px, 0, 0)`;
+        } else if (mainTrack.style.transform) {
+          mainTrack.style.transform = "";
+        }
+      }
+      if (isActiveTransRef.current) {
+        const subTrack = subTrackRef.current;
+        if (subTrack) {
+          const subOverflow = subWrapW > 0 ? Math.max(0, subTrackW - subWrapW) : 0;
+          if (subOverflow > 1) {
+            const t = Math.min(1, Math.max(0, (ratio - 0.12) / 0.76));
+            subTrack.style.transform = `translate3d(${-(subOverflow * t).toFixed(2)}px, 0, 0)`;
+          } else if (subTrack.style.transform) {
+            subTrack.style.transform = "";
+          }
+        }
+      }
     }
   };
 
@@ -436,9 +474,10 @@ function DesktopLyrics() {
     }
   }, [subScale, viewport.width, viewport.height]);
 
-  // 字号随窗口宽度等比缩放（800 为基准）；超宽行再按视觉宽度折减——
-  // 长句按可用宽度缩小，过矮时优先保留当前行
+  // 字号随窗口宽度等比缩放（800 为基准）；超长行不再压成小字或打省略号，超出区域平滑横向滚动
   const layout = lyricLayout(viewport.width, viewport.height, subScale);
+  const isActiveTrans = Boolean(data.synced && active && data.showTrans !== false && active.trans);
+  isActiveTransRef.current = isActiveTrans;
   const sub = data.showTrans !== false && active?.trans ? active.trans : next?.text;
   const mainFont = layout.primary(estimateLyricWidth(active?.text ?? ""));
   const nextFont = layout.secondary(estimateLyricWidth(sub ?? ""));
@@ -454,6 +493,47 @@ function DesktopLyrics() {
   const idleText = data.playing
     ? tr("纯音乐，请欣赏", "Instrumental — enjoy")
     : tr("等待播放…", "Waiting for playback…");
+
+  // 换行或缩放窗口时在绘制前一次测量主行/副行溢出量，驱动平滑滚动且 rAF 循环零布局读取
+  useLayoutEffect(() => {
+    const mw = mainWrapRef.current?.clientWidth ?? 0;
+    const mt = mainTrackRef.current?.scrollWidth ?? 0;
+    const sw = subWrapRef.current?.clientWidth ?? 0;
+    const st = subTrackRef.current?.scrollWidth ?? 0;
+    scrollMetricsRef.current = {
+      mainTrackW: mt,
+      mainWrapW: mw,
+      subTrackW: st,
+      subWrapW: sw,
+    };
+    const mOver = mw > 0 && mt > mw + 1;
+    const sOverPx = sw > 0 && st > sw + 1 ? Math.ceil(st - sw) : 0;
+    setMainOverflowing(mOver);
+    setSubOverflowing(sOverPx > 0);
+    if (isActiveTrans) {
+      setSubPingPongPx(0);
+    } else {
+      if (subTrackRef.current) subTrackRef.current.style.transform = "";
+      setSubPingPongPx(sOverPx);
+    }
+    if (!mOver && mainTrackRef.current) {
+      mainTrackRef.current.style.transform = "";
+    }
+    syncLyricFrameRef.current(true);
+  }, [
+    active?.text,
+    sub,
+    headerText,
+    idleText,
+    isActiveTrans,
+    mainFont,
+    nextFont,
+    layout.title,
+    layout.showSecond,
+    viewport.width,
+    viewport.height,
+    data.synced,
+  ]);
 
   const close = async () => {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -615,71 +695,88 @@ function DesktopLyrics() {
         {data.synced && active ? (
           <>
             <div
-              className="dl-line-wrap"
+              ref={mainWrapRef}
+              className={`dl-line-wrap${mainOverflowing ? " is-scrolling" : ""}`}
               style={{ textShadow: "0 1px 2px rgba(0,0,0,0.38)" }}
             >
-              <div
-                className="dl-line-text"
-                style={{
-                  fontSize: mainFont,
-                  color: colors.unsung,
-                }}
-              >
-                {active.text}
-              </div>
-              <div
-                ref={overlayRef}
-                className="dl-line-overlay"
-                aria-hidden
-              >
+              <div ref={mainTrackRef} className="dl-line-track">
                 <div
                   className="dl-line-text"
                   style={{
                     fontSize: mainFont,
-                    color: colors.sung,
+                    color: colors.unsung,
                   }}
                 >
                   {active.text}
                 </div>
+                <div
+                  ref={overlayRef}
+                  className="dl-line-overlay"
+                  aria-hidden
+                >
+                  <div
+                    className="dl-line-text"
+                    style={{
+                      fontSize: mainFont,
+                      color: colors.sung,
+                    }}
+                  >
+                    {active.text}
+                  </div>
+                </div>
               </div>
             </div>
-            {/* 副行：有翻译优先显示翻译（三行同屏会超高被裁，翻译比预览下一句更有用） */}
+            {/* 副行：有翻译优先显示翻译（超长翻译随主行同步横滚，超长下一句自动往返平滑滚动） */}
             {layout.showSecond && sub && (
               <div
-                className="dl-sub-line"
-                style={{
-                  fontSize: nextFont,
-                  fontWeight: subScale >= 0.92 ? 700 : 550,
-                  color: colors.next,
-                }}
+                ref={subWrapRef}
+                className={`dl-sub-wrap${subOverflowing ? " is-scrolling" : ""}`}
               >
-                {sub}
+                <div
+                  key={`${isActiveTrans ? "tr" : "nx"}:${sub}:${subPingPongPx}`}
+                  ref={subTrackRef}
+                  className={`dl-sub-track${subPingPongPx > 0 ? " is-pingpong" : ""}`}
+                  style={{
+                    fontSize: nextFont,
+                    fontWeight: subScale >= 0.92 ? 700 : 550,
+                    color: colors.next,
+                    ...(subPingPongPx > 0
+                      ? {
+                          ["--dl-overflow" as string]: `${subPingPongPx}px`,
+                          ["--dl-dur" as string]: `${Math.max(5.5, subPingPongPx / 26 + 3.4).toFixed(1)}s`,
+                        }
+                      : {}),
+                  }}
+                >
+                  {sub}
+                </div>
               </div>
             )}
           </>
-        ) : headerText ? (
-          <div
-            className="dl-sub-line"
-            style={{
-              fontSize: layout.title,
-              fontWeight: 700,
-              color: "rgba(255,255,255,0.85)",
-              textShadow: "0 1px 2px rgba(0,0,0,0.38)",
-            }}
-          >
-            {headerText}
-          </div>
         ) : (
           <div
-            className="dl-sub-line"
-            style={{
-              fontSize: layout.title,
-              fontWeight: 700,
-              color: "rgba(255,255,255,0.85)",
-              textShadow: "0 1px 2px rgba(0,0,0,0.38)",
-            }}
+            ref={subWrapRef}
+            className={`dl-sub-wrap${subOverflowing ? " is-scrolling" : ""}`}
           >
-            {idleText}
+            <div
+              key={` fallback:${headerText || idleText}:${subPingPongPx}`}
+              ref={subTrackRef}
+              className={`dl-sub-track${subPingPongPx > 0 ? " is-pingpong" : ""}`}
+              style={{
+                fontSize: layout.title,
+                fontWeight: 700,
+                color: "rgba(255,255,255,0.85)",
+                textShadow: "0 1px 2px rgba(0,0,0,0.38)",
+                ...(subPingPongPx > 0
+                  ? {
+                      ["--dl-overflow" as string]: `${subPingPongPx}px`,
+                      ["--dl-dur" as string]: `${Math.max(5.5, subPingPongPx / 26 + 3.4).toFixed(1)}s`,
+                    }
+                  : {}),
+              }}
+            >
+              {headerText || idleText}
+            </div>
           </div>
         )}
         </div>

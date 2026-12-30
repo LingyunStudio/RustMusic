@@ -77,7 +77,7 @@ export function MiniLyricBar({
   const measureRef = useRef<HTMLSpanElement>(null);
   const [overflow, setOverflow] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (layout.multiLine) {
       setOverflow(false);
       return;
@@ -89,7 +89,7 @@ export function MiniLyricBar({
         setOverflow(false);
         return;
       }
-      setOverflow(measure.offsetWidth > container.clientWidth + 2);
+      setOverflow(measure.offsetWidth > container.clientWidth);
     };
 
     check();
@@ -171,7 +171,7 @@ export function MiniLyricBar({
             />
           </span>
         ) : (
-          <span className="truncate block leading-tight">{displayText}</span>
+          <span className="whitespace-nowrap block leading-tight">{displayText}</span>
         )}
       </div>
       <MiniTimeReadout fontSize={layout.timeFontSize} />

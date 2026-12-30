@@ -127,6 +127,7 @@ body,
   text-shadow: 0 1px 3px #0009;
   border-radius: 16px;
   pointer-events: auto;
+  min-width: 0;
   max-width: 100%;
   background: transparent;
 }
@@ -141,6 +142,18 @@ body,
   overflow: hidden;
 }
 
+.dl-line-wrap.is-scrolling,
+.dl-sub-wrap.is-scrolling {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+
+.dl-line-track {
+  position: relative;
+  width: max-content;
+  will-change: transform;
+}
+
 .dl-line-text {
   white-space: nowrap;
   font-weight: 700;
@@ -153,12 +166,35 @@ body,
   inset: 0;
 }
 
-.dl-sub-line {
-  text-overflow: ellipsis;
-  line-height: 1.2;
-  white-space: nowrap;
+.dl-sub-wrap {
   max-width: 100%;
   overflow: hidden;
+}
+
+.dl-sub-track {
+  width: max-content;
+  line-height: 1.22;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+@keyframes dl-pingpong {
+  0%,
+  18% {
+    transform: translate3d(0, 0, 0);
+  }
+  52%,
+  70% {
+    transform: translate3d(calc(-1 * var(--dl-overflow, 0px)), 0, 0);
+  }
+  94%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dl-sub-track.is-pingpong {
+  animation: dl-pingpong var(--dl-dur, 7s) ease-in-out infinite;
 }
 
 .dl-resize {
