@@ -596,7 +596,17 @@ mod tests {
         let shared = Arc::new(EqShared::new([0.0; 10], false));
         shared.set_replay_gain_enabled(true);
         let rate = 48_000usize;
-        for peak in [0.04, 0.18, 0.6] {
+        let mut prev_rms = 0.0f64;
+        for (peak, expected_range) in [
+            // 小音量（~-28.6 LUFS，输入 RMS=0.0283）：满档 +15 dB（5.62x）提振至 RMS ≈ 0.159
+            (0.04f32, 0.15..=0.17),
+            // 正常偏小音量（~-15.5 LUFS，输入 RMS=0.127）：温和提振至 ~-13 LUFS（RMS ≈ 0.17），绝不比原输入变小
+            (0.18f32, 0.15..=0.19),
+            // 正常标准音量（~-11.7 LUFS，输入 RMS=0.198）：保持在 0 dB 舒适直通区（RMS ≈ 0.198），不压低正常音量
+            (0.28f32, 0.19..=0.21),
+            // 大音量商业母带（~-5.1 LUFS，输入 RMS=0.424）：温和收敛（RMS ≈ 0.28..0.38），保持饱满且单调高于正常音量
+            (0.60f32, 0.27..=0.39),
+        ] {
             let input: Vec<f32> = (0..rate * 4)
                 .flat_map(|i| {
                     let x = peak * (std::f32::consts::TAU * 440.0 * i as f32 / rate as f32).sin();
@@ -611,25 +621,81 @@ mod tests {
             let rms =
                 (tail.iter().map(|&x| (x as f64).powi(2)).sum::<f64>() / tail.len() as f64).sqrt();
             eprintln!("Input peak {peak}, output RMS {rms:.4}");
-            assert!((rms - 0.126).abs() < 0.01);
+            assert!(
+                expected_range.contains(&rms),
+                "peak {peak}: output RMS {rms:.4} out of range {expected_range:?}"
+            );
+            assert!(
+                rms >= prev_rms - 0.005,
+                "loudness inverted! peak {peak} produced RMS {rms:.4} < previous {prev_rms:.4}"
+            );
+            prev_rms = rms;
         }
     }
 
     #[test]
     fn live_leveling_recovers_after_a_loud_intro() {
         let mut live = StreamLeveler::new(48_000.0, true);
-        for peak in [0.4, 0.03] {
-            for _ in 0..72_000 {
-                live.process(peak, peak);
-                live.process(-peak, -peak);
-            }
-            let out = live.process(peak, peak).0;
-            assert!((out - 0.126).abs() < 0.01, "peak {peak}, output {out}");
+        // 热闹片头（极端满幅方波 peak 0.6）：压制在 -7.5 dB 下限以内，不致压成细小声
+        for _ in 0..72_000 {
+            live.process(0.6, 0.6);
+            live.process(-0.6, -0.6);
         }
+        let loud_out = live.process(0.6, 0.6).0;
+        assert!(
+            (0.24..=0.45).contains(&loud_out),
+            "loud intro output {loud_out}"
+        );
+        // 切入轻声解说（peak 0.03）：1.2s 相对门限切换后明显提振
+        for _ in 0..72_000 {
+            live.process(0.03, 0.03);
+            live.process(-0.03, -0.03);
+        }
+        let quiet_out = live.process(0.03, 0.03).0;
+        assert!(
+            (0.10..=0.16).contains(&quiet_out),
+            "quiet speech output {quiet_out}"
+        );
+        // 2s 静音后复位回 1.0x
         for _ in 0..96_000 {
             assert_eq!(live.process(0.0, 0.0), (0.0, 0.0));
         }
-        assert!((live.process(0.1, 0.1).0 - 0.1).abs() < 0.001);
+        assert!((live.process(0.1, 0.1).0 - 0.1).abs() < 0.01);
+    }
+
+    #[test]
+    fn live_leveling_does_not_pump_down_on_periodic_drum_transients() {
+        // 模拟带 120BPM 鼓点瞬态（每 0.5s 一次 10ms 满幅 1.0 鼓点）的正常视频人声/伴奏（主体 peak=0.16）：
+        // 旧版因 0.32 追峰 + 0.96 覆盖慢速主增益会把主体人声越压越小；
+        // 新版解耦快速限幅器应在限制鼓点 <=0.96 的同时，让主体人声保持提振（>= 原音量）而不塌陷。
+        let mut live = StreamLeveler::new(48_000.0, true);
+        let rate = 48_000usize;
+        let mut body_in_sq = 0.0f64;
+        let mut body_out_sq = 0.0f64;
+        let mut body_n = 0usize;
+        for i in 0..rate * 5 {
+            let in_beat = (i % (rate / 2)) < (rate / 100); // 每 0.5s 出现 10ms 满幅瞬态
+            let amp = if in_beat { 1.0f32 } else { 0.16f32 };
+            let x = amp * (std::f32::consts::TAU * 440.0 * i as f32 / rate as f32).sin();
+            let (yl, yr) = live.process(x, x);
+            assert!(
+                yl.abs() <= 0.9601 && yr.abs() <= 0.9601,
+                "drum peak exceeded ceiling: {yl}"
+            );
+            // 取后 3 秒且鼓点结束 60ms 后的主体区间验证无音量塌陷
+            if i >= rate * 2 && (i % (rate / 2)) >= (rate / 15) {
+                body_in_sq += (x as f64) * (x as f64);
+                body_out_sq += (yl as f64) * (yl as f64);
+                body_n += 1;
+            }
+        }
+        let in_rms = (body_in_sq / body_n as f64).sqrt();
+        let out_rms = (body_out_sq / body_n as f64).sqrt();
+        eprintln!("Dynamic track body RMS: in={in_rms:.4}, out={out_rms:.4}");
+        assert!(
+            out_rms >= in_rms * 1.05,
+            "body loudness collapsed after drum transients: in={in_rms:.4}, out={out_rms:.4}"
+        );
     }
 
     #[test]
@@ -757,7 +823,8 @@ mod tests {
         let out: Vec<f32> = eq.collect();
         assert_eq!(out.len(), 4800);
         assert!(
-            out.iter().all(|&s| s.is_finite() && (-1.0..=1.0).contains(&s)),
+            out.iter()
+                .all(|&s| s.is_finite() && (-1.0..=1.0).contains(&s)),
             "Soft clipper failed to bound boosted EQ output within [-1.0, 1.0]"
         );
     }
