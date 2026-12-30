@@ -33,12 +33,14 @@ export function fmtCache(bytes: number): string {
 
 /** 垂直滑块（均衡器用：普通圆滑轨 / 拟物调音台金属推子） */
 export function VSlider({
+  label,
   value,
   min,
   max,
   isSkeuo,
   onChange,
 }: {
+  label: string;
   value: number;
   min: number;
   max: number;
@@ -51,8 +53,7 @@ export function VSlider({
 
   const updateFromClientY = (el: HTMLDivElement, clientY: number) => {
     const rect = el.getBoundingClientRect();
-    const ratio =
-      rect.height > 0 ? Math.min(1, Math.max(0, 1 - (clientY - rect.top) / rect.height)) : 0;
+    const ratio = rect.height > 0 ? Math.min(1, Math.max(0, 1 - (clientY - rect.top) / rect.height)) : 0;
     const next = Math.round(min + ratio * (max - min));
     if (next !== value) onChange(next);
   };
@@ -74,6 +75,45 @@ export function VSlider({
     }
   };
 
+  const sliderProps = {
+    role: "slider",
+    tabIndex: 0,
+    "aria-label": label,
+    "aria-orientation": "vertical" as const,
+    "aria-valuemin": min,
+    "aria-valuemax": max,
+    "aria-valuenow": value,
+    "aria-valuetext": `${value} dB`,
+    onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+      let next = value;
+      switch (e.key) {
+        case "ArrowUp":
+        case "ArrowRight":
+          next += 1;
+          break;
+        case "ArrowDown":
+        case "ArrowLeft":
+          next -= 1;
+          break;
+        case "Home":
+          next = min;
+          break;
+        case "End":
+          next = max;
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      onChange(Math.max(min, Math.min(max, next)));
+    },
+    onPointerDown: handlePointerDown,
+    onPointerMove: handlePointerMove,
+    onPointerUp: handlePointerUp,
+    onPointerCancel: handlePointerUp,
+  };
+
   if (isSkeuo) {
     return (
       <div
@@ -84,16 +124,10 @@ export function VSlider({
           border: "1px solid var(--sk-groove-border)",
           boxShadow: "var(--sk-groove-shadow)",
         }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        {...sliderProps}
       >
         {/* 零点刻度参考线 */}
-        <div
-          className="absolute w-4 h-px bg-white/20 pointer-events-none"
-          style={{ top: zero }}
-        />
+        <div className="absolute w-4 h-px bg-white/20 pointer-events-none" style={{ top: zero }} />
         {/* 增益/衰减发光柱 */}
         <div
           className="absolute w-2 rounded-full"
@@ -127,10 +161,7 @@ export function VSlider({
     <div
       className="relative w-7 rounded-full bg-[var(--shade)] cursor-pointer touch-none"
       style={{ height: H }}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      {...sliderProps}
     >
       <div
         className="absolute left-0 right-0 rounded-full"
@@ -174,9 +205,7 @@ export function LyricColorPickers({
         const raw = values[c.key] || defaults?.[c.key] || "#ffffff";
         const m = raw.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
         const hex = m
-          ? `#${[m[1], m[2], m[3]]
-              .map((v) => (+v).toString(16).padStart(2, "0"))
-              .join("")}`
+          ? `#${[m[1], m[2], m[3]].map((v) => (+v).toString(16).padStart(2, "0")).join("")}`
           : /^#[0-9a-fA-F]{6}$/.test(raw)
             ? raw
             : "#ffffff";
@@ -193,7 +222,7 @@ export function LyricColorPickers({
                 boxShadow: "0 0 0 1px var(--line), inset 0 0 0 1px rgba(0,0,0,0.06)",
               }}
             />
-            <span className="text-[11.5px] text-[var(--ink-2)] whitespace-nowrap">{c.label}</span>
+            <span className="text-[12.5px] text-[var(--ink-2)]">{c.label}</span>
             <input
               type="color"
               value={hex}

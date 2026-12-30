@@ -41,7 +41,7 @@ export default function ViewShell({
     return (
       <div className="flex-1 min-h-0 flex flex-col">
         {extra}
-        <div className="flex-1 min-h-0 flex flex-col pl-3 pr-2 pt-2 pb-[90px]">
+        <div key="content" className="flex-1 min-h-0 flex flex-col pl-3 pr-2 pt-2 pb-[90px]">
           {cardHeader}
           <div className="relative track-panel liquid-panel flex-1 min-h-0 flex flex-col overflow-hidden">
             <header className={liquidHeaderClass}>{header}</header>
@@ -68,7 +68,8 @@ export default function ViewShell({
       {isSheep && !sheepLibraryHeader && <SheepHeaderScenic className="sheep-view-ram" />}
       {extra}
       <header className={resolvedHeaderClass}>{header}</header>
-      <div className={`relative z-10 flex-1 min-h-0 flex flex-col px-6 ${resolvedBottomPadding}`}>
+      {/* 与液态玻璃共用 key，切换风格时保留内容的滚动位置和未提交的输入。 */}
+      <div key="content" className={`relative z-10 flex-1 min-h-0 flex flex-col px-6 ${resolvedBottomPadding}`}>
         {cardHeader}
         <div
           className={`relative track-panel ${resolvedCardClass} flex-1 min-h-0 flex flex-col overflow-hidden`}

@@ -1,0 +1,401 @@
+/* 面板宽度会随主侧栏折叠而改变，表单按剩余宽度独立重排。 */
+.settings-layout {
+  container: settings / inline-size;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  color: var(--ink);
+  font-size: 13px;
+  --setting-active: color-mix(in srgb, var(--accent-strong) 72%, var(--ink));
+}
+
+html[data-theme="light"] .settings-layout {
+  --setting-active: color-mix(in srgb, var(--accent-strong) 55%, var(--ink));
+}
+
+.settings-nav {
+  grid-area: 1 / 1 / -1 / 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: clamp(164px, 18cqi, 212px);
+  padding: 18px 12px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--liquid-glass-bg-subtle, color-mix(in srgb, var(--shade) 44%, transparent));
+}
+
+.settings-nav button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: background-color 150ms, color 150ms;
+}
+
+.settings-nav button:not([aria-current]):hover,
+.setting-choices button:not([aria-pressed="true"]):hover {
+  background: var(--shade-hover);
+  color: var(--ink);
+}
+
+.settings-nav [aria-current] {
+  color: var(--setting-active);
+  background: var(--accent-weak);
+  font-weight: 600;
+}
+
+.settings-nav [aria-current]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 3px;
+  height: 16px;
+  background: var(--accent);
+  border-radius: 4px;
+}
+
+html[data-ui="skeuo"] .settings-nav [aria-current] {
+  background: var(--sk-pressed-bg);
+  box-shadow: var(--sk-pressed-shadow);
+}
+
+.settings-scroll {
+  grid-area: 1 / 2 / -1 / -1;
+  position: relative;
+  overflow-y: auto;
+  container: form / inline-size;
+}
+
+.settings-body {
+  max-width: 1060px;
+  margin-inline: auto;
+  padding: 0 clamp(20px, 4cqi, 44px) 12px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-block: 24px;
+  outline: none;
+}
+
+.settings-section + .settings-section {
+  border-top: 1px solid var(--line);
+}
+
+.setting-row {
+  display: grid;
+  grid-template-columns: clamp(110px, 17cqi, 160px) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.setting-label {
+  line-height: 1.45;
+  padding-top: 6px;
+  font-weight: 500;
+}
+
+.setting-hint {
+  max-width: 76ch;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.settings-layout :is(button, input, [role="slider"]):focus-visible,
+.settings-layout label:has(input[type="color"]:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-layout .settings-section :is(.btn-secondary, .btn-primary) {
+  min-height: 32px;
+  padding: 5px 12px;
+  gap: 6px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.settings-layout button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.setting-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  padding: 2px;
+  background: var(--shade);
+}
+
+.setting-choices button {
+  padding: 5px 14px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color 150ms, background-color 150ms;
+}
+
+.setting-choices button[aria-pressed="true"] {
+  font-weight: 600;
+  background: var(--accent-weak);
+  color: var(--setting-active);
+  box-shadow: 0 1px 3px var(--line);
+}
+
+.setting-switch {
+  flex: none;
+  width: 40px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--ink-3) 48%, transparent);
+  transition: background-color 160ms;
+}
+
+.setting-switch span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0003;
+  transition: transform 160ms;
+}
+
+.setting-switch[aria-checked="true"] { background: var(--accent); }
+.setting-switch[aria-checked="true"] span { transform: translateX(18px); }
+.setting-slider { width: clamp(150px, 28cqi, 270px); margin-inline: 6px; }
+
+/* 用同一张迷你播放条展示四种材质。缩略图跟随当前明暗模式。 */
+.setting-themes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  width: min(100%, 660px);
+  gap: 12px;
+}
+
+.setting-themes button {
+  color: var(--ink-2);
+  border-radius: 12px;
+  font-size: 12.5px;
+}
+
+.setting-themes [aria-pressed="true"] {
+  color: var(--setting-active);
+  font-weight: 600;
+}
+
+.theme-sample {
+  position: relative;
+  display: flex;
+  gap: 10%;
+  align-items: center;
+  padding-inline: 11%;
+  height: clamp(62px, 9cqi, 82px);
+  margin-bottom: 7px;
+  border-radius: 12px;
+  background: #f4f6fb;
+  color: #485367;
+  box-shadow: inset 0 0 0 1px #1827401a, 0 2px 5px var(--line);
+}
+
+.setting-themes button:hover .theme-sample { outline: 1px solid var(--ink-3); }
+.setting-themes button[aria-pressed="true"] .theme-sample {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.theme-sample > svg {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 2px;
+  color: var(--accent-on);
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+.sample-cover {
+  width: 34%;
+  max-width: 40px;
+  aspect-ratio: 1;
+  border-radius: 20%;
+  background: linear-gradient(140deg, var(--accent-strong), var(--accent));
+  box-shadow: 0 2px 4px #0002;
+  display: grid;
+  place-items: center;
+  color: var(--accent-on);
+}
+
+.sample-track {
+  flex: 1;
+  height: 4px;
+  background: currentColor;
+  border-radius: 4px;
+  margin-top: -12px;
+}
+
+.sample-track::after {
+  content: "";
+  display: block;
+  height: 3px;
+  width: 64%;
+  margin-top: 10px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: .44;
+}
+
+.theme-sample[data-sample="skeuo"] {
+  background: linear-gradient(#fffdf7, #d5cfc4);
+  color: #736859;
+  box-shadow: inset 0 1px white, inset 0 -2px 2px #0002, 0 2px 4px #0002;
+}
+
+[data-sample="skeuo"] .sample-cover {
+  border-radius: 50%;
+  background: radial-gradient(circle, #141413 5%, var(--accent) 6% 27%, transparent 28%),
+    conic-gradient(#272725, #565555, #101011, #272725, #565555, #101011, #272725);
+}
+
+.theme-sample[data-sample="liquid"] {
+  background: radial-gradient(ellipse at 10% 90%, #8abcec, transparent 60%),
+    linear-gradient(125deg, #c3defb, #edf5ff 50%, #beb6f1);
+  color: #5774a5;
+  box-shadow: inset 0 1px 1px #fffd, 0 2px 5px var(--line);
+}
+
+[data-sample="liquid"] .sample-cover {
+  background: linear-gradient(135deg, #fff9, #fff2);
+  box-shadow: inset 1px 1px 2px white, 0 2px 6px #25408d42;
+  border-radius: 32%;
+  color: inherit;
+}
+
+.theme-sample[data-sample="sheep"] {
+  background: url("../../assets/themes/sheep/mountains-light.webp") center bottom / cover, #f9ebd7;
+  color: #993529;
+}
+
+[data-sample="sheep"] .sample-cover { background: none; box-shadow: none; }
+[data-sample="sheep"] svg { max-width: 100%; }
+
+html[data-theme="dark"] .theme-sample[data-sample="standard"] { background: #2b221b; color: #eadbca; }
+html[data-theme="dark"] .theme-sample[data-sample="skeuo"] {
+  background: linear-gradient(#4a4947, #252524);
+  box-shadow: inset 0 1px #fff4, 0 2px 5px #0005;
+  color: #d3cfc8;
+}
+html[data-theme="dark"] .theme-sample[data-sample="liquid"] {
+  background: radial-gradient(ellipse at 10% 90%, #496999, transparent 60%), linear-gradient(125deg, #162038, #4f477a);
+  color: #dcdeff;
+}
+html[data-theme="dark"] .theme-sample[data-sample="sheep"] {
+  background-image: url("../../assets/themes/sheep/mountains-dark.webp");
+  background-color: #122c32;
+  color: #f4cd80;
+}
+
+.setting-accents {
+  display: grid;
+  grid-template-columns: repeat(16, 24px);
+  gap: 10px;
+  padding-block: 4px;
+}
+
+.setting-accents > * {
+  display: grid;
+  place-items: center;
+  position: relative;
+  height: 24px;
+  border-radius: 50%;
+  color: white;
+  box-shadow: inset 0 0 0 1px #0001;
+}
+
+.setting-accents label {
+  background: conic-gradient(#f71, #ee4, #4d5, #4cd, #55f, #a4e, #f71);
+  box-shadow: inset 0 0 0 3px var(--bg);
+}
+
+.setting-accents > :hover { transform: scale(1.08); }
+.setting-accents :is([aria-pressed="true"], .selected) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 306px), 1fr));
+  gap: 8px 24px;
+}
+
+.shortcut-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 5px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 小窗把分区导航移到顶部，给均衡器和主题预览留出宽度。 */
+@container settings (width < 790px) {
+  .settings-nav {
+    grid-area: 1 / 1 / 2 / -1;
+    flex-direction: row;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    width: auto;
+    padding: 10px 14px;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .settings-nav button { padding: 6px 9px; }
+  .settings-nav button svg, .settings-nav [aria-current]::before { display: none; }
+  .settings-scroll { grid-area: 2 / 1 / -1 / -1; }
+}
+
+@container settings (width < 680px) {
+  .settings-nav { gap: 2px; padding-inline: 8px; }
+  .settings-nav button { padding-inline: 6px; font-size: 12px; }
+}
+
+@container form (width < 755px) {
+  .setting-accents { grid-template-columns: repeat(8, 24px); }
+  .setting-choices button { padding-inline: 10px; }
+  .setting-themes { gap: 9px; }
+}
+
+@container form (width < 580px) {
+  .setting-row { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .setting-label { padding-top: 0; }
+}
+
+@media (max-height: 680px) {
+  .settings-section { padding-block: 20px; gap: 14px; }
+  .theme-sample { height: 66px; }
+  .settings-nav button { padding-block: 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-layout * { transition: none !important; }
+}

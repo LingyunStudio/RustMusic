@@ -1,22 +1,25 @@
 import { useEffect, useState } from "react";
 import { Folder, FolderOpen, FolderPlus, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../../api";
+import { ChoiceGroup, SettingRow, SettingsSection } from "../../components/SettingsSection";
 import { useI18n } from "../../i18n";
 import { useStore } from "../../store";
 import { clearRemoteCoverCache } from "../../utils";
 import { CACHE_LIMITS, fmtCache } from "./SettingsControls";
 
-export function StorageSections({
-  sectionClass,
-  labelClass,
-}: {
-  sectionClass: string;
-  labelClass: string;
-}) {
+function FolderPath({ path }: { path: string }) {
+  return (
+    <span className="flex flex-1 items-center gap-2 min-w-[160px]">
+      <Folder size={15} className="text-[var(--ink-2)] shrink-0" />
+      <span className="truncate" title={path}>
+        {path || "…"}
+      </span>
+    </span>
+  );
+}
+
+export function StorageSections() {
   const { tr } = useI18n();
-  const uiTheme = useStore((s) => s.uiTheme);
-  const isSkeuo = uiTheme === "skeuo";
-  const isLiquid = uiTheme === "liquid";
   const folders = useStore((s) => s.folders);
   const scan = useStore((s) => s.scan);
   const addFolderByDialog = useStore((s) => s.addFolderByDialog);
@@ -106,7 +109,10 @@ export function StorageSections({
       const selected = await open({
         directory: true,
         multiple: false,
-        title: tr("选择缓存目录（旧缓存将自动迁移）", "Select Cache Folder (Existing cache will be migrated)"),
+        title: tr(
+          "选择缓存目录（旧缓存将自动迁移）",
+          "Select Cache Folder (Existing cache will be migrated)"
+        ),
       });
       if (!selected || typeof selected !== "string") return;
       await applyCacheDir(selected);
@@ -115,225 +121,144 @@ export function StorageSections({
     }
   };
 
+  const downloadDir = saveDir || saveDirDefault;
+  const openFolder = (path: string) =>
+    api.openFolder(path).catch((err) => useStore.getState().toast(String(err), "error"));
+
   return (
     <>
-        {/* 第三行左：音乐文件夹 + 下载保存目录（纵向组合撑满行高，与右侧缓存精确齐底，绝无 L 型缺口） */}
-        <div className="flex flex-col gap-4 h-full min-w-0">
-        {/* 音乐文件夹 */}
-        <section style={{ ["--row-idx" as string]: 5 }} className={`${sectionClass} flex-1 flex flex-col`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h2 className="text-[14.5px] font-semibold whitespace-nowrap">{tr("音乐文件夹", "Music Folders")}</h2>
-            <div className="flex items-center gap-2 flex-wrap">
-              {scan.active && (
-                <span className="text-[12px] text-[var(--accent)] flex items-center gap-1.5 whitespace-nowrap">
-                  <Loader2 size={12} className="animate-spin shrink-0" />
-                  {scan.total ? `${scan.done}/${scan.total}` : tr("扫描中…", "Scanning…")}
-                </span>
-              )}
-              <button className="btn-secondary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={rescan}>
-                <RefreshCw size={12.5} />
-                {tr("重新扫描", "Rescan")}
-              </button>
-              <button className="btn-primary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={addFolderByDialog}>
-                <FolderPlus size={13} />
-                {tr("添加文件夹", "Add Folder")}
-              </button>
-            </div>
-          </div>
-          {folders.length ? (
-            <div className="flex flex-col gap-1.5">
-              {folders.map((f) => (
-                <div
-                  key={f.id}
-                  className={`flex flex-wrap items-center gap-2 py-2 px-3 rounded-lg transition-colors ${
-                    isLiquid
-                      ? "bg-[var(--shade)] hover:bg-[var(--shade-hover)]"
-                      : "bg-white/[0.03] hover:bg-[var(--shade)]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 flex-1 min-w-[180px]">
-                    <Folder size={14} className="text-[var(--ink-2)] shrink-0" />
-                    <span
-                      className="text-[12.5px] text-[var(--ink)] truncate flex-1 min-w-0"
-                      title={f.path}
-                    >
-                      {f.path}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      className="btn-secondary !py-1 !px-2.5 text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                      onClick={() =>
-                        api.openFolder(f.path).catch((e) => useStore.getState().toast(String(e), "error"))
-                      }
-                      title={tr("在文件管理器中打开", "Open in File Manager")}
-                    >
-                      <FolderOpen size={13} />
-                      {tr("打开目录", "Open")}
-                    </button>
-                    <button
-                      className="btn-secondary !py-1 !px-2.5 text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:!text-[#d9463e]"
-                      onClick={() => removeFolder(f.id)}
-                      title={tr("移除（不会删除文件）", "Remove folder (files stay on disk)")}
-                    >
-                      <Trash2 size={13} />
-                      {tr("移除", "Remove")}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="text-[12.5px] text-[var(--ink-2)] py-2 leading-relaxed">
-              {tr(
-                "还没有添加文件夹。也可以直接把文件 / 文件夹拖进窗口。",
-                "No folders added yet. You can also drag and drop files or folders here."
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* 下载目录 */}
-        <section style={{ ["--row-idx" as string]: 6 }} className={sectionClass}>
-          <h2 className="text-[14.5px] font-semibold mb-3">{tr("下载保存目录", "Download Folder")}</h2>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2 flex-1 min-w-[180px]">
-              <Folder size={14} className="text-[var(--ink-2)] shrink-0" />
-              <span
-                className="text-[12.5px] text-[var(--ink)] truncate flex-1 min-w-0"
-                title={saveDir || saveDirDefault}
-              >
-                {saveDir || saveDirDefault}
+      <SettingsSection
+        id="storage"
+        title={tr("音乐文件夹", "Music folders")}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {scan.active && (
+              <span className="flex items-center gap-1.5 text-[var(--accent-strong)]">
+                <Loader2 size={13} className="animate-spin" />
+                {scan.total ? `${scan.done}/${scan.total}` : tr("扫描中…", "Scanning…")}
               </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              <button
-                className="btn-secondary !py-1.5 !px-3 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                onClick={() => {
-                  const target = saveDir || saveDirDefault;
-                  if (target) {
-                    api.openFolder(target).catch((e) => useStore.getState().toast(String(e), "error"));
-                  }
-                }}
-                title={tr("在资源管理器中显示", "Open in File Manager")}
-              >
-                <FolderOpen size={13} />
-                {tr("打开目录", "Open Folder")}
-              </button>
-              <button className="btn-secondary !py-1.5 !px-3 whitespace-nowrap shrink-0" onClick={pickSaveDir}>
-                {tr("更改目录", "Change Folder")}
-              </button>
-            </div>
+            )}
+            <button className="btn-secondary" onClick={rescan}>
+              <RefreshCw size={13} />
+              {tr("重新扫描", "Rescan")}
+            </button>
+            <button className="btn-primary" onClick={addFolderByDialog}>
+              <FolderPlus size={14} />
+              {tr("添加文件夹", "Add folder")}
+            </button>
           </div>
-          <p className="text-[11.5px] text-[var(--ink-3)] mt-2 leading-relaxed">
+        }
+      >
+        {folders.length ? (
+          <div className="flex flex-col gap-1.5">
+            {folders.map((f) => (
+              <div
+                key={f.id}
+                className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl bg-[var(--shade)]"
+              >
+                <FolderPath path={f.path} />
+                <button className="btn-secondary" onClick={() => openFolder(f.path)}>
+                  <FolderOpen size={14} />
+                  {tr("打开目录", "Open folder")}
+                </button>
+                <button
+                  className="btn-secondary hover:!text-[#d9463e]"
+                  onClick={() => removeFolder(f.id)}
+                  title={tr("移除文件夹，保留磁盘上的文件", "Remove folder and keep files on disk")}
+                >
+                  <Trash2 size={13} />
+                  {tr("移除", "Remove")}
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="setting-hint">
             {tr(
-              "在线歌曲“下载到本地”及歌单批量下载将保存到此目录（歌单自动建同名子目录），并自动加入资料库。",
-              'Online tracks and batch playlist downloads are saved here (playlists auto-create subfolders) and added to your library.'
+              "还没有添加文件夹。也可以直接把文件或文件夹拖进窗口。",
+              "No folders added yet. You can also drag and drop files or folders here."
             )}
           </p>
-        </section>
-        </div>
+        )}
+      </SettingsSection>
 
-        {/* 第三行右：缓存 */}
-        <section style={{ ["--row-idx" as string]: 7 }} className={`${sectionClass} h-full flex flex-col`}>
-          <h2 className="text-[14.5px] font-semibold mb-3">{tr("缓存", "Cache")}</h2>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3.5">
-            <span className={labelClass}>
-              {tr("缓存目录", "Cache Folder")}
-            </span>
-            <div className="flex items-center gap-2 flex-1 min-w-[160px]">
-              <Folder size={14} className="text-[var(--ink-2)] shrink-0" />
-              <span
-                className="text-[12.5px] text-[var(--ink)] truncate flex-1 min-w-0"
-                title={cacheDir}
-              >
-                {cacheDir || "…"}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+      <SettingsSection title={tr("下载与缓存", "Downloads & cache")}>
+        <SettingRow
+          label={tr("下载保存目录", "Downloads")}
+          hint={tr(
+            "下载的歌曲会自动加入资料库。批量下载歌单时，会在这里创建同名子目录。",
+            "Downloads are added to your library. Each playlist is saved in a subfolder with its name."
+          )}
+        >
+          <FolderPath path={downloadDir} />
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-secondary" disabled={!downloadDir} onClick={() => openFolder(downloadDir)}>
+              <FolderOpen size={14} />
+              {tr("打开目录", "Open folder")}
+            </button>
+            <button className="btn-secondary" onClick={pickSaveDir}>
+              {tr("更改目录", "Change folder")}
+            </button>
+          </div>
+        </SettingRow>
+        <SettingRow label={tr("缓存目录", "Cache folder")}>
+          <FolderPath path={cacheDir} />
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="btn-secondary"
+              disabled={!cacheDir || cacheMigrating}
+              onClick={() => openFolder(cacheDir)}
+            >
+              <FolderOpen size={14} />
+              {tr("打开目录", "Open folder")}
+            </button>
+            <button className="btn-secondary" disabled={cacheMigrating} onClick={pickCacheDir}>
+              {cacheMigrating && <Loader2 size={13} className="animate-spin" />}
+              {cacheMigrating ? tr("迁移中…", "Migrating…") : tr("更改目录", "Change folder")}
+            </button>
+            {cacheDirIsCustom && (
               <button
-                className="btn-secondary !py-1.5 !px-3 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                disabled={!cacheDir || cacheMigrating}
-                onClick={() => {
-                  if (cacheDir) {
-                    api.openFolder(cacheDir).catch((e) => useStore.getState().toast(String(e), "error"));
-                  }
-                }}
-                title={tr("在文件管理器中打开缓存目录", "Open cache folder in file manager")}
-              >
-                <FolderOpen size={13} />
-                {tr("打开目录", "Open Folder")}
-              </button>
-              <button
-                className="btn-secondary !py-1.5 !px-3 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="btn-secondary"
                 disabled={cacheMigrating}
-                onClick={pickCacheDir}
+                onClick={() => applyCacheDir(null)}
+                title={tr("恢复默认应用数据目录并迁回缓存", "Restore default folder and migrate cache back")}
               >
-                {cacheMigrating && <Loader2 size={12.5} className="animate-spin" />}
-                {cacheMigrating ? tr("迁移中…", "Migrating…") : tr("更改目录", "Change Folder")}
+                {tr("恢复默认", "Reset")}
               </button>
-              {cacheDirIsCustom && (
-                <button
-                  className="btn-ghost !py-1.5 !px-2.5 text-[12px] whitespace-nowrap shrink-0"
-                  disabled={cacheMigrating}
-                  onClick={() => applyCacheDir(null)}
-                  title={tr("恢复默认应用数据目录并迁回缓存", "Restore default folder and migrate cache back")}
-                >
-                  {tr("恢复默认", "Reset Default")}
-                </button>
-              )}
-            </div>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3">
-            <span className={labelClass}>
-              {tr("当前占用", "Cache Size")}
-            </span>
-            <span className="text-[12.5px] text-[var(--ink)] tabular-nums whitespace-nowrap">
-              {cacheBytes == null ? tr("查询中…", "Calculating…") : fmtCache(cacheBytes)}
-            </span>
-            <button
-              className="btn-ghost !py-1 !px-2 shrink-0"
-              onClick={() => useStore.getState().refreshCacheBytes()}
-              title={tr("刷新占用", "Refresh size")}
-            >
-              <RefreshCw size={12} />
-            </button>
-          </div>
-          <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-            <span className={`${labelClass} pt-1.5`}>
-              {tr("自动清理", "Size Limit")}
-            </span>
-            <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-[200px]">
-              {CACHE_LIMITS.map((o) => (
-                <button
-                  key={o.bytes}
-                  onClick={() => setCacheLimit(o.bytes)}
-                  className={
-                    isSkeuo
-                      ? `skeuo-pill ${cacheLimit === o.bytes ? "active" : ""}`
-                      : `px-3 py-1.5 rounded-full text-[12px] whitespace-nowrap shrink-0 transition-colors ${
-                          cacheLimit === o.bytes
-                            ? "bg-[var(--accent-weak)] text-[var(--accent-strong)] font-medium"
-                            : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--shade-hover)]"
-                        }`
-                  }
-                >
-                  {o.label ?? tr("不限制", "Unlimited")}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="mt-auto pt-4">
-            <button
-              className="btn-secondary !text-[#d9463e] hover:!bg-[#d9463e]/12 whitespace-nowrap"
-              disabled={cacheMigrating}
-              onClick={clearCache}
-            >
-              <Trash2 size={13} />
-              {tr("立即清理全部缓存", "Clear All Cache")}
-            </button>
-          </div>
-        </section>
+        </SettingRow>
+        <SettingRow label={tr("缓存上限", "Cache limit")}>
+          <ChoiceGroup
+            value={cacheLimit}
+            onChange={setCacheLimit}
+            options={CACHE_LIMITS.map((o) => ({
+              value: o.bytes,
+              label: o.label ?? tr("不限制", "Unlimited"),
+            }))}
+          />
+        </SettingRow>
+        <SettingRow label={tr("当前占用", "Cache size")}>
+          <span className="tabular-nums">
+            {cacheBytes == null ? tr("查询中…", "Calculating…") : fmtCache(cacheBytes)}
+          </span>
+          <button
+            className="btn-ghost w-8 h-8"
+            onClick={() => useStore.getState().refreshCacheBytes()}
+            title={tr("刷新占用", "Refresh size")}
+          >
+            <RefreshCw size={13} />
+          </button>
+          <button
+            className="btn-secondary !text-[#d9463e] hover:!bg-[#d9463e]/12"
+            disabled={cacheMigrating}
+            onClick={clearCache}
+          >
+            <Trash2 size={13} />
+            {tr("清理全部缓存", "Clear all cache")}
+          </button>
+        </SettingRow>
+      </SettingsSection>
     </>
   );
 }

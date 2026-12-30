@@ -1,8 +1,19 @@
-import { useEffect, useState } from "react";
-import { ArrowUpRight, Settings as SettingsIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Captions,
+  FolderOpen,
+  Info,
+  Keyboard,
+  Palette,
+  PlayCircle,
+  Settings as SettingsIcon,
+  SlidersHorizontal,
+  SlidersVertical,
+} from "lucide-react";
 import { api } from "../api";
 import ShortcutsSection from "../components/ShortcutsSection";
-import { SheepHeaderScenic, SheepSealBadge } from "../components/sheep/SheepArt";
+import ViewShell from "../components/ViewShell";
+import { SheepSealBadge } from "../components/sheep/SheepArt";
 import { useI18n } from "../i18n";
 import { PLATFORM } from "../platform";
 import { useStore } from "../store";
@@ -12,20 +23,26 @@ import { AudioHardwareSections } from "./settings/AudioHardwareSections";
 import { GeneralSection } from "./settings/GeneralSection";
 import { PlaybackSection } from "./settings/PlaybackSection";
 import { StorageSections } from "./settings/StorageSections";
+import "./settings/settings.css";
 
-const AUTHOR_URL = "https://github.com/LingyunStudio";
-const PROJECT_LINKS = [
-  { zh: "作者", en: "Author", name: "LingyunStudio", url: AUTHOR_URL },
-  { zh: "仓库", en: "Repository", name: "RustMusic", url: `${AUTHOR_URL}/RustMusic` },
+const groups = [
+  { id: "general", icon: SlidersHorizontal, zh: "通用", en: "General" },
+  { id: "appearance", icon: Palette, zh: "外观", en: "Appearance" },
+  { id: "lyrics", icon: Captions, zh: "歌词", en: "Lyrics" },
+  { id: "playback", icon: PlayCircle, zh: "播放", en: "Playback" },
+  { id: "audio", icon: SlidersVertical, zh: "音效与输出", en: "Audio" },
+  { id: "storage", icon: FolderOpen, zh: "存储", en: "Storage" },
+  { id: "shortcuts", icon: Keyboard, zh: "快捷键", en: "Shortcuts" },
+  { id: "about", icon: Info, zh: "关于", en: "About" },
 ];
 
 export default function SettingsView() {
   const { tr } = useI18n();
   const uiTheme = useStore((s) => s.uiTheme);
-  const isSkeuo = uiTheme === "skeuo";
-  const isLiquid = uiTheme === "liquid";
   const isSheep = uiTheme === "sheep";
-
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const jumpTarget = useRef<HTMLElement | null>(null);
+  const [active, setActive] = useState(groups[0].id);
   const [appVersion, setAppVersion] = useState("");
   const [platform, setPlatform] = useState<string>(() => PLATFORM);
 
@@ -39,97 +56,78 @@ export default function SettingsView() {
       .catch(() => {});
   }, []);
 
-  const sectionClass = `settings-surface anim-row ${
-    isLiquid
-      ? "liquid-panel !rounded-2xl"
-      : isSheep
-        ? "sheep-card rounded-2xl"
-        : "glass rounded-2xl"
-  } p-5 min-w-0`;
-  const labelClass = "text-[12.5px] text-[var(--ink-2)] min-w-[96px] shrink-0 whitespace-nowrap";
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current!;
+    const sections = Array.from(scroll.querySelectorAll<HTMLElement>("section[id]"));
+    const update = () => {
+      const atEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1;
+      // 末尾几组可能共用同一个滚动终点，此时保留用户点选的可见分区。
+      if (atEnd && jumpTarget.current && jumpTarget.current.offsetTop >= scroll.scrollTop - 1) return;
+      jumpTarget.current = null;
+      const current = sections.filter((s) => s.offsetTop <= scroll.scrollTop + 32).pop();
+      setActive(atEnd ? groups[groups.length - 1].id : (current?.id ?? groups[0].id));
+    };
+    // 语言、字体大小、文件夹数量变化都会改变各分区的位置。
+    const observer = new ResizeObserver(update);
+    observer.observe(scroll);
+    observer.observe(scroll.firstElementChild!);
+    scroll.addEventListener("scroll", update);
+    return () => {
+      observer.disconnect();
+      scroll.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  const jumpTo = (id: string) => {
+    const scroll = scrollRef.current;
+    const section = scroll?.querySelector<HTMLElement>(`#${id}`);
+    if (!scroll || !section) return;
+    jumpTarget.current = section;
+    scroll.scrollTop = section.offsetTop;
+    section.focus({ preventScroll: true });
+    setActive(id);
+  };
 
   return (
-    <div
-      className={`relative flex-1 min-h-0 overflow-y-auto ${
-        isLiquid
-          ? "pl-4 pr-4 pt-3 pb-[102px]"
-          : isSkeuo
-            ? "px-6 pt-5 pb-[108px]"
-            : isSheep
-              ? "px-7 pt-9 pb-[106px]"
-              : "px-6 pt-5 pb-[96px]"
-      }`}
-    >
-      {isSheep && (
-        <SheepHeaderScenic className="sheep-view-ram" />
-      )}
-      <div className="relative z-10 w-full max-w-[820px] min-[1300px]:max-w-[1440px] min-[1300px]:mx-auto">
-        {isSheep && (
-          <div className="flex items-center gap-2 text-[11px] font-semibold text-[var(--ink-3)] tracking-[0.18em] mb-1">
-            <span>RustMusic</span>
-            <SheepSealBadge zh="祥羊主题" en="RAM THEME" />
-          </div>
-        )}
+    <ViewShell
+      uiTheme={uiTheme}
+      header={
         <h1
-          className={
-            isLiquid
-              ? "text-[24px] font-bold mb-5 flex items-center gap-3 text-[var(--ink)] tracking-tight"
-              : isSheep
-                ? "sheep-display-title text-[26px] font-bold mb-5 flex items-center gap-2.5"
-                : "text-[22px] font-bold mb-5 flex items-center gap-2.5"
-          }
+          className={`flex items-center gap-2.5 text-[28px] font-extrabold leading-none tracking-tight text-[var(--ink)] ${isSheep ? "sheep-display-title" : ""}`}
         >
-          <SettingsIcon size={isLiquid ? 22 : 20} className="text-[var(--accent)] shrink-0" />
+          <SettingsIcon size={23} className="text-[var(--accent)]" aria-hidden />
           {tr("设置", "Settings")}
+          {isSheep && <SheepSealBadge zh="祥羊主题" en="RAM THEME" />}
         </h1>
-
-        <div className="grid grid-cols-1 min-[1300px]:grid-cols-2 gap-4 items-stretch">
-          <GeneralSection sectionClass={sectionClass} labelClass={labelClass} />
-          <AppearanceLyricsSection
-            sectionClass={sectionClass}
-            labelClass={labelClass}
-            platform={platform}
-          />
-          <PlaybackSection sectionClass={sectionClass} labelClass={labelClass} />
-          <AudioHardwareSections sectionClass={sectionClass} labelClass={labelClass} platform={platform} />
-          <StorageSections sectionClass={sectionClass} labelClass={labelClass} />
-          <ShortcutsSection
-            sectionClass={`${sectionClass} min-[1300px]:col-span-2`}
-            isSkeuo={isSkeuo}
-            isLiquid={isLiquid}
-            rowIdx={8}
-          />
-          <AboutUpdateSection
-            sectionClass={sectionClass}
-            labelClass={labelClass}
-            appVersion={appVersion}
-          />
+      }
+    >
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label={tr("设置分类", "Settings categories")}>
+          {groups.map(({ id, icon: Icon, zh, en }) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={active === id ? "location" : undefined}
+              aria-controls={id}
+              onClick={() => jumpTo(id)}
+            >
+              <Icon size={16} aria-hidden />
+              {tr(zh, en)}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-scroll" ref={scrollRef}>
+          <div className="settings-body">
+            <GeneralSection />
+            <AppearanceLyricsSection platform={platform} />
+            <PlaybackSection />
+            <AudioHardwareSections platform={platform} />
+            <StorageSections />
+            <ShortcutsSection />
+            <AboutUpdateSection appVersion={appVersion} />
+          </div>
         </div>
-
-        <footer className="px-1 pt-4 pb-2">
-          <div className="text-[11.5px] text-[var(--ink-3)]">
-            RustMusic {appVersion ? `v${appVersion}` : ""} · Rust + Tauri 2 + React ·{" "}
-            {tr("跨平台高解析度音频播放器", "Cross-platform Hi-Res Audio Player")}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
-            {PROJECT_LINKS.map(({ zh, en, name, url }) => (
-              <button
-                key={url}
-                type="button"
-                title={url}
-                onClick={() => api.openUrl(url).catch((err) => useStore.getState().toast(String(err), "error"))}
-                className="group inline-flex items-center gap-1 rounded-md py-1.5 text-[var(--ink-2)] transition-colors hover:text-[var(--accent-strong)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-              >
-                {tr(zh, en)}
-                <span className="font-medium text-[var(--accent-strong)] underline-offset-2 group-hover:underline">
-                  {name}
-                </span>
-                <ArrowUpRight size={13} aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        </footer>
       </div>
-    </div>
+    </ViewShell>
   );
 }
