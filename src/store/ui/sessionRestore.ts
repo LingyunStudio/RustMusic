@@ -11,6 +11,25 @@ import {
 } from "../playSession";
 import { lyricKeyOf, type GetFn, type SetFn } from "./playStateSync";
 
+function localTrackQuality(lt: TrackMeta): string | null {
+  if (lt.bitDepth >= 16 && lt.sampleRate >= 44100) {
+    const bits = Math.max(16, lt.bitDepth);
+    const khz =
+      lt.sampleRate % 1000 === 0
+        ? String(lt.sampleRate / 1000)
+        : (lt.sampleRate / 1000).toFixed(1);
+    return `${khz}kHz/${bits}bit`;
+  }
+  const rawBr =
+    lt.bitrate > 0
+      ? lt.bitrate
+      : lt.size > 0 && lt.duration > 0.5
+        ? Math.round((lt.size * 8) / (lt.duration * 1000))
+        : 0;
+  const kbps = rawBr >= 10000 ? Math.round(rawBr / 1000) : rawBr;
+  return kbps > 0 ? `${kbps}kbps` : null;
+}
+
 /** 从 localStorage 恢复上次退出的循环/随机模式、播放队列、曲目及进度（暂停态就绪） */
 export function restoreColdPlaySession(
   set: SetFn,
@@ -86,11 +105,19 @@ export function restoreColdPlaySession(
           cover: lt.cover,
           durationMs: Math.round(lt.duration * 1000),
           liked: lt.liked,
+          quality: localTrackQuality(lt),
         };
       }
     } else if (restoredCurrent?.kind === "track" && restoredCurrent.id != null) {
       const lt = tracks.find((t) => t.id === restoredCurrent.id);
-      if (lt) restoredCurrent = { ...restoredCurrent, liked: lt.liked, cover: lt.cover };
+      if (lt) {
+        restoredCurrent = {
+          ...restoredCurrent,
+          liked: lt.liked,
+          cover: lt.cover,
+          quality: localTrackQuality(lt),
+        };
+      }
     }
     const restoredDur = Math.max(0, (keepProgress ? Number(saved.dur) : 0) || restoredCurrent?.durationMs || 0);
 

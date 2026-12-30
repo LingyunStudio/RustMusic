@@ -157,12 +157,12 @@ fn get_json(
         agent.get(&url).timeout(TIMEOUT).call()
     })
     .map_err(|e| {
-            let msg = crate::net::sanitize_err(&e);
-            crate::i18n::pick(
-                format!("连接 Navidrome 服务器失败: {msg}"),
-                format!("Failed to connect to Navidrome server: {msg}"),
-            )
-        })?;
+        let msg = crate::net::sanitize_err(&e);
+        crate::i18n::pick(
+            format!("连接 Navidrome 服务器失败: {msg}"),
+            format!("Failed to connect to Navidrome server: {msg}"),
+        )
+    })?;
     let text = resp.into_string().map_err(|e| {
         crate::i18n::pick(
             format!("Navidrome 响应读取失败: {e}"),
@@ -193,15 +193,28 @@ fn get_json(
 
 // ---------- 数据模型 ----------
 
-/// 全曲库分页（search3 空查询返回全部歌曲）
+pub const SONG_PAGE_SIZE: usize = 500;
+const ALBUM_PAGE_SIZE: usize = 500;
+const ALBUM_MAX_PAGES: usize = 40;
+
+/// 全曲库分页（search3 空查询返回全部歌曲，单页最多 500 首）
 pub fn search_all(
     server: &str,
     username: &str,
     _password: &str,
     offset: u64,
 ) -> Result<serde_json::Value, String> {
-    let extra = format!("query=&songCount=500&artistCount=0&albumCount=0&songOffset={offset}");
+    let extra =
+        format!("query=&songCount={SONG_PAGE_SIZE}&artistCount=0&albumCount=0&songOffset={offset}");
     get_json(server, username, "search3", &extra)
+}
+
+/// 探测服务器曲库总曲目数（Navidrome / OpenSubsonic 的 `getScanStatus.count`；不支持时静默返回 None）
+pub fn library_song_total(server: &str, username: &str) -> Option<u64> {
+    let v = get_json(server, username, "getScanStatus", "").ok()?;
+    v.pointer("/subsonic-response/scanStatus/count")
+        .and_then(|x| x.as_u64())
+        .filter(|&c| c > 0)
 }
 
 pub fn get_password_pub(server: &str, username: &str) -> Result<String, String> {
@@ -296,12 +309,12 @@ pub fn ping(server: &str, username: &str, password: &str) -> Result<(), String> 
         agent.get(&url).timeout(TIMEOUT).call()
     })
     .map_err(|e| {
-            let msg = crate::net::sanitize_err(&e);
-            crate::i18n::pick(
-                format!("无法连接服务器: {msg}"),
-                format!("Unable to connect to server: {msg}"),
-            )
-        })?;
+        let msg = crate::net::sanitize_err(&e);
+        crate::i18n::pick(
+            format!("无法连接服务器: {msg}"),
+            format!("Unable to connect to server: {msg}"),
+        )
+    })?;
     let text = resp.into_string().map_err(|e| e.to_string())?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
         crate::i18n::pick(
@@ -331,7 +344,7 @@ pub fn ping(server: &str, username: &str, password: &str) -> Result<(), String> 
 pub fn search_songs(server: &str, username: &str, query: &str) -> Result<Vec<NdSong>, String> {
     let password = get_password(server, username)?;
     let extra = format!(
-        "query={}&songCount=50&artistCount=0&albumCount=0",
+        "query={}&songCount=300&artistCount=0&albumCount=0",
         enc(query)
     );
     let v = get_json(server, username, "search3", &extra)?;
@@ -346,20 +359,42 @@ pub fn search_songs(server: &str, username: &str, query: &str) -> Result<Vec<NdS
         .collect())
 }
 
-/// 专辑列表（字母序，最多 300 张）
+/// 专辑列表（字母序自动分页拉全，突破单页 300/500 张限制）
 pub fn album_list(server: &str, username: &str) -> Result<Vec<NdAlbum>, String> {
     let password = get_password(server, username)?;
-    let extra = "type=alphabeticalByName&size=300&offset=0".to_string();
-    let v = get_json(server, username, "getAlbumList2", &extra)?;
-    let empty = Vec::new();
-    let albums = v
-        .pointer("/subsonic-response/albumList2/album")
-        .and_then(|x| x.as_array())
-        .unwrap_or(&empty);
-    Ok(albums
-        .iter()
-        .map(|a| album_from(a, server, username, &password))
-        .collect())
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for page in 0..ALBUM_MAX_PAGES {
+        let offset = page * ALBUM_PAGE_SIZE;
+        let extra = format!("type=alphabeticalByName&size={ALBUM_PAGE_SIZE}&offset={offset}");
+        let v = match get_json(server, username, "getAlbumList2", &extra) {
+            Ok(v) => v,
+            Err(e) if page == 0 => return Err(e),
+            Err(_) => break,
+        };
+        let Some(albums) = v
+            .pointer("/subsonic-response/albumList2/album")
+            .and_then(|x| x.as_array())
+        else {
+            break;
+        };
+        let batch_len = albums.len();
+        if batch_len == 0 {
+            break;
+        }
+        let mut added = 0usize;
+        for a in albums {
+            let parsed = album_from(a, server, username, &password);
+            if !parsed.id.is_empty() && seen.insert(parsed.id.clone()) {
+                out.push(parsed);
+                added += 1;
+            }
+        }
+        if batch_len < ALBUM_PAGE_SIZE || added == 0 {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// 专辑详情 + 曲目
@@ -425,7 +460,11 @@ pub fn resolve_cover_url(
 ) -> Result<String, String> {
     let base = norm_base(server);
     if base.is_empty() || username.trim().is_empty() || cover_art_id.trim().is_empty() {
-        return Err(crate::i18n::pick("Navidrome 封面信息不完整", "Incomplete Navidrome cover info").into());
+        return Err(crate::i18n::pick(
+            "Navidrome 封面信息不完整",
+            "Incomplete Navidrome cover info",
+        )
+        .into());
     }
     let password = get_password(server, username)?;
     let salt = cover_session_salt();

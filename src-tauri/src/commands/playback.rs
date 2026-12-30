@@ -40,6 +40,36 @@ pub async fn set_output_device(
 }
 // ---------- 播放控制 ----------
 
+/// 生成本地曲目音质徽标文案：
+/// - 无损/PCM（具备有效采样率与位深）：展示采样率与位深（如 `44.1kHz/16bit`、`96kHz/24bit`）；
+/// - 有损音频：`lofty` 入库的 `meta.bitrate` 单位已是 kbps（如 `320`），兼容极少数 bps 值（>=10000）以及旧库 `bitrate=0` 时按文件大小与时长即时兜底计算。
+pub(crate) fn format_local_quality(meta: &crate::models::TrackMeta) -> String {
+    if meta.bit_depth >= 16 && meta.sample_rate >= 44100 {
+        let bits = meta.bit_depth.max(16);
+        if meta.sample_rate % 1000 == 0 {
+            return format!("{}kHz/{}bit", meta.sample_rate / 1000, bits);
+        }
+        return format!("{:.1}kHz/{}bit", meta.sample_rate as f64 / 1000.0, bits);
+    }
+    let raw_br = if meta.bitrate > 0 {
+        meta.bitrate
+    } else if meta.size > 0 && meta.duration > 0.5 {
+        ((meta.size as f64 * 8.0) / (meta.duration * 1000.0)).round() as i64
+    } else {
+        0
+    };
+    let kbps = if raw_br >= 10_000 {
+        (raw_br + 500) / 1000
+    } else {
+        raw_br
+    };
+    if kbps > 0 {
+        format!("{kbps}kbps")
+    } else {
+        String::new()
+    }
+}
+
 /// 曲库元数据 → 引擎播放信息（play_track 与预载共用）
 fn track_info_from_meta(
     meta: crate::models::TrackMeta,
@@ -104,17 +134,7 @@ pub async fn engine_preload_next(
                 if let Some(tid) = q.id {
                     let conn = state.db.lock();
                     db::get_track(&conn, tid).map(|meta| {
-                        let local_quality = if meta.bit_depth >= 16 && meta.sample_rate >= 44100 {
-                            format!(
-                                "{}kHz/{}bit",
-                                meta.sample_rate / 1000,
-                                meta.bit_depth.max(16)
-                            )
-                        } else if meta.bitrate > 0 {
-                            format!("{}kbps", meta.bitrate / 1000)
-                        } else {
-                            String::new()
-                        };
+                        let local_quality = format_local_quality(&meta);
                         track_info_from_meta(meta, &local_quality)
                     })
                 } else {
@@ -159,15 +179,23 @@ pub async fn engine_preload_next(
         }
         None => None,
     };
-    eng.set_preload(revision, seq, info.map(|mut track| {
-        track.preload_index = queue_index;
-        track
-    }));
+    eng.set_preload(
+        revision,
+        seq,
+        info.map(|mut track| {
+            track.preload_index = queue_index;
+            track
+        }),
+    );
     Ok(())
 }
 
 #[tauri::command]
-pub async fn play_track(state: State<'_, AppState>, id: i64, request_id: u64) -> Result<(), String> {
+pub async fn play_track(
+    state: State<'_, AppState>,
+    id: i64,
+    request_id: u64,
+) -> Result<(), String> {
     let eng = engine_clone(&state);
     eng.begin_request(request_id)?;
     let meta = {
@@ -177,17 +205,7 @@ pub async fn play_track(state: State<'_, AppState>, id: i64, request_id: u64) ->
             crate::i18n::pick("曲目不存在", "Track not found")
         })?
     };
-    let local_quality = if meta.bit_depth >= 16 && meta.sample_rate >= 44100 {
-        format!(
-            "{}kHz/{}bit",
-            meta.sample_rate / 1000,
-            meta.bit_depth.max(16)
-        )
-    } else if meta.bitrate > 0 {
-        format!("{}kbps", meta.bitrate / 1000)
-    } else {
-        String::new()
-    };
+    let local_quality = format_local_quality(&meta);
     let info = track_info_from_meta(meta, &local_quality);
     let r = super::blocking(move || eng.play_requested(request_id, info)).await;
     // 开播成功才计入播放次数/最近播放：文件损坏等播放失败不计
@@ -380,4 +398,51 @@ pub fn sleep_timer_set(state: State<'_, AppState>, deadline_ms: u64) {
     state
         .sleep_deadline_ms
         .store(deadline_ms, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_local_quality;
+    use crate::models::TrackMeta;
+
+    #[test]
+    fn local_quality_preserves_kbps_and_estimates_fallback() {
+        let mp3 = TrackMeta {
+            bitrate: 320,
+            sample_rate: 44100,
+            bit_depth: 0,
+            ..TrackMeta::default()
+        };
+        assert_eq!(format_local_quality(&mp3), "320kbps");
+
+        let legacy_bps = TrackMeta {
+            bitrate: 192_000,
+            ..TrackMeta::default()
+        };
+        assert_eq!(format_local_quality(&legacy_bps), "192kbps");
+
+        let vbr_zero_br = TrackMeta {
+            bitrate: 0,
+            size: 4_000_000,
+            duration: 200.0,
+            ..TrackMeta::default()
+        };
+        assert_eq!(format_local_quality(&vbr_zero_br), "160kbps");
+
+        let flac_cd = TrackMeta {
+            bitrate: 986,
+            sample_rate: 44100,
+            bit_depth: 16,
+            ..TrackMeta::default()
+        };
+        assert_eq!(format_local_quality(&flac_cd), "44.1kHz/16bit");
+
+        let hires = TrackMeta {
+            bitrate: 3200,
+            sample_rate: 96000,
+            bit_depth: 24,
+            ..TrackMeta::default()
+        };
+        assert_eq!(format_local_quality(&hires), "96kHz/24bit");
+    }
 }

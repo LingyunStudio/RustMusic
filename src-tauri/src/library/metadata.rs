@@ -122,9 +122,39 @@ pub fn parse_track(path: &Path, app_data: &Path) -> Option<NewTrack> {
         }
         let props = tagged.properties();
         duration = props.duration().as_secs_f64();
-        bitrate = props.audio_bitrate().map(|v| v as i64).unwrap_or(0);
+        bitrate = props
+            .audio_bitrate()
+            .filter(|&v| v > 0)
+            .or_else(|| props.overall_bitrate().filter(|&v| v > 0))
+            .map(|v| v as i64)
+            .unwrap_or(0);
         sample_rate = props.sample_rate().map(|v| v as i64).unwrap_or(0);
         bit_depth = props.bit_depth().map(|v| v as i64).unwrap_or(0);
+    }
+
+    // lofty 未读出时长或采样率时（如部分 OGG/无头流），回退解码器探测流属性
+    if duration <= 0.0 || sample_rate <= 0 {
+        if let Ok(file) = std::fs::File::open(path) {
+            let mut builder = rodio::Decoder::builder().with_seekable(true);
+            if size > 0 {
+                builder = builder.with_byte_len(size as u64);
+            }
+            if let Ok(dec) = builder.with_data(std::io::BufReader::new(file)).build() {
+                if sample_rate <= 0 {
+                    sample_rate = rodio::Source::sample_rate(&dec).get() as i64;
+                }
+                if duration <= 0.0 {
+                    if let Some(d) = rodio::Source::total_duration(&dec) {
+                        duration = d.as_secs_f64();
+                    }
+                }
+            }
+        }
+    }
+
+    // VBR OGG Vorbis（nominal bitrate=0）或无 Xing 头音频未能直接读出 kbps 时，按文件大小与时长估算平均码率
+    if bitrate <= 0 && duration > 0.5 && size > 0 {
+        bitrate = ((size as f64 * 8.0) / (duration * 1000.0)).round() as i64;
     }
 
     // 无标签时回退到文件名解析

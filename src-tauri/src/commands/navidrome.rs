@@ -107,8 +107,16 @@ pub async fn navidrome_search(
             db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
         )
     };
-    let server = if server.is_empty() { saved_server } else { server };
-    let username = if username.is_empty() { saved_user } else { username };
+    let server = if server.is_empty() {
+        saved_server
+    } else {
+        server
+    };
+    let username = if username.is_empty() {
+        saved_user
+    } else {
+        username
+    };
     super::blocking(move || crate::navidrome::search_songs(&server, &username, &query)).await
 }
 
@@ -125,8 +133,16 @@ pub async fn navidrome_albums(
             db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
         )
     };
-    let server = if server.is_empty() { saved_server } else { server };
-    let username = if username.is_empty() { saved_user } else { username };
+    let server = if server.is_empty() {
+        saved_server
+    } else {
+        server
+    };
+    let username = if username.is_empty() {
+        saved_user
+    } else {
+        username
+    };
     super::blocking(move || crate::navidrome::album_list(&server, &username)).await
 }
 
@@ -144,8 +160,16 @@ pub async fn navidrome_album_songs(
             db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
         )
     };
-    let server = if server.is_empty() { saved_server } else { server };
-    let username = if username.is_empty() { saved_user } else { username };
+    let server = if server.is_empty() {
+        saved_server
+    } else {
+        server
+    };
+    let username = if username.is_empty() {
+        saved_user
+    } else {
+        username
+    };
     let (name, artist, songs) =
         super::blocking(move || crate::navidrome::album_songs(&server, &username, &id)).await?;
     Ok(json!({ "name": name, "artist": artist, "songs": songs }))
@@ -165,47 +189,75 @@ pub async fn navidrome_all_songs(
             db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
         )
     };
-    let server = if server.is_empty() { saved_server } else { server };
-    let username = if username.is_empty() { saved_user } else { username };
-    // password（keyring）一并带出：封面 URL 也要用它签名
+    let server = if server.is_empty() {
+        saved_server
+    } else {
+        server
+    };
+    let username = if username.is_empty() {
+        saved_user
+    } else {
+        username
+    };
+    // password（keyring）一并带出：封面 URL 也要用它签名；
+    // Subsonic 标准 `search3` 响应不含 `total` 字段，首屏顺带尝试 `getScanStatus.count` 获取曲库总数，
+    // 并以 `hasMore = songs.len() >= SONG_PAGE_SIZE` 作为可靠分页判据。
     let (server2, username2) = (server.clone(), username.clone());
-    let (v, password) = super::blocking(move || -> Result<(serde_json::Value, String), String> {
-        let password = crate::navidrome::get_password_pub(&server2, &username2)?;
-        let v = crate::navidrome::search_all(&server2, &username2, &password, offset)?;
-        Ok((v, password))
-    })
+    let (v, password, scanned_total) = super::blocking(
+        move || -> Result<(serde_json::Value, String, Option<u64>), String> {
+            let password = crate::navidrome::get_password_pub(&server2, &username2)?;
+            let v = crate::navidrome::search_all(&server2, &username2, &password, offset)?;
+            let scanned_total = if offset == 0 {
+                crate::navidrome::library_song_total(&server2, &username2)
+            } else {
+                None
+            };
+            Ok((v, password, scanned_total))
+        },
+    )
     .await?;
     let empty = Vec::new();
     let songs = v
         .pointer("/subsonic-response/searchResult3/song")
         .and_then(|x| x.as_array())
         .unwrap_or(&empty);
-    let total = v
-        .pointer("/subsonic-response/searchResult3/total")
-        .and_then(|x| x.as_u64())
-        .unwrap_or(0);
     let list: Vec<crate::navidrome::NdSong> = songs
         .iter()
         .map(|s| crate::navidrome::song_from_pub(s, &server, &username, &password))
         .collect();
-    Ok(json!({ "songs": list, "total": total }))
+    let has_more = list.len() >= crate::navidrome::SONG_PAGE_SIZE;
+    let loaded_end = offset.saturating_add(list.len() as u64);
+    let raw_total = v
+        .pointer("/subsonic-response/searchResult3/total")
+        .and_then(|x| x.as_u64())
+        .or(scanned_total)
+        .unwrap_or(0);
+    let total = if !has_more {
+        raw_total.max(loaded_end)
+    } else {
+        raw_total
+    };
+    Ok(json!({ "songs": list, "total": total, "hasMore": has_more }))
 }
 
 #[tauri::command]
 pub async fn navidrome_play(
-    app: AppHandle, request_id: u64,
+    app: AppHandle,
+    request_id: u64,
     server: String,
     username: String,
     track: NdPlayReq,
 ) -> Result<(), String> {
     super::resolve_play(app, request_id, move |app| {
         navidrome_play_task(app, request_id, server, username, track)
-    }).await
+    })
+    .await
 }
 
 /// 同步任务体：stream_url 内部读凭据管理器（阻塞 IO）
 fn navidrome_play_task(
-    app: &AppHandle, request_id: u64,
+    app: &AppHandle,
+    request_id: u64,
     server: String,
     username: String,
     track: NdPlayReq,
@@ -218,8 +270,16 @@ fn navidrome_play_task(
             db::get_setting(&conn, "navidrome_username").unwrap_or_default(),
         )
     };
-    let server = if server.is_empty() { saved_server } else { server };
-    let username = if username.is_empty() { saved_user } else { username };
+    let server = if server.is_empty() {
+        saved_server
+    } else {
+        server
+    };
+    let username = if username.is_empty() {
+        saved_user
+    } else {
+        username
+    };
     let url = crate::navidrome::stream_url(&server, &username, &track.id)?;
     let info = TrackInfo {
         preload_index: None,

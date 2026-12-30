@@ -27,6 +27,8 @@ import CoverImg from "../../components/CoverImg";
 
 const LS_SERVER = "navidrome.ui.server";
 const LS_USER = "navidrome.ui.username";
+const ND_PAGE_SIZE = 500;
+const ND_AUTO_LOAD_CAP = 20000;
 
 type View =
   | { page: "albums" }
@@ -43,7 +45,10 @@ const ndSnapshot: {
   albums: NdAlbum[];
   albumSongs: NdSong[];
   allSongs: NdSong[];
+  rawOffset: number;
   total: number;
+  hasMore: boolean;
+  loadingMore: boolean;
   seg: "albums" | "songs";
   kw: string;
   searched: boolean;
@@ -54,12 +59,138 @@ const ndSnapshot: {
   albums: [],
   albumSongs: [],
   allSongs: [],
+  rawOffset: 0,
   total: 0,
+  hasMore: false,
+  loadingMore: false,
   seg: "albums",
   kw: "",
   searched: false,
   navStack: [],
 };
+
+let ndSessionGen = 0;
+let ndInflightPage: Promise<NdSong[] | null> | null = null;
+let ndAutoLoopRunning = false;
+let ndQueuedTailId: string | null = null;
+let ndSnapshotListener: (() => void) | null = null;
+
+function notifyNdSnapshot() {
+  ndSnapshotListener?.();
+}
+
+function cacheAndOptionallyAppendQueue(fresh: NdSong[], appendToActiveQueue: boolean) {
+  if (!fresh.length) return;
+  useStore.setState((st) => {
+    const ndCache = { ...st.ndCache };
+    for (const s of fresh) {
+      ndCache[s.id] = {
+        title: s.title,
+        artist: s.artist,
+        album: s.album,
+        cover: s.coverUrl,
+        durationMs: s.duration * 1000,
+      };
+    }
+    const last = st.queue[st.queue.length - 1];
+    const shouldAppend =
+      appendToActiveQueue &&
+      ndQueuedTailId !== null &&
+      !!last &&
+      last.kind === "navidrome" &&
+      String(last.id) === ndQueuedTailId;
+    const nextQueue = shouldAppend
+      ? [...st.queue, ...fresh.map((s) => ({ kind: "navidrome" as const, id: s.id }))]
+      : st.queue;
+    if (shouldAppend) {
+      ndQueuedTailId = String(fresh[fresh.length - 1].id);
+    }
+    const pinned = pinnedIdsOf("navidrome", { queue: nextQueue, likedOnline: st.likedOnline });
+    for (const song of fresh) pinned.add(song.id);
+    return {
+      ndCache: capOnlineCache("nd", ndCache, st.ndCache, pinned),
+      ...(shouldAppend ? { queue: nextQueue } : {}),
+    };
+  });
+}
+
+function fetchNextNdSongsPage(
+  server: string,
+  username: string,
+  expectedGen: number,
+  appendToActiveQueue: boolean,
+): Promise<NdSong[] | null> {
+  if (expectedGen !== ndSessionGen || !ndSnapshot.hasMore) {
+    return Promise.resolve(null);
+  }
+  if (ndInflightPage) return ndInflightPage;
+
+  const offset = ndSnapshot.rawOffset;
+  ndSnapshot.loadingMore = true;
+  notifyNdSnapshot();
+
+  const p = api
+    .navidromeAllSongs(server, username, offset)
+    .then((r) => {
+      if (expectedGen !== ndSessionGen) return null;
+      const seen = new Set(ndSnapshot.allSongs.map((s) => s.id));
+      const fresh = r.songs.filter((s) => !seen.has(s.id) && seen.add(s.id));
+      ndSnapshot.rawOffset = offset + r.songs.length;
+      if (fresh.length > 0) {
+        ndSnapshot.allSongs = [...ndSnapshot.allSongs, ...fresh];
+      }
+      const pageHasMore =
+        (r.hasMore ?? r.songs.length >= ND_PAGE_SIZE) && r.songs.length > 0 && fresh.length > 0;
+      ndSnapshot.hasMore = pageHasMore;
+      const nextTotal = Math.max(
+        r.total || 0,
+        ndSnapshot.total,
+        ndSnapshot.allSongs.length,
+      );
+      ndSnapshot.total = pageHasMore ? Math.max(r.total || 0, ndSnapshot.total) : nextTotal;
+      if (fresh.length > 0) {
+        cacheAndOptionallyAppendQueue(fresh, appendToActiveQueue);
+      }
+      notifyNdSnapshot();
+      return fresh;
+    })
+    .finally(() => {
+      if (ndInflightPage === p) {
+        ndInflightPage = null;
+      }
+      if (expectedGen === ndSessionGen) {
+        ndSnapshot.loadingMore = false;
+        notifyNdSnapshot();
+      }
+    });
+
+  ndInflightPage = p;
+  return p;
+}
+
+async function autoLoadRemainingNdSongs(server: string, username: string, expectedGen: number) {
+  if (ndAutoLoopRunning) return;
+  ndAutoLoopRunning = true;
+  try {
+    while (
+      expectedGen === ndSessionGen &&
+      ndSnapshot.connected &&
+      ndSnapshot.hasMore &&
+      ndSnapshot.allSongs.length < ND_AUTO_LOAD_CAP
+    ) {
+      const fresh = await fetchNextNdSongsPage(server, username, expectedGen, true);
+      if (!fresh || fresh.length === 0) break;
+    }
+  } catch {
+    // 网络波动时保留已加载分页与手动「加载更多」按钮，不打断已加载列表
+  } finally {
+    ndAutoLoopRunning = false;
+    if (expectedGen === ndSessionGen) {
+      ndSnapshot.loadingMore = false;
+      notifyNdSnapshot();
+    }
+  }
+}
 
 export default function NavidromePanel() {
   const { tr } = useI18n();
@@ -86,6 +217,8 @@ export default function NavidromePanel() {
   const [seg, setSeg] = useState<"albums" | "songs">(ndSnapshot.seg);
   const [allSongs, setAllSongs] = useState<NdSong[]>(ndSnapshot.allSongs);
   const [total, setTotal] = useState(ndSnapshot.total);
+  const [hasMore, setHasMore] = useState(ndSnapshot.hasMore);
+  const [loadingMore, setLoadingMore] = useState(ndSnapshot.loadingMore);
 
   const [kw, setKw] = useState(ndSnapshot.kw);
   const [searched, setSearched] = useState(ndSnapshot.searched);
@@ -109,30 +242,67 @@ export default function NavidromePanel() {
     ndSnapshot.view = view;
     ndSnapshot.albums = albums;
     ndSnapshot.albumSongs = albumSongs;
-    ndSnapshot.allSongs = allSongs;
-    ndSnapshot.total = total;
     ndSnapshot.seg = seg;
     ndSnapshot.kw = kw;
     ndSnapshot.searched = searched;
-  }, [connected, view, albums, albumSongs, allSongs, total, seg, kw, searched]);
+  }, [connected, view, albums, albumSongs, seg, kw, searched]);
 
   useEffect(() => {
-    // 快照恢复了完整状态（连接过且有数据）：直接沿用，不重新连接拉取
-    if (ndSnapshot.connected && albums.length) return;
+    const syncFromSnapshot = () => {
+      setAllSongs(ndSnapshot.allSongs);
+      setTotal(ndSnapshot.total);
+      setHasMore(ndSnapshot.hasMore);
+      setLoadingMore(ndSnapshot.loadingMore);
+    };
+    ndSnapshotListener = syncFromSnapshot;
+    syncFromSnapshot();
+    return () => {
+      if (ndSnapshotListener === syncFromSnapshot) {
+        ndSnapshotListener = null;
+      }
+    };
+  }, []);
+
+  const applyFirstSongsPage = (
+    srv: string,
+    usr: string,
+    gen: number,
+    r: { songs: NdSong[]; total: number; hasMore?: boolean },
+  ) => {
+    const pageHasMore = (r.hasMore ?? r.songs.length >= ND_PAGE_SIZE) && r.songs.length > 0;
+    ndSnapshot.allSongs = r.songs;
+    ndSnapshot.rawOffset = r.songs.length;
+    ndSnapshot.hasMore = pageHasMore;
+    ndSnapshot.total = pageHasMore ? r.total || 0 : Math.max(r.total || 0, r.songs.length);
+    ndSnapshot.connected = true;
+    notifyNdSnapshot();
+    if (pageHasMore) {
+      void autoLoadRemainingNdSongs(srv, usr, gen);
+    }
+  };
+
+  useEffect(() => {
+    // 快照恢复了完整状态（连接过且有数据）：直接沿用，若后台自动拉取未完则继续补齐
+    if (ndSnapshot.connected && (albums.length || ndSnapshot.allSongs.length)) {
+      if (ndSnapshot.hasMore && ndSnapshot.allSongs.length < ND_AUTO_LOAD_CAP && server && username) {
+        void autoLoadRemainingNdSongs(server, username, ndSessionGen);
+      }
+      return;
+    }
     // 首次打开：用已保存的连接信息自动连接并拉取专辑列表
     if (!server || !username) return;
     let dead = false;
+    const gen = ++ndSessionGen;
     (async () => {
       setLoading(true);
       try {
         const list = await api.navidromeAlbums(server, username);
-        if (!dead) {
+        if (!dead && gen === ndSessionGen) {
           setAlbums(list);
           setConnected(true);
           const r = await api.navidromeAllSongs(server, username, 0);
-          if (!dead) {
-            setAllSongs(r.songs);
-            setTotal(r.total);
+          if (!dead && gen === ndSessionGen) {
+            applyFirstSongsPage(server, username, gen, r);
           }
         }
       } catch {
@@ -159,18 +329,25 @@ export default function NavidromePanel() {
       return;
     }
     setConnecting(true);
+    const srv = server.trim();
+    const usr = username.trim();
+    const gen = ++ndSessionGen;
+    ndQueuedTailId = null;
     try {
-      await api.navidromeSave(server.trim(), username.trim(), password);
-      const list = await api.navidromeAlbums(server.trim(), username.trim());
-      localStorage.setItem(LS_SERVER, server.trim());
-      localStorage.setItem(LS_USER, username.trim());
-      setServer(server.trim());
+      await api.navidromeSave(srv, usr, password);
+      const list = await api.navidromeAlbums(srv, usr);
+      if (gen !== ndSessionGen) return;
+      localStorage.setItem(LS_SERVER, srv);
+      localStorage.setItem(LS_USER, usr);
+      setServer(srv);
       setAlbums(list);
       setConnected(true);
+      ndSnapshot.connected = true;
       try {
-        const r = await api.navidromeAllSongs(server.trim(), username.trim(), 0);
-        setAllSongs(r.songs);
-        setTotal(r.total);
+        const r = await api.navidromeAllSongs(srv, usr, 0);
+        if (gen === ndSessionGen) {
+          applyFirstSongsPage(srv, usr, gen, r);
+        }
       } catch {
         /* 全曲库拉取失败不阻塞连接 */
       }
@@ -185,6 +362,9 @@ export default function NavidromePanel() {
   };
 
   const forget = async () => {
+    ndSessionGen++;
+    ndInflightPage = null;
+    ndQueuedTailId = null;
     try {
       await api.navidromeForget(server, username);
     } catch {
@@ -193,6 +373,14 @@ export default function NavidromePanel() {
     localStorage.removeItem(LS_SERVER);
     localStorage.removeItem(LS_USER);
     reqGen.current++;
+    ndSnapshot.connected = false;
+    ndSnapshot.albums = [];
+    ndSnapshot.albumSongs = [];
+    ndSnapshot.allSongs = [];
+    ndSnapshot.rawOffset = 0;
+    ndSnapshot.total = 0;
+    ndSnapshot.hasMore = false;
+    ndSnapshot.loadingMore = false;
     setServer("");
     setUsername("");
     setConnected(false);
@@ -200,6 +388,8 @@ export default function NavidromePanel() {
     setAlbumSongs([]);
     setAllSongs([]);
     setTotal(0);
+    setHasMore(false);
+    setLoadingMore(false);
     setKw("");
     setSearched(false);
     setSeg("albums");
@@ -210,11 +400,17 @@ export default function NavidromePanel() {
 
   const playSong = (s: NdSong, list?: NdSong[]) => {
     if (!server || !username) return;
-    const queueList = list && list.length > 0 ? list : [s];
+    const isAllSongs = list === allSongs;
+    const sourceList = isAllSongs ? ndSnapshot.allSongs : list;
+    const queueList = sourceList && sourceList.length > 0 ? sourceList : [s];
     const idx = Math.max(0, queueList.findIndex((x) => x.id === s.id));
     useStore.getState().playNdList(queueList, idx);
-    if (queueList === allSongs && allSongs.length > 0) {
-      registerQueueExtender(String(allSongs[allSongs.length - 1].id));
+    if (isAllSongs && queueList.length > 0) {
+      const tailId = String(queueList[queueList.length - 1].id);
+      ndQueuedTailId = tailId;
+      registerQueueExtender(tailId);
+    } else {
+      ndQueuedTailId = null;
     }
   };
 
@@ -282,21 +478,13 @@ export default function NavidromePanel() {
   };
 
   const loadMoreSongs = async (): Promise<NdSong[] | null> => {
-    if (loading) return null;
-    const gen = ++reqGen.current;
-    setLoading(true);
+    if (!ndSnapshot.hasMore) return null;
     try {
-      const r = await api.navidromeAllSongs(server, username, allSongs.length);
-      if (gen !== reqGen.current) return null;
-      setAllSongs((prev) => [...prev, ...r.songs]);
-      setTotal(r.total);
-      return r.songs;
+      return await fetchNextNdSongsPage(server, username, ndSessionGen, true);
     } catch (e) {
-      if (gen === reqGen.current) toast(String(e), "error");
-    } finally {
-      if (gen === reqGen.current) setLoading(false);
+      toast(String(e), "error");
+      return null;
     }
-    return null;
   };
 
   const goBack = () => {
@@ -367,35 +555,22 @@ export default function NavidromePanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allSongs.length]);
 
-  const registerQueueExtender = (expectedTail: string) => {
-    let tail = expectedTail;
-    let offset = allSongs.length;
-    let count = total;
-    const seen = new Set(allSongs.map(s => s.id));
+  const registerQueueExtender = (initialTail: string) => {
+    const boundGen = ndSessionGen;
+    ndQueuedTailId = initialTail;
     useStore.getState().setQueueExtender(async () => {
+      if (boundGen !== ndSessionGen) return null;
       const st = useStore.getState();
       const last = st.queue[st.queue.length - 1];
-      if (!last || last.kind !== "navidrome" || String(last.id) !== tail) {
+      if (!last || last.kind !== "navidrome" || !ndQueuedTailId || String(last.id) !== ndQueuedTailId) {
         return null; // 队列尾部已变：上下文过期
       }
-      if (offset >= count) return null;
-      const page = await api.navidromeAllSongs(server, username, offset);
+      if (!ndSnapshot.hasMore) return null;
+      const fresh = await fetchNextNdSongsPage(server, username, boundGen, false);
       if (st.queueExtender !== useStore.getState().queueExtender) return null;
-      count = page.total;
-      offset += page.songs.length;
-      const fresh = page.songs.filter(song => !seen.has(song.id) && seen.add(song.id));
-      if (!fresh.length) return null;
-      tail = String(fresh[fresh.length - 1].id);
-      useStore.setState(st => {
-        const ndCache = { ...st.ndCache };
-        for (const s of fresh) ndCache[s.id] = {
-          title: s.title, artist: s.artist, album: s.album, cover: s.coverUrl, durationMs: s.duration * 1000,
-        };
-        const pinned = pinnedIdsOf("navidrome", st);
-        for (const song of fresh) pinned.add(song.id);
-        return { ndCache: capOnlineCache("nd", ndCache, st.ndCache, pinned) };
-      });
-      return fresh.map(s => ({ kind: "navidrome" as const, id: s.id }));
+      if (!fresh?.length) return null;
+      ndQueuedTailId = String(fresh[fresh.length - 1].id);
+      return fresh.map((s) => ({ kind: "navidrome" as const, id: s.id }));
     });
   };
 
@@ -525,7 +700,20 @@ export default function NavidromePanel() {
             {(
               [
                 ["albums", tr(`专辑 (${albums.length})`, `Albums (${albums.length})`)],
-                ["songs", tr(`歌曲 (${total || allSongs.length})`, `Songs (${total || allSongs.length})`)],
+                [
+                  "songs",
+                  (() => {
+                    const countLabel =
+                      total > allSongs.length
+                        ? hasMore && loadingMore
+                          ? `${allSongs.length}/${total}`
+                          : `${total}`
+                        : hasMore
+                          ? `${allSongs.length}+`
+                          : `${total || allSongs.length}`;
+                    return tr(`歌曲 (${countLabel})`, `Songs (${countLabel})`);
+                  })(),
+                ],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -574,13 +762,7 @@ export default function NavidromePanel() {
                         current?.kind === "navidrome" && current.qid === s.id ? "1" : undefined
                       }
                       className="group grid grid-cols-[36px_minmax(0,1fr)_160px_70px_120px] items-center gap-4 h-[56px] px-3 rounded-[13px] hover:bg-[var(--shade-hover)] transition-colors"
-                      onDoubleClick={() => {
-                        // 整表入队从该行开播（与其它列表一致）：播到最后一条时
-                        // 由 queueExtender 自动加载更多并追加，无缝继续
-                        const idx = allSongs.findIndex((x) => x.id === s.id);
-                        useStore.getState().playNdList(allSongs, idx >= 0 ? idx : 0);
-                        registerQueueExtender(String(allSongs[allSongs.length - 1].id));
-                      }}
+                      onDoubleClick={() => playSong(s, allSongs)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setMenu({ x: e.clientX, y: e.clientY, song: s });
@@ -637,12 +819,34 @@ export default function NavidromePanel() {
                     }}
                     aria-hidden
                   />
-                  {allSongs.length < total && (
+                  {hasMore && (
                     <div className="flex justify-center pt-2 pb-4">
-                      <button className="btn-secondary !py-1.5 !px-4" onClick={loadMoreSongs}>
-                        {loading ? <Loader2 size={13} className="animate-spin" /> : null}
-                        {tr(`加载更多（${allSongs.length}/${total}）`, `Load More (${allSongs.length}/${total})`)}
-                      </button>
+                      {loadingMore ? (
+                        <div className="inline-flex items-center gap-2 text-[12px] text-[var(--ink-3)] py-1.5 px-4">
+                          <Loader2 size={13} className="animate-spin" />
+                          {total > allSongs.length
+                            ? tr(
+                                `正在加载曲库（${allSongs.length}/${total}）…`,
+                                `Loading library (${allSongs.length}/${total})…`
+                              )
+                            : tr(
+                                `正在加载曲库（已加载 ${allSongs.length} 首）…`,
+                                `Loading library (${allSongs.length} loaded)…`
+                              )}
+                        </div>
+                      ) : (
+                        <button className="btn-secondary !py-1.5 !px-4" onClick={() => void loadMoreSongs()}>
+                          {total > allSongs.length
+                            ? tr(
+                                `加载更多（${allSongs.length}/${total}）`,
+                                `Load More (${allSongs.length}/${total})`
+                              )
+                            : tr(
+                                `加载更多（已加载 ${allSongs.length} 首）`,
+                                `Load More (${allSongs.length} loaded)`
+                              )}
+                        </button>
+                      )}
                     </div>
                   )}
                   {!allSongs.length && (
