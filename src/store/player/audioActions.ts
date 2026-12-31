@@ -215,8 +215,10 @@ export function createAudioActions(set: SetFn, get: GetFn): Pick<Store, AudioAct
       // lyricsFor 一并清空：留着 key 会把后续所有重试拦在
       // "if (get().lyricsFor === key) return" 上——一次网络抖动，
       // 这首歌的歌词直到切歌都出不来
-      if (myGen === lyricsRequestGen && get().lyricsFor === key)
+      if (myGen === lyricsRequestGen && get().lyricsFor === key) {
         set({ lyricsLoading: false, lyrics: null, lyricsFor: null });
+        void pushDesktopLyrics(get());
+      }
     }
   },
 

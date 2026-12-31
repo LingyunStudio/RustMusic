@@ -83,7 +83,7 @@ fn reveal_main_on_ui_thread(app: &AppHandle) {
 
 /// 托盘左键按下（Down）时提前唤醒已挂起的主窗口 WebView，把 Resume 与首两帧绘制
 /// 重叠到按下→松开的 ~60~100ms 窗口内，松手触发 show_main 时实现近似秒开；
-/// 若用户拖走取消点击（未触发 Up），8s 后自动重新挂起回收内存。
+/// 若用户拖走取消点击（未触发 Up），空闲后自动重新挂起回收内存。
 pub(crate) fn prewarm_main_webview(app: &AppHandle) {
     #[cfg(windows)]
     {
@@ -96,7 +96,7 @@ pub(crate) fn prewarm_main_webview(app: &AppHandle) {
         }
         MAIN_REVEAL_WANTED.store(false, Ordering::SeqCst);
         MAIN_PAINT_READY.store(false, Ordering::SeqCst);
-        resume_main_webview_inner(app, false, false);
+        resume_main_webview_inner(app, false, true);
         schedule_resuspend(app);
     }
     #[cfg(not(windows))]
@@ -144,8 +144,14 @@ pub(crate) fn show_main(app: &AppHandle) {
         MAIN_REVEAL_WANTED.store(true, Ordering::SeqCst);
         resume_main_webview_inner(app, false, true);
     } else {
-        // 已被 prewarm_main_webview 唤醒，正在等首两帧完成
+        // 预热可能仍在等首帧，也可能刚因后台切歌只恢复了脚本。
         MAIN_REVEAL_WANTED.store(true, Ordering::SeqCst);
+        #[cfg(windows)]
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.with_webview(|wv| unsafe {
+                let _ = wv.controller().SetIsVisible(true);
+            });
+        }
         if MAIN_PAINT_READY.load(Ordering::SeqCst)
             && MAIN_REVEAL_WANTED.swap(false, Ordering::SeqCst)
         {
@@ -188,7 +194,7 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// 因此即使桌面歌词正在显示，隐藏主窗口后仍可安全挂起主 WebView 回收内存。
 pub(crate) fn suspend_main_webview(app: &AppHandle) {
     // The compact queue is an interactive client of the main store.
-    if app.get_webview_window("compact").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+    if crate::compact::is_visible(app) {
         return;
     }
     WAKE_GEN.fetch_add(1, Ordering::SeqCst);
@@ -260,13 +266,13 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
                         if !still_suspended {
                             if let Some(win) = app_for_done.get_webview_window("main") {
                                 let _ = win.with_webview(|wv| {
+                                    // 唤醒方决定是否显示。后台切歌不能在此重新开启合成。
                                     let c = wv.controller();
                                     if let Ok(core) = c.CoreWebView2() {
                                         if let Ok(v3) = core.cast::<ICoreWebView2_3>() {
                                             let _ = v3.Resume();
                                         }
                                     }
-                                    let _ = c.SetIsVisible(true);
                                 });
                             }
                             return Ok(());
@@ -277,7 +283,7 @@ pub(crate) fn suspend_main_webview(app: &AppHandle) {
                             // 主动换出物理页让内存即刻回落；仅裁剪已冻结的 WebView2 子进程，
                             // 保留活跃的 Rust 音频/托盘宿主工作集热态以加速托盘唤醒。
                             std::thread::spawn(move || {
-                                std::thread::sleep(Duration::from_millis(800));
+                                std::thread::sleep(Duration::from_millis(300));
                                 let still_suspended = app_trim
                                     .try_state::<AppState>()
                                     .map(|st| st.webview_suspended.load(Ordering::SeqCst))
@@ -351,20 +357,7 @@ pub(crate) fn trim_if_main_hidden(app: &AppHandle) {
         suspend_main_webview(app);
     } else {
         #[cfg(windows)]
-        {
-            let app2 = app.clone();
-            std::thread::spawn(move || {
-                // 等被销毁的桌面歌词进程退出后再裁剪剩余 WebView2 工作集
-                std::thread::sleep(Duration::from_millis(500));
-                let still_suspended = app2
-                    .try_state::<AppState>()
-                    .map(|st| st.webview_suspended.load(Ordering::SeqCst))
-                    .unwrap_or(false);
-                if still_suspended {
-                    trim_webview_working_sets(false);
-                }
-            });
-        }
+        trim_small_mode(app);
     }
 }
 /// 缓存已知 WebView2 浏览器主 PID 与子进程快照（30s TTL），避免前台常规场景裁剪频繁全系统枚举进程。
@@ -381,6 +374,45 @@ fn record_browser_pid(pid: u32) {
     if pid != 0 {
         CACHED_BROWSER_PID.store(pid, Ordering::Relaxed);
     }
+}
+
+/// 小窗要持续执行脚本，用 WebView2 的低内存目标。主窗单独走 TrySuspend。
+#[cfg(windows)]
+pub(crate) fn configure_small_webview(win: &tauri::WebviewWindow) {
+    // 新建渲染进程后，旧快照仍可能全部存活，却漏掉了新进程。
+    if let Some(cache) = CACHED_WEBVIEW_PIDS.get() {
+        cache.lock().1.clear();
+    }
+    let _ = win.with_webview(|wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        };
+        use windows::core::Interface;
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(v19) = core.cast::<ICoreWebView2_19>() {
+                let _ = v19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
+        }
+    });
+}
+
+/// 小窗首次加载或弹窗销毁后，回收浏览器启动/合成用过的页，保留音频进程热态。
+#[cfg(windows)]
+pub(crate) fn trim_small_mode(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(650));
+        let suspended = app
+            .try_state::<AppState>()
+            .is_some_and(|st| st.webview_suspended.load(Ordering::SeqCst));
+        let mini = crate::window_geom::is_mini_mode()
+            && app
+                .get_webview_window("main")
+                .is_some_and(|w| w.is_visible().unwrap_or(false));
+        if (suspended || mini) && !crate::compact::is_visible(&app) {
+            trim_webview_working_sets(false);
+        }
+    });
 }
 
 #[cfg(windows)]
@@ -550,7 +582,7 @@ pub(crate) fn trim_app_memory() {
 /// 恢复主窗口 WebView。notify=true 时补发播放状态/进度并通知前端
 /// 刷新数据（挂起期间发往前端的事件都会被丢弃）。
 pub(crate) fn resume_main_webview(app: &AppHandle, notify: bool) {
-    resume_main_webview_inner(app, notify, false);
+    resume_main_webview_inner(app, notify, true);
 }
 
 fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
@@ -565,7 +597,7 @@ fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
     }
     if let Some(win) = app.get_webview_window("main") {
         #[cfg(windows)]
-        let _ = win.with_webview(|webview| {
+        let _ = win.with_webview(move |webview| {
             use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
             use windows::core::Interface as _;
             let controller = webview.controller();
@@ -581,7 +613,11 @@ fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
                     return;
                 };
                 let _ = cwv3.Resume();
-                let _ = controller.SetIsVisible(true);
+                // 后台按键和队列弹窗只依赖 JS。保持隐藏可避免合成整张主窗并触发
+                // visibilitychange 的取色、频谱动画及重复的播放状态同步。
+                if for_show {
+                    let _ = controller.SetIsVisible(true);
+                }
             }
         });
         #[cfg(not(windows))]
@@ -605,21 +641,47 @@ fn resume_main_webview_inner(app: &AppHandle, notify: bool, for_show: bool) {
         });
     }
 }
-/// 窗口仍隐藏时延迟重新挂起（短暂唤醒处理完托盘操作/换曲后回收内存）
+/// 给 JS 的队列保存 (600ms)、音量落盘 (400ms) 留出后台计时器节流余量。
+/// 取流和歌词可能更慢，等待它们完成后再给前端一次同步时间。
 pub(crate) fn schedule_resuspend(app: &AppHandle) {
+    if !cfg!(windows) {
+        return;
+    }
     let gen = RESUSPEND_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let app2 = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(8));
-        if RESUSPEND_GEN.load(Ordering::SeqCst) != gen {
+        let start = std::time::Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(1400));
+            if RESUSPEND_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let Some(st) = app2.try_state::<AppState>() else {
+                return;
+            };
+            if st.webview_suspended.load(Ordering::SeqCst) || crate::compact::is_visible(&app2) {
+                return;
+            }
+            if start.elapsed() < Duration::from_secs(8)
+                && (RESUMING.load(Ordering::SeqCst)
+                    || !st.pending_wake_events.lock().is_empty()
+                    || st.engine.has_pending_request()
+                    || st.engine.is_busy()
+                    || st.dlyrics_state.lock()["lyricsLoading"] == true)
+            {
+                continue;
+            }
+            let app = app2.clone();
+            let _ = app2.run_on_main_thread(move || {
+                if RESUSPEND_GEN.load(Ordering::SeqCst) == gen
+                    && app
+                        .get_webview_window("main")
+                        .is_some_and(|w| !w.is_visible().unwrap_or(true))
+                {
+                    suspend_main_webview(&app);
+                }
+            });
             return;
-        }
-        let hidden = app2
-            .get_webview_window("main")
-            .map(|w| !w.is_visible().unwrap_or(false))
-            .unwrap_or(false);
-        if hidden {
-            suspend_main_webview(&app2);
         }
     });
 }
@@ -644,7 +706,7 @@ pub(crate) fn emit_to_frontend(
                 .get_webview_window("main")
                 .map(|w| !w.is_visible().unwrap_or(true))
                 .unwrap_or(false);
-            if hidden && !app.get_webview_window("compact").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+            if hidden && !crate::compact::is_visible(app) {
                 schedule_resuspend(app);
             }
         }
@@ -658,7 +720,7 @@ pub(crate) fn emit_to_frontend(
     drop(queue);
     if first || suspended {
         // 包括托盘预唤醒（用户未松开按键）期间的第一条事件。
-        resume_main_webview(app, true);
+        resume_main_webview_inner(app, true, false);
         schedule_resuspend(app);
     }
 }

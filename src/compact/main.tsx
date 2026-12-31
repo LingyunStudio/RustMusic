@@ -16,7 +16,7 @@ import { api } from "../api";
 import CoverImg from "../components/CoverImg";
 import LocateCurrentPill from "../components/LocateCurrentPill";
 import { useLocatePill } from "../hooks/useLocatePill";
-import { useVirtualWindow, virtualRows } from "../hooks/useVirtualWindow";
+import { useVirtualWindow } from "../hooks/useVirtualWindow";
 import { initI18n, useI18n } from "../i18n";
 import { applyPalette, loadPalette } from "../skins/palette";
 import type { CompactState } from "../store/compact";
@@ -131,24 +131,37 @@ function Queue({ data }: { data: CompactState }) {
   const uiTheme = loadUiTheme();
   const isSheep = uiTheme === "sheep";
   const rows = data.rows ?? [];
+  const count = data.count ?? 0;
+  const offset = data.offset ?? 0;
   const upNextCount = data.upNextCount ?? 0;
-  const win = useVirtualWindow(rows.length, ROW_H);
+  const win = useVirtualWindow(count, ROW_H, 3);
   const { scrollToIndex } = win;
   const followRef = useRef(true);
 
   useLayoutEffect(() => {
     followRef.current = true;
-    if (data.index >= 0 && rows.length > 0) scrollToIndex(data.index);
+    if (data.index >= 0 && count > 0) scrollToIndex(data.index);
   }, [scrollToIndex, data.revision]);
 
   useEffect(() => {
     if (followRef.current && data.index >= 0) scrollToIndex(data.index);
   }, [scrollToIndex, data.index]);
 
+  // 在滚到缓存边缘前预取。跨页跳转期间仍保持整个队列的滚动高度和绝对行号。
+  const first = Math.max(offset, win.start);
+  const end = Math.max(first, Math.min(offset + rows.length, win.end));
+  useEffect(() => {
+    if (win.start >= win.end) return;
+    if ((offset > 0 && win.start < offset + 6) ||
+        (offset + rows.length < count && win.end > offset + rows.length - 6)) {
+      void control("compact_page_" + data.revision, Math.floor((win.start + win.end) / 2));
+    }
+  }, [win.start, win.end, offset, rows.length, count, data.revision]);
+
   const pill = useLocatePill({
     containerRef: win.containerRef,
     rowHeight: ROW_H,
-    currentIndex: rows.length > 0 ? data.index : -1,
+    currentIndex: count > 0 ? data.index : -1,
   });
 
   const handleLocate = () => {
@@ -157,7 +170,7 @@ function Queue({ data }: { data: CompactState }) {
     pill.locate();
   };
 
-  const upcomingCount = data.index >= 0 ? Math.max(0, rows.length - 1 - data.index) : 0;
+  const upcomingCount = data.index >= 0 ? Math.max(0, count - 1 - data.index) : 0;
 
   return (
     <section className="compact-queue">
@@ -167,7 +180,7 @@ function Queue({ data }: { data: CompactState }) {
           <strong className={`compact-title ${isSheep ? "sheep-serif tracking-wider" : ""}`}>
             {isSheep ? tr("候播雅列", "Play Queue") : tr("播放队列", "Play Queue")}
           </strong>
-          <span className="compact-count">{tr(`${rows.length} 首`, `${rows.length}`)}</span>
+          <span className="compact-count">{tr(`${count} 首`, `${count}`)}</span>
         </div>
         <div className="compact-actions">
           <button
@@ -193,10 +206,12 @@ function Queue({ data }: { data: CompactState }) {
             followRef.current = false;
           }}
         >
-          {!rows.length && (
+          {!count && (
             <p className="compact-empty">{tr("队列是空的", "Queue is empty")}</p>
           )}
-          {virtualRows(rows, win, -1, (row, i) => {
+          <div aria-hidden style={{ height: first * ROW_H }} />
+          {rows.slice(first - offset, end - offset).map((row, j) => {
+            const i = first + j;
             const active = i === data.index;
             const pause = active && data.playing;
             const isUpNext =
@@ -266,6 +281,7 @@ function Queue({ data }: { data: CompactState }) {
               </div>
             );
           })}
+          <div aria-hidden style={{ height: (count - end) * ROW_H }} />
         </div>
 
         <LocateCurrentPill
@@ -285,7 +301,7 @@ function Queue({ data }: { data: CompactState }) {
         />
       </div>
 
-      {rows.length > 0 && (
+      {count > 0 && (
         <footer className="compact-footer">
           <span>
             {upNextCount > 0
@@ -299,7 +315,7 @@ function Queue({ data }: { data: CompactState }) {
           </span>
           {data.index >= 0 && (
             <span className="tabular-nums">
-              {data.index + 1} / {rows.length}
+              {data.index + 1} / {count}
             </span>
           )}
         </footer>

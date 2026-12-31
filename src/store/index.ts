@@ -1,5 +1,7 @@
 //! 全局状态入口：按领域组合各 slice 并统一暴露公共工具（视图层不再穿透引用内部文件）。
-import { create } from "zustand";
+import { useSyncExternalStore } from "react";
+import { createStore } from "zustand";
+import { visibleSubscription } from "./visibleStore";
 import type { Store } from "./contract";
 import { createLibrarySlice } from "./librarySlice";
 import { createOnlineSlice } from "./online";
@@ -22,7 +24,7 @@ export {
 export { capOnlineCache, pinnedIdsOf } from "./onlineCache";
 export { scheduleMemoryTrim } from "./util";
 
-export const useStore = create<Store>()((...a) => ({
+const store = createStore<Store>()((...a) => ({
   ...createUiSlice(...a),
   ...createLibrarySlice(...a),
   ...createPlaylistSlice(...a),
@@ -30,3 +32,11 @@ export const useStore = create<Store>()((...a) => ({
   ...createOnlineSlice(...a),
   ...createSettingsSlice(...a),
 }));
+
+const subscribeView = visibleSubscription(store, document);
+export const useStore = Object.assign(
+  function useStore<T>(selector: (s: Store) => T) {
+    return useSyncExternalStore(subscribeView, () => selector(store.getState()));
+  },
+  store,
+);

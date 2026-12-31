@@ -183,7 +183,8 @@ fn main() {
                     // 获得焦点时若仍挂起（外部 ShowWindow 等绕过托盘的显示路径），恢复 WebView 并补发状态
                     tauri::WindowEvent::Focused(focused) => {
                         window_geom::sync_main_window_corners(window, true);
-                        if *focused {
+                        // 隐藏时 WebView2 也可能回送一次焦点事件，不能因此解挂托盘主窗。
+                        if *focused && window.is_visible().unwrap_or(false) {
                             let app = window.app_handle();
                             let suspended = app
                                 .state::<AppState>()

@@ -46,6 +46,7 @@ export async function pushDesktopLyrics(
   s: Pick<
     Store,
     | "lyrics"
+    | "lyricsLoading"
     | "pos"
     | "dur"
     | "playing"
@@ -70,13 +71,13 @@ export async function pushDesktopLyrics(
     const subScale = s.dlyricsSubScale ?? loadDesktopLyricsSubScale();
     const linesChanged = lines !== lastPushedLines;
     const showTrans = s.lyricsShowTrans !== false;
-    const metaKey = `${showTrans}|${s.playing ? 'playing' : s.pos}|${synced ? 1 : 0}|${title}|${artist}|${lyricOffsetMs}|${colors.sung}|${colors.unsung}|${colors.next}|${subScale}`;
+    const metaKey = `${s.lyricsLoading}|${showTrans}|${s.playing ? 'playing' : s.pos}|${synced ? 1 : 0}|${title}|${artist}|${lyricOffsetMs}|${colors.sung}|${colors.unsung}|${colors.next}|${subScale}`;
     if (!linesChanged && metaKey === lastMetaKey) return;
     lastPushedLines = lines;
     lastMetaKey = metaKey;
     await api.dlyricsSetState({
       ...(linesChanged ? { lines } : {}),
-      synced, showTrans,
+      synced, showTrans, lyricsLoading: s.lyricsLoading,
       pos: s.pos, playing: s.playing, dur: s.dur, speed: s.speed,
       lyricOffsetMs,
       title,
@@ -100,7 +101,7 @@ export function resetDesktopLyricsFrame() {
 /** 场景切换内存回收（防抖 + 20s 前台冷却）：从高内存场景切回轻场景后延迟触发一次
  *  工作集裁剪，配合后端缓存 PID 列表避免频繁切换视图造成缺页与进程枚举开销 */
 let trimTimer: ReturnType<typeof setTimeout> | null = null;
-let lastTrimIssuedAt = 0;
+let lastTrimIssuedAt = -Infinity;
 export function scheduleMemoryTrim(delayMs = 1400) {
   if (trimTimer) clearTimeout(trimTimer);
   trimTimer = setTimeout(() => {

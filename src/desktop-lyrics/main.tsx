@@ -222,10 +222,10 @@ function DesktopLyrics() {
       }
       unbinds.push(unPush);
 
-      // 4. 窗口隐藏（非 Windows）时立即清空播放态停掉 rAF，避免后台空转
+      // 4. 隐藏时停止 rAF 并释放逐字歌词。重开由 Rust 推送完整快照。
       const unClosed = await listen("dlyrics://closed", () => {
         playingRef.current = false;
-        setData((prev) => ({ ...prev, playing: false }));
+        setData((prev) => ({ ...prev, playing: false, lines: null }));
       });
       if (disposed) {
         unClosed();

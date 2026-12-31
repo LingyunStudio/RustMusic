@@ -12,15 +12,16 @@ use crate::AppState;
 /// 主窗口挂起时：
 /// - `play` / `pause` / `toggle` / `stop` 且引擎已有当前曲目 → 直接在 Rust 引擎执行，零唤醒主 WebView；
 /// - `dlyrics_toggle` → 直接在 Rust 侧开关/解锁桌面歌词，零唤醒主 WebView；
-/// - `prev` / `next` 等依赖前端队列编排的操作 → 短暂唤醒主 WebView 转发，8s 后自动重新挂起。
+/// - `prev` / `next` 等依赖前端队列编排的操作 → 只恢复脚本处理，空闲后重新挂起。
 pub(crate) fn dispatch(app: &AppHandle, action: &str, value: Option<f64>) {
     match action {
         "compact_volume" | "compact_queue" => {
             crate::compact::show(app.clone(), action == "compact_queue");
             return;
         }
-        "compact_init" => return crate::compact::notify(app),
+        "compact_init" => return crate::compact::ready(app),
         "compact_dismiss" => return crate::compact::dismiss(app),
+        "compact_sync" if !crate::compact::is_visible(app) => return,
         _ => {}
     }
     if action == "show" {
@@ -70,7 +71,7 @@ pub(crate) fn dispatch(app: &AppHandle, action: &str, value: Option<f64>) {
                     "stop" => eng.stop(),
                     _ => {}
                 }
-                if app2.get_webview_window("desktop-lyrics").is_some() {
+                if crate::desktop_lyrics::is_open(&app2) {
                     let playing = !eng.user_paused.load(Ordering::Relaxed) && eng.is_active();
                     let _ = app2.emit_to(
                         "desktop-lyrics",

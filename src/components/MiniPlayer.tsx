@@ -228,6 +228,7 @@ export default function MiniPlayer() {
           ) : (
             <CoverImg
               src={current?.cover}
+              small
               seed={current?.title ?? ""}
               className="w-full h-full object-cover"
               iconSize={layout.coverPlaceholderIcon}

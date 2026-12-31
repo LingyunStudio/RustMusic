@@ -151,7 +151,6 @@ body,
 .dl-line-track {
   position: relative;
   width: max-content;
-  will-change: transform;
 }
 
 .dl-line-text {
@@ -175,6 +174,10 @@ body,
   width: max-content;
   line-height: 1.22;
   white-space: nowrap;
+}
+
+.is-scrolling > .dl-line-track,
+.is-scrolling > .dl-sub-track {
   will-change: transform;
 }
 

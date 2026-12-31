@@ -72,6 +72,39 @@ test("播放列表区分暂停和跳转，切换后拒绝旧列表点击及越�
   assert.deepEqual(calls, ["toggle", "jump:1", "remove:1", "next"]);
 });
 
+test("长队列只传当前页，翻页和点击使用绝对下标，关闭或换队后丢弃旧请求", () => {
+  const { control, events, update, calls, close } = fixture();
+  const tracks = Array.from({ length: 10000 }, (_, id) => ({ id, title: String(id), artist: "A" }));
+  const queue = tracks.map(({ id }) => ({ kind: "track", id }));
+  update({ tracks, queue, qIndex: 5000 });
+  control("compact_sync", 1);
+  const { count, offset, rows, revision } = events.at(-1)[2];
+  assert.equal(count, queue.length);
+  assert.equal(rows.length, 64);
+  assert.equal(rows[5000 - offset].title, "5000");
+  const page = "compact_page_" + revision;
+  control(page, 9999);
+  assert.equal(events.at(-1)[2].offset, 9936);
+  assert.equal(events.at(-1)[2].rows.at(-1).title, "9999");
+  control("compact_play_" + revision, 9999);
+  assert.deepEqual(calls, ["jump:9999"]);
+  update({ tracks: tracks.slice() });
+  assert.equal(events.at(-1)[2].offset, 9936);
+  control(page, 0);
+  assert.equal(events.at(-1)[2].offset, 0);
+  control(page, 10000);
+  control(page, -1);
+  assert.equal(events.length, 4);
+  update({ queue: queue.slice(0, 200), qIndex: 120 });
+  const replacement = events.at(-1)[2];
+  control(page, 0);
+  close();
+  control("compact_page_" + replacement.revision, 0);
+  assert.equal(events.length, 5);
+  assert.equal(replacement.count, 200);
+  assert.equal(replacement.rows[120 - replacement.offset].title, "120");
+});
+
 test("音量窗不复制播放队列，音量被限制在 0–100%，滚轮步长 5%", () => {
   const { control, events, state } = fixture();
   control("compact_sync", 0);

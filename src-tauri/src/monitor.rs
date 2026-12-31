@@ -221,6 +221,7 @@ pub(crate) fn monitor(app: AppHandle) {
                         };
                         // 更新 Rust 托管的桌面歌词状态并直推 desktop-lyrics 窗口
                         let st = app.state::<AppState>();
+                        let visible = crate::desktop_lyrics::is_open(&app);
                         let merged = {
                             let mut guard = st.dlyrics_state.lock();
                             if !guard.is_object() {
@@ -252,9 +253,9 @@ pub(crate) fn monitor(app: AppHandle) {
                             }
                             #[cfg(windows)]
                             crate::taskbar_lyric::ingest(&guard);
-                            guard.clone()
+                            visible.then(|| guard.clone())
                         };
-                        if app.get_webview_window("desktop-lyrics").is_some() {
+                        if let Some(merged) = merged {
                             let _ = app.emit_to("desktop-lyrics", "dlyrics://state", merged);
                         }
                     }

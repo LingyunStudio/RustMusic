@@ -211,7 +211,13 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
                 }
             }
             w.show().map_err(|e| e.to_string())?;
-            let _ = w.emit("dlyrics://state", get_state(&app.state::<AppState>()));
+            let _ = app.emit_to(
+                "desktop-lyrics",
+                "dlyrics://state",
+                get_state(&app.state::<AppState>()),
+            );
+            #[cfg(windows)]
+            crate::webview_suspend::trim_small_mode(&app);
             let want_top = {
                 let st = app.state::<AppState>();
                 let conn = st.db.lock();
@@ -399,11 +405,15 @@ pub(crate) async fn open(app: AppHandle) -> Result<(), String> {
         )
     })?;
 
+    #[cfg(windows)]
+    crate::webview_suspend::configure_small_webview(&win);
     if let Some((px, py)) = physical_pos {
         let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
         let _ = win.set_size(tauri::LogicalSize::new(ww, hh + CTRL_STRIP));
     }
     win.show().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    crate::webview_suspend::trim_small_mode(&app);
     if sanitized_oversized {
         persist_dlyrics_geom_async(&app);
     }
@@ -475,21 +485,19 @@ pub(crate) fn is_open(app: &AppHandle) -> bool {
 }
 
 pub(crate) fn set_state(app: &AppHandle, state: &AppState, payload: serde_json::Value) {
-    let merged = {
+    // 桌面歌词重开时会取完整快照。播放/配色等增量更新无需重复复制或发送逐字歌词。
+    let update = is_open(app).then(|| payload.clone());
+    {
         let mut guard = state.dlyrics_state.lock();
         #[cfg(windows)]
         crate::taskbar_lyric::ingest(&payload);
-        if let (Some(dst), Some(src)) = (guard.as_object_mut(), payload.as_object()) {
-            for (k, v) in src {
-                dst.insert(k.clone(), v.clone());
-            }
-        } else {
-            *guard = payload;
+        match (guard.as_object_mut(), payload) {
+            (Some(dst), serde_json::Value::Object(src)) => dst.extend(src),
+            (_, payload) => *guard = payload,
         }
-        guard.clone()
-    };
-    if app.get_webview_window("desktop-lyrics").is_some() {
-        let _ = app.emit_to("desktop-lyrics", "dlyrics://state", merged);
+    }
+    if let Some(update) = update {
+        let _ = app.emit_to("desktop-lyrics", "dlyrics://state", update);
     }
 }
 

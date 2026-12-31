@@ -3,11 +3,34 @@ import { touchEntries, trimPlaylistEntries } from "../src/store/playlistCache.ts
 import assert from "node:assert/strict";
 import test from "node:test";
 import { virtualRows } from "../src/hooks/useVirtualWindow.ts";
+import { visibleSubscription } from "../src/store/visibleStore.ts";
+import { createStore } from "zustand";
 import {
   clearRemoteCoverCache,
   fetchRemoteCover,
   getCachedRemoteCover,
 } from "../src/utils/coverCache.ts";
+
+test("隐藏时播放和弹窗订阅照常工作，主界面恢复只读取最后一次变更", () => {
+  const page = new EventTarget();
+  const store = createStore(() => ({ index: 0 }));
+  const subscribe = visibleSubscription(store, page);
+  const rendered = [], played = [];
+  const stop = subscribe(() => rendered.push(store.getState().index));
+  store.subscribe(s => played.push(s.index));
+  store.setState({ index: 1 });
+  page.hidden = true;
+  page.dispatchEvent(new Event("visibilitychange"));
+  store.setState({ index: 2 });
+  store.setState({ index: 3 });
+  assert.deepEqual(played, [1, 2, 3]);
+  assert.deepEqual(rendered, [1]);
+  page.hidden = false;
+  page.dispatchEvent(new Event("visibilitychange"));
+  stop();
+  store.setState({ index: 4 });
+  assert.deepEqual(rendered, [1, 3]);
+});
 
 test("200 首歌单跨屏拖拽只多挂一行，占位和总高度不变", () => {
   const rows = Array.from({ length: 200 }, (_, i) => i);

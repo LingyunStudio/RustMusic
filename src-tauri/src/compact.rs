@@ -1,12 +1,19 @@
 //! One lazily created flyout for the mini player and both lyric surfaces.
 //! Keep all positioning in physical pixels, including negative monitor origins.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
 };
 
 static QUEUE: AtomicBool = AtomicBool::new(false);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 static OPEN: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+pub fn is_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("compact")
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+}
 
 fn anchor(
     (x, y): (i32, i32),
@@ -28,6 +35,7 @@ fn anchor(
 }
 
 pub fn show(app: AppHandle, queue: bool) {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
     // WebView2 creation must run outside the caller's window procedure.
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = OPEN.lock();
@@ -94,6 +102,8 @@ fn open(app: &AppHandle, queue: bool) -> tauri::Result<()> {
         );
         let win = builder.build()?;
         #[cfg(windows)]
+        crate::webview_suspend::configure_small_webview(&win);
+        #[cfg(windows)]
         if let Ok(hwnd) = win.hwnd() {
             use windows::Win32::Foundation::HWND;
             use windows::Win32::Graphics::Dwm::{
@@ -121,7 +131,18 @@ fn open(app: &AppHandle, queue: bool) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn notify(app: &AppHandle) {
+// 首次加载时 JS 可能在 show() 之前就绪。与创建串行，避免错过首次同步。
+pub fn ready(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = OPEN.lock();
+        if is_visible(&app) {
+            notify(&app);
+        }
+    });
+}
+
+fn notify(app: &AppHandle) {
     let _ = app.emit_to("compact", "compact://show", QUEUE.load(Ordering::Acquire));
 }
 
@@ -129,16 +150,45 @@ pub fn dismiss(app: &AppHandle) {
     let Some(window) = app.get_webview_window("compact") else {
         return;
     };
-    if window.is_visible().unwrap_or(false) {
-        let _ = window.hide();
-        let _ = app.emit("compact://closed", ());
-        if !app
-            .get_webview_window("main")
-            .is_some_and(|w| w.is_visible().unwrap_or(false))
-        {
-            crate::webview_suspend::schedule_resuspend(app);
-        }
+    if !window.is_visible().unwrap_or(false) || window.hide().is_err() {
+        return;
     }
+    // 主窗可能还在从挂起恢复，丢弃尚未交给 JS 的订阅请求，保留已点的播放操作。
+    if let Some(st) = app.try_state::<crate::AppState>() {
+        st.pending_wake_events.lock().retain(|(event, payload)| {
+            event != "media://control" || payload["action"] != "compact_sync"
+        });
+    }
+    let _ = app.emit("compact://closed", ());
+    if !app
+        .get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+    {
+        crate::webview_suspend::schedule_resuspend(app);
+    }
+
+    // 短时间内重开或在音量与队列之间切换时复用，否则释放整个渲染器。
+    // destroy 异步投递，等 Tauri 移除旧标签再允许 open 复用同名窗口。
+    let gen = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        let guard = OPEN.lock();
+        if GENERATION.load(Ordering::SeqCst) != gen || window.is_visible().unwrap_or(true) {
+            return;
+        }
+        if window.destroy().is_ok() {
+            for _ in 0..50 {
+                if app.get_webview_window("compact").is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        drop(guard);
+        #[cfg(windows)]
+        crate::webview_suspend::trim_small_mode(&app);
+    });
 }
 
 #[cfg(test)]

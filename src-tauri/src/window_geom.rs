@@ -23,6 +23,12 @@ static MAIN_GEOM_TX: Mutex<Option<Sender<()>>> = Mutex::new(None);
 /// 当前主窗口是否处于迷你小窗模式：用于在 Move/Resize/Close/Quit 时分流写入
 /// `mini_prev_size` / `mini_prev_pos` 还是 `main_win_geom`，防止互污染。
 static MINI_MODE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+pub(crate) fn is_mini_mode() -> bool {
+    MINI_MODE.load(Ordering::SeqCst)
+}
+
 /// 程序主动切换模式（进入/退出迷你模式）期间的防抖抑制截止时间戳（UTC 毫秒），
 /// 防止切换动画/异步 WM_SIZE 过渡尺寸误覆盖记忆。
 static TRANSITION_SUPPRESS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
