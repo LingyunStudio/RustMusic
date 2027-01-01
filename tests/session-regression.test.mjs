@@ -15,12 +15,12 @@ globalThis.bridge = new Proxy({}, {
 const hooks = registerHooks({
   resolve(name, context, next) {
     const mock = {
-      "../../api": "export const api = globalThis.bridge",
+      "../../api": "export const currentPlayRequestId = () => 100; export const api = globalThis.bridge",
       "../api": "export const api = globalThis.updateBridge",
       "./util": "export function pushDesktopLyrics() {} export function jsonEq() {}",
       "../utils/libraryFolders": "export function normalizeDirPath() {}",
       "../store": "export const useStore = {}",
-      "../../i18n": "export const tr = zh => zh",
+      "../../i18n": "export const tr = zh => zh; export const formatQualityLabel = x => x",
       "../i18n": "export const tr = zh => zh",
       "../util": "export function pushDesktopLyrics() {}",
     }[name];
@@ -36,6 +36,7 @@ const { useUpdateStore } = await import("../src/store/updateDialog.ts");
 const session = await import("../src/store/playSession.ts");
 const { createLibrarySlice } = await import("../src/store/librarySlice.ts");
 const { createSearchActions } = await import("../src/store/online/searchActions.ts");
+const { createDownloadActions } = await import("../src/store/online/downloadActions.ts");
 hooks.deregister();
 
 const tracks = [1, 2, 3, 4].map(id => ({ id, title: "T" + id, duration: id * 60 }));
@@ -249,4 +250,121 @@ test("网易云新搜索在发出请求时立即重置 neteaseReqCount 为 0", a
   } finally {
     bridgeOverride = null;
   }
+});
+
+test("冷启动加载失败允许在原位置重试", async () => {
+  const { get, set } = cold([queue[0]], { kind: "track", id: 1 });
+  try {
+    bridgeOverride = key => { if (key === "playTrack") throw Error("offline"); };
+    get().togglePlay();
+    await tick();
+  } finally { bridgeOverride = null; }
+  get().togglePlay();
+  await tick();
+  applyPlayState(set, get, { kind: "track", id: 1, seq: 1, playing: true, durationMs: 60000 });
+  assert.deepEqual(calls.filter(([k]) => k === "playTrack"), [["playTrack", 1], ["playTrack", 1]]);
+  assert.deepEqual(calls.at(-1), ["seek", 45000]);
+});
+
+test("加载首曲时清空队列，迟到的开播事件不得复活已清空的曲目", () => {
+  const { get, set } = fixture({ qIndex: 0 });
+  get().playQueueIndex(0);
+  get().clearQueue();
+  applyPlayState(set, get, { kind: "track", id: 1, seq: 1, playing: true });
+  assert.equal(get().queue.length, 0);
+  assert.equal(get().playing, false);
+  assert.equal(get().current, null);
+  assert.deepEqual(calls.at(-1), ["stop", false]);
+});
+
+test("换曲未完成时清空队列保留已开播的歌曲", () => {
+  const { get, set } = fixture({ current: { kind: "track", id: 2 }, playing: true, qIndex: 2 });
+  get().playQueueIndex(2);
+  get().clearQueue();
+  applyPlayState(set, get, { kind: "track", id: 3, seq: 2, playing: true });
+  assert.deepEqual(get().queue, [queue[1]]);
+  assert.equal(get().current.id, 2);
+  assert.deepEqual(calls.at(-1), ["stop", true]);
+});
+
+test("替换整个列表后，清空仍保留之前在播的曲目", () => {
+  const { get } = fixture({ current: { kind: "track", id: 2 }, playing: true, qIndex: 1 });
+  get().playTracks([tracks[2]], 0);
+  get().clearQueue();
+  assert.deepEqual(get().queue, [queue[1]]);
+});
+
+test("同曲重试后只接受新请求的开播事件", () => {
+  const { get, set } = fixture({ qIndex: 0 });
+  get().playQueueIndex(0);
+  const track = { kind: "track", id: 1, playing: true, seq: 1, durationMs: 60000 };
+  applyPlayState(set, get, { ...track, requestId: 99 });
+  assert.equal(get().playing, false);
+  applyPlayState(set, get, { ...track, requestId: 100 });
+  assert.equal(get().playing, true);
+  assert.equal(get().loadingTrack, null);
+});
+
+test("自定义链接解析为 B 站歌曲时仍能确认开播", () => {
+  const { get, set } = fixture({ queue: [{ kind: "url", id: 5 }], qIndex: 0 });
+  get().playQueueIndex(0);
+  applyPlayState(set, get, { kind: "bilibili", qid: "BV1-2", seq: 1, playing: true });
+  assert.equal(get().current.kind, "bilibili");
+  assert.equal(get().playingSourceId, 5);
+  assert.equal(get().loadingTrack, null);
+});
+
+test("空队列播放跳过缺失文件", () => {
+  const { get } = fixture({ queue: [], tracks: [{...tracks[0], missing: true}, tracks[1]] });
+  get().togglePlay();
+  assert.deepEqual(calls[0], ["playTrack", 2]);
+});
+
+test("大队列和随机顺序可恢复，配额不足回退到当前曲目附近", () => {
+  const list = Array.from({ length: 3000 }, (_, i) => queue[i % queue.length]);
+  const shuffleOrder = list.map((_, i) => list.length - i - 1);
+  const { get } = fixture({ queue: list, qIndex: 1500, shuffle: true, shuffleOrder,
+    qqCache: {}, kugouCache: {}, biliCache: {}, ndCache: {} });
+  const data = new Map();
+  globalThis.localStorage = { getItem: k => data.get(k), setItem: (k,v) => data.set(k,v) };
+  try {
+    session.persistPlaySession(get());
+    const restored = fixture();
+    restoreColdPlaySession(restored.set, restored.get, tracks, []);
+    assert.equal(restored.get().queue.length, 3000);
+    assert.deepEqual(restored.get().shuffleOrder, shuffleOrder);
+    globalThis.localStorage.setItem = (k, v) => {
+      if (JSON.parse(v).queue?.length > 1500) throw Error("quota");
+      data.set(k, v);
+    };
+    session.persistPlaySession({ ...get(), queue: list.slice() });
+    const saved = session.readPlaySession();
+    assert.equal(saved.queue.length, 1500);
+    assert.deepEqual(saved.queue[saved.qIndex], list[1500]);
+  } finally { delete globalThis.localStorage; }
+});
+
+test("批量任务准备阶段互斥，取消批量不影响单曲", async () => {
+  const { get, set } = fixture({ refreshTracks() {}, refreshFolders() {} });
+  const actions = createDownloadActions(set, get);
+  let finish;
+  const row = id => ({ id, kind: "netease", name: "N" + id });
+  bridgeOverride = (k, arg) => {
+    if (k === "preparePlaylistDownloadDir") return { subDir: "test" };
+    if (k === "downloadOnline" && arg.id === "1") return new Promise(r => { finish = r; });
+  };
+  try {
+    const first = actions.downloadOnline(row(1), { quiet: true });
+    const batch = actions.downloadPlaylistBatch("mix", [row(2)]);
+    await actions.downloadPlaylistBatch("mix", [row(3)]);
+    const single = actions.downloadOnline(row(4), { quiet: true });
+    actions.cancelBatchDownload();
+    finish();
+    await Promise.all([first, batch]);
+    assert.equal(await single, true);
+    await tick();
+    assert.equal(calls.filter(c => c[0] === "preparePlaylistDownloadDir").length, 1);
+    assert.deepEqual(calls.filter(c => c[0] === "downloadOnline").map(c => c[1].id), ["1", "4"]);
+    assert.deepEqual(calls.at(-1), ["setDownloadQueueBusy", false]);
+  } finally { bridgeOverride = null; }
 });

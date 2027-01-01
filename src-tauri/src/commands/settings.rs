@@ -74,7 +74,7 @@ pub async fn set_play_quality(
         _ => return Err(crate::i18n::pick("无效的音源", "Invalid audio source").into()),
     };
     let conn = state.db.lock();
-    db::set_setting(&conn, &key, &quality);
+    db::save_setting(&conn, &key, &quality)?;
     Ok(())
 }
 
@@ -88,7 +88,7 @@ pub async fn set_close_action(state: State<'_, AppState>, action: String) -> Res
         .close_to_tray
         .store(action != "exit", std::sync::atomic::Ordering::Relaxed);
     let conn = state.db.lock();
-    db::set_setting(&conn, "close_action", &action);
+    db::save_setting(&conn, "close_action", &action)?;
     Ok(())
 }
 #[tauri::command]
@@ -139,7 +139,9 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<SettingsPayload,
         .unwrap_or_else(|| "auto".to_string());
     let proxy_cfg = crate::net::get_proxy_config();
     let proxy_url = if proxy_cfg.url.is_empty() {
-        db::get_setting(&conn, "proxy_url").unwrap_or_default()
+        db::get_setting(&conn, "proxy_url")
+            .filter(|s| s != "keyring:proxy")
+            .unwrap_or_default()
     } else {
         proxy_cfg.url
     };
@@ -178,7 +180,7 @@ pub async fn set_language(
     let normalized = crate::i18n::normalize_pref(&lang).to_string();
     {
         let conn = state.db.lock();
-        db::set_setting(&conn, "language", &normalized);
+        db::save_setting(&conn, "language", &normalized)?;
     }
     if let Some(hint) = system_hint.as_deref() {
         crate::i18n::set_system_hint(Some(hint));
@@ -213,7 +215,7 @@ pub async fn sync_system_lang(app: tauri::AppHandle, hint: String) -> Result<(),
 #[tauri::command]
 pub async fn set_auto_update(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     let conn = state.db.lock();
-    db::set_setting(&conn, "auto_update", if enabled { "true" } else { "false" });
+    db::save_setting(&conn, "auto_update", if enabled { "true" } else { "false" })?;
     Ok(())
 }
 
@@ -224,12 +226,7 @@ pub async fn set_proxy_config(
     mode: String,
     url: String,
 ) -> Result<serde_json::Value, String> {
-    let applied = crate::net::set_proxy_config(&mode, &url)?;
-    {
-        let conn = state.db.lock();
-        db::set_setting(&conn, "proxy_mode", applied.mode.as_str());
-        db::set_setting(&conn, "proxy_url", &applied.url);
-    }
+    let applied = crate::net::set_proxy_config(&state, &mode, &url)?;
     Ok(json!({
         "mode": applied.mode.as_str(),
         "url": applied.url,
@@ -283,7 +280,7 @@ fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
 }
 
 /// 判断 child 是否位于 parent 内部（防止将缓存目录迁入旧缓存子目录造成递归嵌套）
-fn is_subpath(child: &std::path::Path, parent: &std::path::Path) -> bool {
+pub(super) fn is_subpath(child: &std::path::Path, parent: &std::path::Path) -> bool {
     let cc = comparable_path(child);
     let cp = comparable_path(parent);
     #[cfg(windows)]
@@ -299,30 +296,23 @@ fn is_subpath(child: &std::path::Path, parent: &std::path::Path) -> bool {
     }
 }
 
-/// 跨盘符/跨文件系统安全迁移单个文件：
-/// 1. 优先 std::fs::rename（同盘符零拷贝原子移动）；
-/// 2. 跨盘符回退 copy → 临时文件 → rename 原子落盘，再尽力删除源文件；
-/// 3. Windows 下若源文件正被音频引擎占用无法删除，已安全拷贝到新目录，返回 `Ok(false)` 表示源文件留待后续清理。
+/// No-clobber even across volumes: try a hard link first, otherwise copy
+/// to a unique file on the target volume and publish only when complete.
 fn move_file_safe(src: &std::path::Path, dst: &std::path::Path) -> Result<bool, String> {
-    if dst.exists() {
-        // 目标已有同名缓存文件：以目标为准，尽力移除旧文件
-        let _ = std::fs::remove_file(src);
-        return Ok(true);
+    if dst.try_exists().map_err(|e| e.to_string())? {
+        return Ok(false);
     }
-    if std::fs::rename(src, dst).is_ok() {
-        return Ok(true);
-    }
-    let tmp = dst.with_extension("rm_migrating");
-    std::fs::copy(src, &tmp).map_err(|e| e.to_string())?;
-    if let Err(e) = std::fs::rename(&tmp, dst) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
-    }
-    // 尽量保留原有修改时间（LRU 清理依据）
-    if let Ok(meta) = std::fs::metadata(src) {
-        if let Ok(mtime) = meta.modified() {
-            let _ = filetime::set_file_mtime(dst, filetime::FileTime::from_system_time(mtime));
+    if std::fs::hard_link(src, dst).is_err() {
+        let mut input = std::fs::File::open(src).map_err(|e| e.to_string())?;
+        let mut tmp =
+            tempfile::NamedTempFile::new_in(dst.parent().ok_or("Missing cache directory")?)
+                .map_err(|e| e.to_string())?;
+        std::io::copy(&mut input, &mut tmp).map_err(|e| e.to_string())?;
+        tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+        if let Ok(mtime) = input.metadata().and_then(|m| m.modified()) {
+            let _ = tmp.as_file().set_modified(mtime);
         }
+        tmp.persist_noclobber(dst).map_err(|e| e.to_string())?;
     }
     let removed = std::fs::remove_file(src).is_ok();
     Ok(removed)
@@ -344,29 +334,19 @@ fn migrate_cache_subdir(
     }
     let mut moved = 0u32;
     let mut skipped = 0u32;
-    let rd = match std::fs::read_dir(old_dir) {
-        Ok(r) => r,
-        Err(_) => return Ok((0, 0)),
-    };
-    for entry in rd.flatten() {
+    let covers = old_dir.ends_with("cover-cache");
+    for entry in crate::cache_dir::entries(old_dir, |n| {
+        if covers {
+            crate::cache_dir::cover_name(n)
+        } else {
+            crate::cache_dir::audio_name(n, false)
+        }
+    }) {
         let src = entry.path();
-        if !src.is_file() {
-            continue;
-        }
-        let ext = src.extension().and_then(|x| x.to_str()).unwrap_or("");
-        if ext == "part" || ext == "rm_migrating" {
-            skipped += 1;
-            continue;
-        }
         let dst = new_dir.join(entry.file_name());
         match move_file_safe(&src, &dst) {
             Ok(true) => moved += 1,
-            Ok(false) => {
-                // 已安全复制到新目录，仅旧文件被系统占用未删掉
-                moved += 1;
-                skipped += 1;
-            }
-            Err(_) => skipped += 1,
+            Ok(false) | Err(_) => skipped += 1,
         }
     }
     Ok((moved, skipped))
@@ -380,9 +360,11 @@ pub async fn get_cache_dir(state: State<'_, AppState>) -> Result<serde_json::Val
         db::get_setting(&conn, "cache_dir").filter(|s| !s.trim().is_empty())
     };
     let is_custom = custom.is_some();
-    let current = custom
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| default_dir.clone());
+    let current = state
+        .cache_root()
+        .parent()
+        .unwrap_or(&default_dir)
+        .to_owned();
     Ok(json!({
         "dir": current.to_string_lossy(),
         "defaultDir": default_dir.to_string_lossy(),
@@ -415,7 +397,13 @@ pub async fn set_cache_dir(
         None => (default_root.clone(), false),
     };
 
-    if same_dir(&old_root, &new_root) {
+    if old_root.parent().is_some_and(|p| same_dir(p, &new_root)) {
+        let val = if is_custom {
+            new_root.to_string_lossy().into_owned()
+        } else {
+            String::new()
+        };
+        db::save_setting(&state.db.lock(), "cache_dir", &val)?;
         return Ok(json!({
             "dir": new_root.to_string_lossy(),
             "defaultDir": default_root.to_string_lossy(),
@@ -436,51 +424,60 @@ pub async fn set_cache_dir(
         .into());
     }
 
+    let save_dir = db::get_setting(&state.db.lock(), "save_dir").filter(|s| !s.is_empty());
+    let managed = new_root.join("RustMusicCache-v2");
+    if is_subpath(&new_root, &old_root)
+        || save_dir.is_some_and(|p| is_subpath(std::path::Path::new(&p), &managed))
+    {
+        return Err(crate::i18n::pick(
+            "缓存与下载目录不能重叠",
+            "Cache and download directories overlap",
+        )
+        .into());
+    }
     let new_root_task = new_root.clone();
-    let (moved, skipped) = super::blocking(move || -> Result<(u32, u32), String> {
-        // 1. 创建目标目录并探测写权限（Windows/macOS/Linux 统一防只读/系统保护目录）
-        std::fs::create_dir_all(&new_root_task).map_err(|e| {
-            crate::i18n::pick(
-                format!("无法创建目标目录: {e}"),
-                format!("Cannot create target directory: {e}"),
-            )
-        })?;
-        if is_subpath(&new_root_task, &old_dl) || is_subpath(&new_root_task, &old_cv) {
-            return Err(crate::i18n::pick("不能嵌套缓存目录", "Nested cache directory").into());
-        }
-        static PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let probe_seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let probe = new_root_task.join(format!(
-            ".rustmusic_write_probe.{}.{probe_seq}",
-            std::process::id()
-        ));
-        std::fs::File::create_new(&probe).map_err(|e| {
-            crate::i18n::pick(
-                format!("目标目录不可写，请检查权限: {e}"),
-                format!("Target directory is not writable: {e}"),
-            )
-        })?;
-        let _ = std::fs::remove_file(&probe);
+    let (moved, skipped, managed_root) =
+        super::blocking(move || -> Result<(u32, u32, std::path::PathBuf), String> {
+            // 1. 创建目标目录并探测写权限（Windows/macOS/Linux 统一防只读/系统保护目录）
+            std::fs::create_dir_all(&new_root_task).map_err(|e| {
+                crate::i18n::pick(
+                    format!("无法创建目标目录: {e}"),
+                    format!("Cannot create target directory: {e}"),
+                )
+            })?;
+            if is_subpath(&new_root_task, &old_dl) || is_subpath(&new_root_task, &old_cv) {
+                return Err(crate::i18n::pick("不能嵌套缓存目录", "Nested cache directory").into());
+            }
+            static PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let probe_seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let probe = new_root_task.join(format!(
+                ".rustmusic_write_probe.{}.{probe_seq}",
+                std::process::id()
+            ));
+            std::fs::File::create_new(&probe).map_err(|e| {
+                crate::i18n::pick(
+                    format!("目标目录不可写，请检查权限: {e}"),
+                    format!("Target directory is not writable: {e}"),
+                )
+            })?;
+            let _ = std::fs::remove_file(&probe);
 
-        // 2. 安全迁移音频缓存（downloads）与封面缓存（cover-cache）
-        let (m1, s1) = migrate_cache_subdir(&old_dl, &new_root_task.join("downloads"))?;
-        let (m2, s2) = migrate_cache_subdir(&old_cv, &new_root_task.join("cover-cache"))?;
+            let new_root_task =
+                crate::cache_dir::prepare(&new_root_task).map_err(|e| e.to_string())?;
+            // 2. 安全迁移音频缓存（downloads）与封面缓存（cover-cache）
+            let (m1, s1) = migrate_cache_subdir(&old_dl, &new_root_task.join("downloads"))?;
+            let (m2, s2) = migrate_cache_subdir(&old_cv, &new_root_task.join("cover-cache"))?;
 
-        // 3. 若旧的自定义子目录已空则顺手清理空文件夹（保留默认 app_data 根目录结构）
-        let _ = std::fs::remove_dir(&old_dl);
-        let _ = std::fs::remove_dir(&old_cv);
-
-        Ok((m1 + m2, s1 + s2))
-    })
-    .await?;
+            Ok((m1 + m2, s1 + s2, new_root_task))
+        })
+        .await?;
 
     // 4. 放行新封面缓存目录的 Tauri asset:// 访问权限，确保前端封面立即正常渲染
     let _ = app
         .asset_protocol_scope()
-        .allow_directory(&new_root.join("cover-cache"), true);
+        .allow_directory(managed_root.join("cover-cache"), true);
 
     // 5. 热切换引擎下载缓存目录 + 持久化设置
-    engine_clone(&state).set_downloads_dir(new_root.join("downloads"));
     {
         let conn = state.db.lock();
         let val = if is_custom {
@@ -488,7 +485,8 @@ pub async fn set_cache_dir(
         } else {
             String::new()
         };
-        db::set_setting(&conn, "cache_dir", &val);
+        db::save_setting(&conn, "cache_dir", &val)?;
+        engine_clone(&state).set_downloads_dir(managed_root.join("downloads"));
     }
 
     Ok(json!({
@@ -509,9 +507,17 @@ pub async fn clear_cache(state: State<'_, AppState>) -> Result<u32, String> {
         let mut n = eng.clear_cache();
         // 同步清理远程封面磁盘缓存（cover-cache）与 SMTC 封面缓存
         for dir in [&cover_dir, &smtc_dir] {
+            if dir == &cover_dir && !crate::cache_dir::managed(dir) {
+                continue;
+            }
             if let Ok(rd) = std::fs::read_dir(dir) {
                 for e in rd.flatten() {
-                    if e.path().is_file() && std::fs::remove_file(e.path()).is_ok() {
+                    if e.file_type().is_ok_and(|f| f.is_file())
+                        && e.file_name()
+                            .to_str()
+                            .is_some_and(crate::cache_dir::cover_name)
+                        && std::fs::remove_file(e.path()).is_ok()
+                    {
                         n += 1;
                     }
                 }
@@ -539,8 +545,8 @@ pub async fn cache_stats(state: State<'_, AppState>) -> Result<serde_json::Value
     let cover_dir = state.cache_root().join("cover-cache");
     super::blocking(move || {
         let (mut bytes, mut files) = eng.cache_usage();
-        if let Ok(rd) = std::fs::read_dir(&cover_dir) {
-            for e in rd.flatten() {
+        {
+            for e in crate::cache_dir::entries(&cover_dir, crate::cache_dir::cover_name) {
                 if let Ok(meta) = e.metadata() {
                     if meta.is_file() {
                         bytes += meta.len();
@@ -559,7 +565,7 @@ pub async fn cache_stats(state: State<'_, AppState>) -> Result<serde_json::Value
 pub async fn set_cache_limit(state: State<'_, AppState>, bytes: u64) -> Result<(), String> {
     {
         let conn = state.db.lock();
-        db::set_setting(&conn, "cache_limit", &bytes.to_string());
+        db::save_setting(&conn, "cache_limit", &bytes.to_string())?;
     }
     let eng = engine_clone(&state);
     super::blocking(move || {
@@ -589,6 +595,35 @@ pub async fn global_hotkeys_set(
 #[cfg(test)]
 mod cache_path_tests {
     use super::*;
+    #[test]
+    fn migration_protects_foreign_files_and_existing_destinations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let from = crate::cache_dir::prepare(&tmp.path().join("a"))
+            .unwrap()
+            .join("downloads");
+        let to = crate::cache_dir::prepare(&tmp.path().join("b"))
+            .unwrap()
+            .join("downloads");
+        let name = "a".repeat(64) + "-00.mp3";
+        let other = "b".repeat(64) + "-00.mp3";
+        for file in [
+            "personal.mp3",
+            "qq-private.mp3",
+            "partial.part",
+            &name,
+            &other,
+        ] {
+            std::fs::write(from.join(file), "old").unwrap();
+        }
+        std::fs::write(to.join(&name), "existing").unwrap();
+        assert_eq!(migrate_cache_subdir(&from, &to).unwrap(), (1, 1));
+        assert_eq!(std::fs::read_to_string(to.join(&name)).unwrap(), "existing");
+        for file in ["personal.mp3", "qq-private.mp3", "partial.part", &name] {
+            assert_eq!(std::fs::read_to_string(from.join(file)).unwrap(), "old");
+        }
+        assert!(to.join(other).exists());
+    }
+
     #[test]
     fn detects_missing_descendant_and_parent_components() {
         let root = std::env::current_dir().unwrap();

@@ -135,10 +135,13 @@ export const createLibrarySlice: StateCreator<Store, [], [], Fields> = (set, get
       const qIndex = s.qIndex < 0 ? -1 : remap.get(s.qIndex) ?? Math.min(survivingBefore, queue.length - 1);
       const mapIndices = (arr: number[]) => arr.filter(i => remap.has(i)).map(i => remap.get(i)!);
       const upcoming = [...remap.keys()].filter(i => i > s.qIndex && i <= s.qIndex + s.upNextCount);
-      if (removed) clearColdRestoredSession();
+      const cancelled = s.loadingTrack?.kind === "track" && deleted.has(s.loadingTrack.id);
+      if (cancelled) void api.stop(!!s.current && !removed).catch(() => {});
+      if (removed || cancelled) clearColdRestoredSession();
       set({
         tracks: s.tracks.filter(t => !deleted.has(t.id)),
         queue, qIndex,
+        ...(cancelled ? { loadingTrack: null } : {}),
         history: mapIndices(s.history),
         shuffleOrder: mapIndices(s.shuffleOrder),
         upNextCount: Math.max(0, upcoming.length - (removed ? 1 : 0)),

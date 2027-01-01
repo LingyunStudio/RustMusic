@@ -60,7 +60,7 @@ pub(crate) fn resolve_quality(_kind: &str, quality: &str) -> String {
     quality.to_string()
 }
 
-fn quality_key_rank(quality: &str) -> i32 {
+pub(crate) fn quality_key_rank(quality: &str) -> i32 {
     match quality {
         "jymaster" | "master" | "viper_tape" => 80,
         "sky" | "atmos" | "viper_atmos" => 75,
@@ -74,7 +74,7 @@ fn quality_key_rank(quality: &str) -> i32 {
     }
 }
 
-fn quality_label_rank(label: &str) -> i32 {
+pub(crate) fn quality_label_rank(label: &str) -> i32 {
     match label {
         "超清母带" | "臻品母带" | "蝰蛇母带" | "超品母带" => 80,
         "沉浸环绕声" | "臻品全景声" | "蝰蛇全景声" => 75,

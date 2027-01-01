@@ -12,7 +12,7 @@ mod netease;
 mod playback;
 mod playlists;
 mod qq;
-mod quality;
+pub(crate) mod quality;
 mod recognize;
 mod settings;
 mod skin;

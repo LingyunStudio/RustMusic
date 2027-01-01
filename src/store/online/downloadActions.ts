@@ -10,13 +10,21 @@ type GetFn = () => Store;
  *  并发下载会互抢进度条，且同名文件并发写会损坏——排成队依次执行。
  *  显式队列（而非 promise 链）：排队中的任务可整队取消（批量误选后不必逐个等）。
  *  每项带 abort：取消时把等待方立即 settle（false），Promise 不悬空挂起 */
-const downloadQueue: Array<{ task: () => Promise<void>; abort: () => void }> = [];
+const downloadQueue: Array<{ batch?: AbortController; task: () => Promise<void>; abort: () => void }> = [];
 let downloadRunning = false;
+let busy = false;
+function syncQueueActivity() {
+  const active = downloadRunning || !!batchAbortCtrl || downloadQueue.length > 0;
+  if (busy === active) return;
+  busy = active;
+  void api.setDownloadQueueBusy(active).catch(() => {});
+}
 function pumpDownloadQueue() {
   if (downloadRunning) return;
   const next = downloadQueue.shift();
-  if (!next) return;
+  if (!next) { syncQueueActivity(); return; }
   downloadRunning = true;
+  syncQueueActivity();
   void next.task().finally(() => {
     downloadRunning = false;
     pumpDownloadQueue();
@@ -138,16 +146,19 @@ export function createDownloadActions(set: SetFn, get: GetFn): Pick<Store, Downl
       return;
     }
 
+    const ctrl = new AbortController();
+    batchAbortCtrl = ctrl;
+    syncQueueActivity();
     let prepared: { subDir: string; fullPath: string };
     try {
       prepared = await api.preparePlaylistDownloadDir(playlistName);
     } catch (e) {
+      batchAbortCtrl = null;
+      syncQueueActivity();
       get().toast(String(e), "error");
       return;
     }
 
-    const ctrl = new AbortController();
-    batchAbortCtrl = ctrl;
     const { subDir } = prepared;
     const total = rows.length;
     let done = 0;
@@ -225,6 +236,7 @@ export function createDownloadActions(set: SetFn, get: GetFn): Pick<Store, Downl
           }
         };
         downloadQueue.push({
+          batch: ctrl,
           task,
           abort: () => resolve({ ok: false, err: "__ABORTED__" }),
         });
@@ -304,7 +316,7 @@ export function createDownloadActions(set: SetFn, get: GetFn): Pick<Store, Downl
           succeeded++;
           consecutiveRisk = 0;
           consecutiveErr = 0;
-          if (succeeded % 5 === 0) {
+          if (succeeded % 25 === 0 && i + 1 < rows.length) {
             void get().refreshTracks();
             void get().refreshFolders();
           }
@@ -332,6 +344,7 @@ export function createDownloadActions(set: SetFn, get: GetFn): Pick<Store, Downl
       }
     } finally {
       if (batchAbortCtrl === ctrl) batchAbortCtrl = null;
+      syncQueueActivity();
       set({ batchDownload: null });
       if (succeeded > 0) {
         await Promise.all([get().refreshTracks(), get().refreshFolders()]);
@@ -380,18 +393,16 @@ export function createDownloadActions(set: SetFn, get: GetFn): Pick<Store, Downl
   },
 
   cancelBatchDownload() {
-    if (batchAbortCtrl) {
-      batchAbortCtrl.abort();
+    if (!batchAbortCtrl) return;
+    batchAbortCtrl.abort();
+    for (let i = downloadQueue.length - 1; i >= 0; i--) {
+      if (downloadQueue[i].batch === batchAbortCtrl) downloadQueue.splice(i, 1)[0].abort();
     }
-    const pending = downloadQueue.splice(0, downloadQueue.length);
-    for (const p of pending) p.abort();
   },
 
   cancelDownloadQueue() {
-    if (batchAbortCtrl) {
-      get().cancelBatchDownload();
-      return 1;
-    }
+    const batch = !!batchAbortCtrl;
+    if (batch) get().cancelBatchDownload();
     const pending = downloadQueue.splice(0, downloadQueue.length);
     for (const p of pending) p.abort();
     if (pending.length > 0) {
@@ -403,7 +414,7 @@ export function createDownloadActions(set: SetFn, get: GetFn): Pick<Store, Downl
         "info"
       );
     }
-    return pending.length;
+    return pending.length + Number(batch);
   },
   };
 }

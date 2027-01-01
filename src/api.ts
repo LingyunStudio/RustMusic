@@ -45,7 +45,7 @@ export const api = {
   sleepTimerSet: (deadlineMs: number) =>
     invoke<void>("sleep_timer_set", { deadlineMs }),
   dropPaths: (paths: string[]) => invoke<DropResult>("drop_paths", { paths }),
-  getLyrics: (trackId: number) => invoke<LyricsPayload>("get_lyrics", { trackId }),
+  getLyrics: (trackId: number, localOnly = false) => invoke<LyricsPayload>("get_lyrics", { trackId, localOnly }),
   searchLocalLyricCandidates: (
     keyword: string,
     title: string,
@@ -70,8 +70,9 @@ export const api = {
   exportLocalLyric: (
     trackId: number,
     mode: "sidecar" | "embed",
-    payload: LyricsPayload
-  ) => invoke<string>("export_local_lyric", { trackId, mode, payload }),
+    payload: LyricsPayload,
+    overwrite = false
+  ) => invoke<string>("export_local_lyric", { trackId, mode, payload, overwrite }),
   likeTrack: (id: number, liked: boolean) =>
     invoke<void>("like_track", { id, liked }),
   likeTracks: (ids: number[], liked: boolean) =>
@@ -347,6 +348,7 @@ export const api = {
     vip: boolean;
     like: boolean;
   }) => invoke<void>("like_online", req),
+  setDownloadQueueBusy: (busy: boolean) => invoke<void>("set_download_queue_busy", { busy }),
   downloadOnline: (req: {
     kind: string;
     id: string;
@@ -540,7 +542,7 @@ export const api = {
   getPlayState: () => invoke<PlayStateSnapshot | null>("get_play_state"),
   pause: () => invoke<void>("pause"),
   resume: () => invoke<void>("resume"),
-  stop: () => invoke<void>("stop"),
+  stop: (pendingOnly = false) => invoke<void>("stop", { requestId: ++playRequestId, pendingOnly }),
   seek: (ms: number) => invoke<void>("seek", { ms }),
   setVolume: (v: number) => invoke<void>("set_volume", { v }),
   setVolumeLive: (v: number) => invoke<void>("set_volume_live", { v }),
@@ -599,6 +601,7 @@ export const api = {
       id?: number;
       kind?: string;
       onlineId?: string;
+      quality?: string;
       title?: string;
       artist?: string;
       album?: string;

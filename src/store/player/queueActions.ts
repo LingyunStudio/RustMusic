@@ -154,7 +154,7 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
         get().playQueueIndex(qIndex);
       } else {
         clearColdRestoredSession();
-        set({ current: null, playing: false, playingSourceId: null, pos: 0, dur: 0,
+        set({ current: null, loadingTrack: null, playing: false, playingSourceId: null, pos: 0, dur: 0,
           lyrics: null, lyricsFor: null, lyricsLoading: false, scrubbing: false, queueFinished: false });
         void pushDesktopLyrics(get());
         void api.stop().catch(() => {});
@@ -307,11 +307,27 @@ export function createQueueActions(set: SetFn, get: GetFn): Pick<Store, QueueAct
   },
 
   clearQueue() {
-    const { current } = get();
-    const keep = current ? [get().queue[get().qIndex]] : [];
-    const filtered = keep.filter(Boolean);
+    const { current, queue, qIndex, loadingTrack } = get();
+    const id = current?.kind === "track" ? current.id : current?.kind === "netease" ? current.nid
+      : current?.kind === "kugou" ? current.kgid : current?.qid;
+    const matches = (item: Store["queue"][number]) =>
+      item.kind === "url"
+        ? current?.kind === "url" || (current?.kind === "bilibili" && item.id === get().playingSourceId)
+        : item.kind === current?.kind && String(item.id) === String(id);
+    let kept = queue[qIndex] && matches(queue[qIndex]) ? queue[qIndex] : queue.find(matches);
+    // Replacing the whole playlist can remove the audible item before the
+    // next request completes. Preserve it until a new start is confirmed.
+    if (!kept && current && id != null && current.kind !== "url") {
+      kept = { kind: current.kind, id } as Store["queue"][number];
+    }
+    const filtered = kept ? [kept] : [];
+    if (loadingTrack) {
+      clearColdRestoredSession();
+      void api.stop(!!current).catch(() => {});
+    }
     set((s) => ({
       queue: filtered,
+      loadingTrack: null,
       qIndex: filtered.length ? 0 : -1,
       upNextCount: 0,
       shuffleOrder: s.shuffle && filtered.length ? [0] : [],

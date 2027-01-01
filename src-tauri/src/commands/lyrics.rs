@@ -316,8 +316,9 @@ pub async fn get_lyrics(
     app: AppHandle,
     state: State<'_, AppState>,
     track_id: i64,
+    local_only: Option<bool>,
 ) -> Result<LyricsPayload, String> {
-    let (path, lrc, title, artist, dur_sec, manual_cached, auto_cached, music_u) = {
+    let (path, lrc, title, artist, dur_sec, manual_cached, auto_cached) = {
         let conn = state.db.lock();
         let (path, lrc, title, artist, dur_sec) = db::get_track_lyric_info(&conn, track_id)
             .ok_or_else(|| crate::i18n::pick("曲目不存在", "Track not found"))?;
@@ -325,8 +326,7 @@ pub async fn get_lyrics(
         let manual = db::get_lyrics_cache(&conn, "local_manual", &tid);
         let auto = db::get_lyrics_cache(&conn, "local_auto", &tid);
         drop(conn);
-        let music_u = crate::provider_auth::netease_cookie();
-        (path, lrc, title, artist, dur_sec, manual, auto, music_u)
+        (path, lrc, title, artist, dur_sec, manual, auto)
     };
 
     // 1. 用户手动匹配/指定的歌词优先
@@ -341,8 +341,8 @@ pub async fn get_lyrics(
     // 2~4. 本地 .lrc 与内嵌音频标签读取均涉及磁盘 IO / lofty 解析，放到阻塞线程池
     let path_for_io = path.clone();
     let lrc_for_io = lrc.clone();
-    let (local_hit, discovered_sidecar) =
-        super::blocking(move || -> Result<(Option<LyricsPayload>, Option<String>), String> {
+    let (local_hit, discovered_sidecar) = super::blocking(
+        move || -> Result<(Option<LyricsPayload>, Option<String>), String> {
             // 2. 已登记的同目录 .lrc
             if let Some(lrc_path) = lrc_for_io {
                 if let Some(text) = read_lrc_text(std::path::Path::new(&lrc_path)) {
@@ -377,8 +377,9 @@ pub async fn get_lyrics(
                 }
             }
             Ok((None, None))
-        })
-        .await?;
+        },
+    )
+    .await?;
 
     if let Some(sidecar_str) = discovered_sidecar {
         let conn = state.db.lock();
@@ -400,6 +401,10 @@ pub async fn get_lyrics(
         }
     }
 
+    if local_only.unwrap_or(false) {
+        return Ok(LyricsPayload::new(false, vec![]));
+    }
+
     // 5.5 会话负缓存：已确认无匹配歌词的纯音乐跳过重复三源搜索
     if unmatched_local_cache()
         .lock()
@@ -414,7 +419,8 @@ pub async fn get_lyrics(
     if clean_title.is_empty() {
         return Ok(LyricsPayload::new(false, vec![]));
     }
-    let clean_artist = if artist == "未知艺术家" || artist.eq_ignore_ascii_case("Unknown Artist") {
+    let clean_artist = if artist == "未知艺术家" || artist.eq_ignore_ascii_case("Unknown Artist")
+    {
         String::new()
     } else {
         artist.trim().to_string()
@@ -428,6 +434,7 @@ pub async fn get_lyrics(
     let task_app = app.clone();
 
     let matched = super::blocking(move || -> Result<Option<LyricsPayload>, String> {
+        let music_u = crate::provider_auth::netease_cookie();
         let cands = search_candidates_blocking(
             &keyword,
             &clean_title,
@@ -531,6 +538,7 @@ pub async fn export_local_lyric(
     track_id: i64,
     mode: String,
     payload: LyricsPayload,
+    overwrite: Option<bool>,
 ) -> Result<String, String> {
     if payload.lines.is_empty() {
         return Err(crate::i18n::pick("当前没有可导出的歌词", "No lyrics to export").into());
@@ -547,19 +555,22 @@ pub async fn export_local_lyric(
             let dest = std::path::Path::new(&path).with_extension("lrc");
             let dest_str = dest.to_string_lossy().into_owned();
             super::blocking(move || {
-                std::fs::write(&dest, lrc_text.as_bytes()).map_err(|e| {
+                let _edit = crate::library::write::FILE_EDITS.lock();
+                crate::library::write::replace(&dest, false, overwrite.unwrap_or(false), |tmp|
+                std::fs::write(tmp, lrc_text.as_bytes()).map_err(|e| {
                     crate::i18n::pick(
                         format!("写入 .lrc 失败: {e}"),
                         format!("Failed to write .lrc: {e}"),
                     )
-                })
+                }))
             })
             .await?;
             let conn = state.db.lock();
-            let _ = conn.execute(
+            conn.execute(
                 "UPDATE tracks SET lrc_path = ?1 WHERE id = ?2",
                 rusqlite::params![dest_str, track_id],
-            );
+            )
+            .map_err(|e| e.to_string())?;
             Ok(dest_str)
         }
         "embed" => {
@@ -574,60 +585,36 @@ pub async fn export_local_lyric(
                     format!(".{ext} does not support embedded lyrics; save as sidecar .lrc instead"),
                 ));
             }
-            // Windows 下若目标音频文件正被引擎打开播放，直接覆盖写入标签会触发共享冲突。
-            // 检测到正在播放该文件时短暂释放句柄，写完标签后从原进度无缝恢复播放态。
-            let eng = state.engine.clone();
-            let resume_ctx = {
-                let cur = eng.current.read().clone();
-                if let Some(info) = cur {
-                    if info.path.eq_ignore_ascii_case(&path) && !eng.stopped.load(std::sync::atomic::Ordering::Relaxed) {
-                        let pos = eng.pos_ms.load(std::sync::atomic::Ordering::Relaxed);
-                        let was_paused = eng.user_paused.load(std::sync::atomic::Ordering::Relaxed);
-                        eng.stop();
-                        Some((info, pos, was_paused))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            };
-            let path_clone = path.clone();
-            let write_res = super::blocking(move || -> Result<(), String> {
-                let mut tagged = crate::library::read_from_path(&path_clone).map_err(|e| e.to_string())?;
-                let tag_type = tagged.primary_tag_type();
-                let tag = match tagged.primary_tag_mut() {
-                    Some(t) => t,
-                    None => {
-                        tagged.insert_tag(lofty::tag::Tag::new(tag_type));
-                        tagged
-                            .primary_tag_mut()
-                            .ok_or_else(|| crate::i18n::pick("无法创建音频标签", "Failed to create audio tag").to_string())?
-                    }
-                };
-                tag.insert_text(lofty::tag::ItemKey::Lyrics, lrc_text);
-                let mut file = std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&path_clone)
-                    .map_err(|e| e.to_string())?;
-                tagged
-                    .save_to(&mut file, lofty::config::WriteOptions::default())
-                    .map_err(|e| e.to_string())?;
-                Ok(())
+            // Replace the completed copy. A locked destination fails safely without
+            // interrupting playback or resuming a track the user has since left.
+            let original = std::path::PathBuf::from(&path);
+            super::blocking(move || -> Result<(), String> {
+                let _edit = crate::library::write::FILE_EDITS.lock();
+                crate::library::write::replace(&original, true, true, |path_clone| {
+                    let mut tagged = crate::library::read_from_path(path_clone).map_err(|e| e.to_string())?;
+                    let tag_type = tagged.primary_tag_type();
+                    let tag = match tagged.primary_tag_mut() {
+                        Some(t) => t,
+                        None => {
+                            tagged.insert_tag(lofty::tag::Tag::new(tag_type));
+                            tagged
+                                .primary_tag_mut()
+                                .ok_or_else(|| crate::i18n::pick("无法创建音频标签", "Failed to create audio tag").to_string())?
+                        }
+                    };
+                    tag.insert_text(lofty::tag::ItemKey::Lyrics, lrc_text);
+                    let mut file = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(path_clone)
+                        .map_err(|e| e.to_string())?;
+                    tagged
+                        .save_to(&mut file, lofty::config::WriteOptions::default())
+                        .map_err(|e| e.to_string())?;
+                    Ok(())
+                })
             })
-            .await;
-            if let Some((info, pos, was_paused)) = resume_ctx {
-                if eng.play_file(info).is_ok() {
-                    if pos > 0 {
-                        let _ = eng.seek(pos, eng.reserve_seek());
-                    }
-                    if was_paused {
-                        eng.pause();
-                    }
-                }
-            }
-            write_res?;
+            .await?;
             Ok(path)
         }
         _ => Err(crate::i18n::pick("未知的导出方式", "Unknown export mode").into()),

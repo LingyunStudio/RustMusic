@@ -23,7 +23,9 @@ import SkinPicker from "./SkinPicker";
 import { SidebarPlaylists } from "./sidebar/SidebarPlaylists";
 import { SheepLogo, SheepPlumBranch, SheepSidebarOrnament } from "./sheep/SheepArt";
 
-const NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
+import { PLATFORM } from "../platform";
+
+const ALL_NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
   { key: "library", zh: "资料库", en: "Library", icon: Library },
   { key: "liked", zh: "我喜欢", en: "Liked", icon: Heart },
   { key: "recent", zh: "最近播放", en: "Recently Played", icon: Clock3 },
@@ -33,6 +35,8 @@ const NAV: { key: ViewName; zh: string; en: string; icon: typeof Library }[] = [
   { key: "recognize", zh: "听歌识曲", en: "Identify", icon: AudioLines },
   { key: "sources", zh: "在线音源", en: "Online Sources", icon: Radio },
 ];
+
+const NAV = ALL_NAV.filter(item => item.key !== "recognize" || PLATFORM === "windows");
 
 export default function Sidebar() {
   const { tr } = useI18n();

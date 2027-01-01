@@ -81,8 +81,9 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
       }),
     );
 
-    const handlePlayerEnded = () => {
+    const handlePlayerEnded = (event?: { seq?: number }) => {
       const s = get();
+      if (s.loadingTrack || (event?.seq != null && event.seq !== s.playSeq)) return;
       if (s.sleepStopAfterTrack) {
         set({ sleepStopAfterTrack: false });
         api.stop().catch(() => {});
@@ -138,7 +139,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
           if (ev === "player://download-failed") {
             handleDownloadFailed(payload as DownloadFailure);
           } else if (ev === "player://ended") {
-            handlePlayerEnded();
+            handlePlayerEnded(payload as { seq?: number });
           } else if (ev === "player://sleep-ended") {
             handleSleepEnded();
           } else if (ev === "media://control") {
@@ -401,10 +402,7 @@ export function runStoreInit(set: SetFn, get: GetFn, store: StoreApi<Store>): Pr
             }
           }
         }
-        if (wasActive && !p.active) {
-          get().refreshTracks();
-          get().refreshFolders();
-        }
+        // library://changed is emitted after the final commit and owns the refresh.
       }),
     );
     unbinds.push(() => {

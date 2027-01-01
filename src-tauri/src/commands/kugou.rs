@@ -180,6 +180,7 @@ fn kugou_play_task(app: &AppHandle, request_id: u64, track: KgPlayReq) -> Result
     };
     let info = TrackInfo {
         preload_index: None,
+        request_id: None,
         id: None,
         kind: "kugou".into(),
         path: String::new(),
@@ -196,8 +197,13 @@ fn kugou_play_task(app: &AppHandle, request_id: u64, track: KgPlayReq) -> Result
     // 记录到“最近播放”（在线曲目元数据轻量入库；album_audio_id 存入
     // media_mid 列，恢复播放时能带全取链接参数）
     engine_clone(&state).check_request(request_id)?;
-    super::record_online_play(&state, &info, &track.album_audio_id.to_string(), track.vip);
-    engine_clone(&state).play_url(request_id, url, info)
+    engine_clone(&state).play_url(
+        request_id,
+        url,
+        info,
+        (&track.album_audio_id.to_string()).to_owned(),
+        track.vip,
+    )
 }
 
 #[tauri::command]
@@ -306,14 +312,13 @@ pub async fn kugou_status(state: State<'_, AppState>) -> Result<serde_json::Valu
 pub async fn kugou_logout(state: State<'_, AppState>) -> Result<(), String> {
     {
         let conn = state.db.lock();
-        db::set_setting(&conn, "kg_userid", "");
-        db::set_setting(&conn, "kg_nickname", "");
-        db::set_setting(&conn, "kg_vip_type", "");
+        db::save_setting(&conn, "kg_userid", "")?;
+        db::save_setting(&conn, "kg_nickname", "")?;
+        db::save_setting(&conn, "kg_vip_type", "")?;
     }
     crate::kugou::set_account("", "");
     super::blocking(|| {
-        crate::credentials::clear("kg_token");
-        Ok(())
+        crate::credentials::clear("kg_token")
     })
     .await
 }

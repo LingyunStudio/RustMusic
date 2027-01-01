@@ -195,7 +195,7 @@ fn check_import(ext: &str, data: &[u8], old_title: Option<&str>) {
             t.duration = 0.0;
             t.sample_rate = 0;
         }
-        db::upsert_track(&db.lock(), &t);
+        db::upsert_track(&db.lock(), &t).unwrap();
         assert_eq!(repair_cache(&db).unwrap(), 1, "{ext}");
         let after = db::get_track_by_path(&db.lock(), &t.path).unwrap();
         assert_eq!(after.title, "中文测试", "{ext}");
@@ -430,9 +430,9 @@ fn upgrades_only_confirmed_fields_and_preserves_library_state() {
         t.title = latin1(&gb("中文测试"));
         t.album = latin1(&gb("另一个专辑"));
         t.album_artist = latin1(&gb("群星"));
-        db::upsert_track(&db.lock(), &t);
+        db::upsert_track(&db.lock(), &t).unwrap();
         let id = db::get_track_by_path(&db.lock(), &t.path).unwrap().id;
-        db::like_track(&db.lock(), id, true);
+        db::like_track(&db.lock(), id, true).unwrap();
         db::record_play(&db.lock(), id);
 
         assert_eq!(repair_cache(&db).unwrap(), 1);

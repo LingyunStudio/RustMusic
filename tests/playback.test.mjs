@@ -6,7 +6,7 @@ import { registerHooks } from "node:module";
 const hooks = registerHooks({
   resolve(name, context, next) {
     const mock = {
-      "../../api": "export const api = { stop: async () => {} };",
+      "../../api": "export const currentPlayRequestId = () => 100; export const api = { stop: async () => {} };",
       "../i18n": "export const tr = zh => zh;",
       "../../i18n": "export const tr = zh => zh;",
       "../util": "export function pushDesktopLyrics() {}",
@@ -70,7 +70,7 @@ test("移除当前项时切到后继，暂停状态不会自动开始播放", ()
   }
 });
 
-test("1500 首队列进度更新只写小记录，切歌和跨窗口后仍能恢复", () => {
+test("2000 首队列完整保存，切到末曲也只写小型进度记录", () => {
   const items = new Map();
   const writes = [];
   globalThis.localStorage = {
@@ -100,7 +100,9 @@ test("1500 首队列进度更新只写小记录，切歌和跨窗口后仍能恢
     const saved = session.readPlaySession();
     assert.equal(saved.queue[saved.qIndex].id, 1999);
     assert.equal(saved.current.id, 1999);
-    assert.equal(writes[3][0], writes[0][0]);
+    assert.equal(saved.queue.length, 2000);
+    assert.equal(writes[3][0], writes[1][0]);
+    assert.ok(writes[3][1] < 512);
     items.set(session.PLAY_SESSION_STORAGE_KEY, JSON.stringify({ v: 1, pos: 42 }));
     assert.equal(session.readPlaySession().pos, 42);
   } finally {

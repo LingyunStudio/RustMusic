@@ -1,6 +1,6 @@
 [package]
 name = "rustmusic"
-version = "1.0.1"
+version = "1.0.2"
 description = "RustMusic - 精美的高性能音乐播放器"
 authors = ["RustMusic"]
 license = "Apache-2.0"
@@ -18,6 +18,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "~2.6", features = [] }
 
 [dependencies]
+tempfile = "3"
 tauri = { version = "~2.11", features = ["tray-icon", "protocol-asset", "macos-private-api"] }
 tauri-plugin-dialog = "~2.7"
 serde = { version = "1", features = ["derive"] }

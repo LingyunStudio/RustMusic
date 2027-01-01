@@ -40,14 +40,14 @@ pub async fn create_playlist(state: State<'_, AppState>, name: String) -> Result
 #[tauri::command]
 pub async fn delete_playlist(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     let conn = state.db.lock();
-    db::delete_playlist(&conn, id);
+    db::delete_playlist(&conn, id)?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn delete_playlists(state: State<'_, AppState>, ids: Vec<i64>) -> Result<(), String> {
     let conn = state.db.lock();
-    db::delete_playlists(&conn, &ids);
+    db::delete_playlists(&conn, &ids)?;
     Ok(())
 }
 
@@ -58,7 +58,7 @@ pub async fn rename_playlist(
     name: String,
 ) -> Result<(), String> {
     let conn = state.db.lock();
-    db::rename_playlist(&conn, id, &name);
+    db::rename_playlist(&conn, id, &name)?;
     Ok(())
 }
 
@@ -66,7 +66,7 @@ pub async fn rename_playlist(
 #[tauri::command]
 pub async fn reorder_playlists(state: State<'_, AppState>, ids: Vec<i64>) -> Result<(), String> {
     let conn = state.db.lock();
-    db::reorder_playlists(&conn, &ids);
+    db::reorder_playlists(&conn, &ids)?;
     Ok(())
 }
 
@@ -107,8 +107,7 @@ pub async fn add_tracks_to_playlist(
                 "INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position) VALUES(?1, ?2, ?3)",
                 rusqlite::params![playlist_id, tid, pos],
             )
-            .map(|n| n > 0)
-            .unwrap_or(false);
+            .map_err(|e| e.to_string())? > 0;
         if inserted {
             added += 1;
         }
@@ -133,7 +132,7 @@ pub async fn export_playlist_m3u(
             .prepare(
                 "SELECT pt.kind, COALESCE(t.path, ''), COALESCE(t.title, ot.title, ''),
                         COALESCE(t.artist, ot.artist, ''), COALESCE(t.duration, ot.duration_ms / 1000.0, 0),
-                        pt.online_id
+                        pt.online_id, COALESCE(ot.album,''), COALESCE(ot.media_mid,''), COALESCE(ot.vip,0)
                  FROM playlist_tracks pt
                  LEFT JOIN tracks t ON pt.kind = 'local' AND t.id = pt.track_id
                  LEFT JOIN online_tracks ot ON pt.kind != 'local' AND ot.kind = pt.kind AND ot.rid = pt.online_id
@@ -141,20 +140,27 @@ pub async fn export_playlist_m3u(
                  ORDER BY pt.position, pt.rowid",
             )
             .map_err(|e| e.to_string())?;
-        let rows: Vec<(String, String, String, String, f64, String)> = stmt
+        let rows = stmt
             .query_map(rusqlite::params![playlist_id], |r| {
+                let duration: f64 = r.get(4)?;
                 Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
+                    r.get::<_, String>(1)?,
+                    OnlinePlaylistBatchItem {
+                        kind: r.get(0)?,
+                        title: r.get(2)?,
+                        artist: r.get(3)?,
+                        duration_ms: (duration * 1000.0).round() as i64,
+                        rid: r.get(5)?,
+                        album: r.get(6)?,
+                        media_mid: r.get(7)?,
+                        vip: r.get(8)?,
+                        cover: String::new(),
+                    },
                 ))
             })
-            .map(|rows| rows.filter_map(|x| x.ok()).collect())
-            .unwrap_or_default();
-        rows
+            .map_err(|e| e.to_string())?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?
     };
     if entries.is_empty() {
         return Err(crate::i18n::pick(
@@ -165,19 +171,25 @@ pub async fn export_playlist_m3u(
     }
     let mut out = String::from("#EXTM3U\n");
     let mut n = 0usize;
-    for (kind, path, title, artist, duration, online_id) in &entries {
-        let meta = if artist.is_empty() {
-            title.clone()
+    for (path, row) in &entries {
+        let meta = if row.artist.is_empty() {
+            row.title.clone()
         } else {
-            format!("{artist} - {title}")
-        };
-        out.push_str(&format!("#EXTINF:{:.0},{meta}\n", duration.max(0.0)));
-        if kind == "local" {
+            format!("{} - {}", row.artist, row.title)
+        }
+        .replace(['\r', '\n'], " ");
+        let duration = row.duration_ms.max(0) as f64 / 1000.0;
+        out.push_str(&format!("#EXTINF:{duration:.0},{meta}\n"));
+        if row.kind == "local" {
             out.push_str(path);
             out.push('\n');
         } else {
-            // 在线条目无法用路径表达：注释行承载还原信息
-            out.push_str(&format!("# rustmusic:{kind}:{online_id}\n"));
+            // Keep the v1 ID comment for older readers and omit signed URLs.
+            let json = serde_json::to_string(row).map_err(|e| e.to_string())?;
+            out.push_str(&format!(
+                "# rustmusic-meta:{json}\n# rustmusic:{}:{}\n",
+                row.kind, row.rid
+            ));
         }
         n += 1;
     }
@@ -205,31 +217,37 @@ pub async fn import_playlist_m3u(
 ) -> Result<serde_json::Value, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
-        return Err(crate::i18n::pick(
-            "播放列表名称不能为空",
-            "Playlist name cannot be empty",
-        )
-        .into());
+        return Err(
+            crate::i18n::pick("播放列表名称不能为空", "Playlist name cannot be empty").into(),
+        );
     }
     let path_for_read = path.clone();
     let text = super::blocking(move || {
-        crate::fs_util::read_text_file_decoded(std::path::Path::new(&path_for_read)).ok_or_else(|| {
-            crate::i18n::pick(
-                "读取文件失败（既不是 UTF-8 也不是 GB18030 编码）",
-                "Failed to read file (neither UTF-8 nor GB18030 encoded)",
-            )
-            .to_string()
-        })
+        crate::fs_util::read_text_file_decoded(std::path::Path::new(&path_for_read)).ok_or_else(
+            || {
+                crate::i18n::pick(
+                    "读取文件失败（既不是 UTF-8 也不是 GB18030 编码）",
+                    "Failed to read file (neither UTF-8 nor GB18030 encoded)",
+                )
+                .to_string()
+            },
+        )
     })
     .await?;
     let mut local_paths: Vec<String> = Vec::new();
     let mut online_refs = Vec::new();
+    let mut online_meta = std::collections::HashMap::new();
     let mut local_positions = Vec::new();
     for (idx, line) in text.lines().enumerate() {
         let pos = idx as i64 + 1;
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             // 在线条目还原注释
+            if let Some(json) = line.strip_prefix("# rustmusic-meta:") {
+                if let Ok(row) = serde_json::from_str::<OnlinePlaylistBatchItem>(json) {
+                    online_meta.insert((row.kind.clone(), row.rid.clone()), row);
+                }
+            }
             if let Some(rest) = line.strip_prefix("# rustmusic:") {
                 if let Some((kind, rid)) = rest.split_once(':') {
                     if ["netease", "qq", "kugou", "bilibili", "navidrome"].contains(&kind) {
@@ -263,7 +281,11 @@ pub async fn import_playlist_m3u(
             .iter()
             .map(|p| {
                 let raw = std::path::PathBuf::from(p);
-                let pb = if raw.is_absolute() { raw } else { m3u_dir.join(raw) };
+                let pb = if raw.is_absolute() {
+                    raw
+                } else {
+                    m3u_dir.join(raw)
+                };
                 let norm = crate::library::norm_path(&pb);
                 (pb, norm)
             })
@@ -293,7 +315,8 @@ pub async fn import_playlist_m3u(
         .cloned()
         .collect();
     let app_data = state.app_data.clone();
-    let parsed_new: std::collections::HashMap<String, crate::db::NewTrack> = if to_parse.is_empty() {
+    let parsed_new: std::collections::HashMap<String, crate::db::NewTrack> = if to_parse.is_empty()
+    {
         std::collections::HashMap::new()
     } else {
         super::blocking(move || {
@@ -324,7 +347,7 @@ pub async fn import_playlist_m3u(
         let tid: Option<i64> = if let Some(&id) = existing_ids.get(&norm) {
             Some(id)
         } else if let Some(t) = parsed_new.get(&norm) {
-            db::upsert_track(&tx, t);
+            db::upsert_track(&tx, t)?;
             let id = tx
                 .query_row(
                     "SELECT id FROM tracks WHERE path = ?1",
@@ -347,7 +370,7 @@ pub async fn import_playlist_m3u(
                         "INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position) VALUES(?1, ?2, ?3)",
                         rusqlite::params![pid, tid, pos],
                     )
-                    .unwrap_or(0);
+                    .map_err(|e| e.to_string())?;
                 if n > 0 {
                     added += 1;
                 }
@@ -366,14 +389,31 @@ pub async fn import_playlist_m3u(
                 |_| Ok(()),
             )
             .is_ok();
-        if known {
+        let meta = online_meta.get(&(kind.clone(), rid.clone()));
+        if !known {
+            if let Some(row) = meta {
+                db::upsert_online_track(
+                    &tx,
+                    kind,
+                    rid,
+                    &row.title,
+                    &row.artist,
+                    &row.album,
+                    "",
+                    row.duration_ms.max(0),
+                    &row.media_mid,
+                    row.vip,
+                )?;
+            }
+        }
+        if known || meta.is_some() {
             let n = tx
                 .execute(
                     "INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position, kind, online_id)
                      VALUES(?1, 0, ?2, ?3, ?4)",
                     rusqlite::params![pid, pos, kind, rid],
                 )
-                .unwrap_or(0);
+                .map_err(|e| e.to_string())?;
             if n > 0 {
                 added += 1;
             }
@@ -400,7 +440,7 @@ pub async fn remove_from_playlist(
     track_id: i64,
 ) -> Result<(), String> {
     let conn = state.db.lock();
-    db::remove_from_playlist(&conn, playlist_id, track_id);
+    db::remove_from_playlist(&conn, playlist_id, track_id)?;
     Ok(())
 }
 #[tauri::command]
@@ -429,12 +469,12 @@ pub async fn add_online_to_playlist(
         duration_ms.unwrap_or(0),
         &media_mid.unwrap_or_default(),
         vip.unwrap_or(false),
-    );
+    )?;
     db::add_online_to_playlist(&conn, playlist_id, &kind, &rid)?;
     Ok(())
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnlinePlaylistBatchItem {
     pub kind: String,
@@ -473,7 +513,9 @@ pub async fn save_queue_playlist(
 // 新建和写入共用一次事务。遵守歌单原有唯一约束，按首次出现顺序保留。
 fn save_queue(conn: &rusqlite::Connection, name: &str, rows: &[QueueRow]) -> Result<usize, String> {
     if name.is_empty() {
-        return Err(crate::i18n::pick("播放列表名称不能为空", "Playlist name cannot be empty").into());
+        return Err(
+            crate::i18n::pick("播放列表名称不能为空", "Playlist name cannot be empty").into(),
+        );
     }
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let pid = db::create_playlist(&tx, name)?;
@@ -488,9 +530,17 @@ fn save_queue(conn: &rusqlite::Connection, name: &str, rows: &[QueueRow]) -> Res
             ),
             QueueRow::Online(row) => {
                 db::upsert_online_track(
-                    &tx, &row.kind, &row.rid, &row.title, &row.artist, &row.album,
-                    &row.cover, row.duration_ms, &row.media_mid, row.vip,
-                );
+                    &tx,
+                    &row.kind,
+                    &row.rid,
+                    &row.title,
+                    &row.artist,
+                    &row.album,
+                    &row.cover,
+                    row.duration_ms,
+                    &row.media_mid,
+                    row.vip,
+                )?;
                 tx.execute(
                     "INSERT INTO playlist_tracks(playlist_id,track_id,position,kind,online_id)
                      SELECT ?1,0,?2,kind,rid FROM online_tracks WHERE kind=?3 AND rid=?4
@@ -557,7 +607,7 @@ pub async fn add_online_tracks_to_playlist(
             row.duration_ms,
             &row.media_mid,
             row.vip,
-        );
+        )?;
         pos += 1;
         let inserted = tx
             .execute(
@@ -565,8 +615,7 @@ pub async fn add_online_tracks_to_playlist(
                  VALUES(?1, 0, ?2, ?3, ?4)",
                 rusqlite::params![playlist_id, pos, row.kind, row.rid],
             )
-            .map(|n| n > 0)
-            .unwrap_or(false);
+            .map_err(|e| e.to_string())? > 0;
         if inserted {
             added += 1;
         }
@@ -578,7 +627,7 @@ pub async fn add_online_tracks_to_playlist(
 #[tauri::command]
 pub async fn remove_playlist_entry(state: State<'_, AppState>, rowid: i64) -> Result<(), String> {
     let conn = state.db.lock();
-    db::remove_playlist_entry(&conn, rowid);
+    db::remove_playlist_entry(&conn, rowid)?;
     Ok(())
 }
 
@@ -588,7 +637,7 @@ pub async fn remove_playlist_entries(
     rowids: Vec<i64>,
 ) -> Result<(), String> {
     let conn = state.db.lock();
-    db::remove_playlist_entries(&conn, &rowids);
+    db::remove_playlist_entries(&conn, &rowids)?;
     Ok(())
 }
 
@@ -605,7 +654,7 @@ pub async fn save_manual_order(
         return Err(crate::i18n::pick("未知排序列表", "Unknown sort list").into());
     }
     let conn = state.db.lock();
-    db::save_manual_order(&conn, &list, &keys);
+    db::save_manual_order(&conn, &list, &keys)?;
     Ok(())
 }
 
@@ -630,6 +679,6 @@ pub async fn reorder_playlist(
     rowids: Vec<i64>,
 ) -> Result<(), String> {
     let conn = state.db.lock();
-    db::reorder_playlist(&conn, playlist_id, &rowids);
+    db::reorder_playlist(&conn, playlist_id, &rowids)?;
     Ok(())
 }

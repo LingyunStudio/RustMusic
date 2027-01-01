@@ -59,8 +59,12 @@ pub fn get(key: &str) -> Option<String> {
         Err(keyring::Error::NoEntry) => None,
         Err(_) => return None,
     };
-    cache().write().insert(key.to_string(), val.clone());
-    val
+    // A concurrent logout may have invalidated the key during the system read.
+    cache()
+        .write()
+        .entry(key.to_string())
+        .or_insert(val)
+        .clone()
 }
 
 /// 写入平台 token（空串 = 清除）
@@ -92,8 +96,9 @@ pub fn set(key: &str, value: &str) -> Result<(), String> {
 }
 
 /// 清除平台 token（幂等）
-pub fn clear(key: &str) {
-    let _ = set(key, "");
+pub fn clear(key: &str) -> Result<(), String> {
+    cache().write().insert(key.to_string(), None);
+    set(key, "")
 }
 
 /// 启动迁移：settings 表里的存量明文 token → keyring，成功后清除库内残留

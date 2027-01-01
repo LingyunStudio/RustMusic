@@ -105,7 +105,11 @@ pub async fn netease_play(app: AppHandle, request_id: u64, track: NeteasePlayReq
 }
 
 /// 同步任务体：取链是阻塞网络调用（经 blocking 在专用线程池执行）
-fn netease_play_task(app: &AppHandle, request_id: u64, track: NeteasePlayReq) -> Result<(), String> {
+fn netease_play_task(
+    app: &AppHandle,
+    request_id: u64,
+    track: NeteasePlayReq,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let music_u = netease_cookie(&state);
     let quality = {
@@ -114,14 +118,13 @@ fn netease_play_task(app: &AppHandle, request_id: u64, track: NeteasePlayReq) ->
     };
     let quality = super::resolve_quality("netease", &quality);
     let (url, br, ext, delivered_level) =
-        crate::netease::song_url(track.id, music_u.as_deref(), &quality)?
-            .ok_or_else(|| {
-                crate::i18n::pick(
-                    "该歌曲暂无可播放链接（可能需要登录，或需要有效 VIP 权益）",
-                    "No playable stream URL (login or active VIP membership may be required)",
-                )
-                .to_string()
-            })?;
+        crate::netease::song_url(track.id, music_u.as_deref(), &quality)?.ok_or_else(|| {
+            crate::i18n::pick(
+                "该歌曲暂无可播放链接（可能需要登录，或需要有效 VIP 权益）",
+                "No playable stream URL (login or active VIP membership may be required)",
+            )
+            .to_string()
+        })?;
     // 标签优先用服务端上报的实际交付档位（权益不足会降级：选"超清母带"
     // 可能实际交付无损 flac——此前只查扩展名，flac==flac 就漏报了）
     let quality_label = netease_level_label(&delivered_level)
@@ -147,6 +150,7 @@ fn netease_play_task(app: &AppHandle, request_id: u64, track: NeteasePlayReq) ->
     }
     let info = TrackInfo {
         preload_index: None,
+        request_id: None,
         id: None,
         kind: "netease".into(),
         path: String::new(),
@@ -162,8 +166,7 @@ fn netease_play_task(app: &AppHandle, request_id: u64, track: NeteasePlayReq) ->
     };
     let _ = app; // 事件由引擎发出
     engine_clone(&state).check_request(request_id)?;
-    super::record_online_play(&state, &info, "", false);
-    engine_clone(&state).play_url(request_id, url, info)
+    engine_clone(&state).play_url(request_id, url, info, ("").to_owned(), false)
 }
 
 #[tauri::command]
@@ -298,12 +301,11 @@ pub async fn netease_lyric(state: State<'_, AppState>, id: i64) -> Result<Lyrics
 pub async fn netease_logout(state: State<'_, AppState>) -> Result<(), String> {
     {
         let conn = state.db.lock();
-        db::set_setting(&conn, "netease_nickname", "");
-        db::set_setting(&conn, "netease_uid", "");
+        db::save_setting(&conn, "netease_nickname", "")?;
+        db::save_setting(&conn, "netease_uid", "")?;
     }
     super::blocking(|| {
-        crate::credentials::clear("netease_music_u");
-        Ok(())
+        crate::credentials::clear("netease_music_u")
     })
     .await
 }

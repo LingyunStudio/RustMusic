@@ -194,7 +194,12 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// 因此即使桌面歌词正在显示，隐藏主窗口后仍可安全挂起主 WebView 回收内存。
 pub(crate) fn suspend_main_webview(app: &AppHandle) {
     // The compact queue is an interactive client of the main store.
-    if crate::compact::is_visible(app) {
+    if app
+        .state::<AppState>()
+        .download_queue_busy
+        .load(Ordering::SeqCst)
+        || crate::compact::is_visible(app)
+    {
         return;
     }
     WAKE_GEN.fetch_add(1, Ordering::SeqCst);

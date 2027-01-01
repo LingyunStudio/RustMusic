@@ -83,13 +83,11 @@ pub async fn bilibili_status(state: State<'_, AppState>) -> Result<serde_json::V
 #[tauri::command]
 pub async fn bilibili_logout(state: State<'_, AppState>) -> Result<(), String> {
     super::blocking(|| {
-        crate::credentials::clear("bili_sessdata");
-        crate::credentials::clear("bili_buvid3");
-        Ok(())
+        crate::credentials::clear("bili_sessdata").and(crate::credentials::clear("bili_buvid3"))
     })
     .await?;
     let conn = state.db.lock();
-    db::set_setting(&conn, "bili_nickname", "");
+    db::save_setting(&conn, "bili_nickname", "")?;
     Ok(())
 }
 
@@ -385,6 +383,7 @@ fn bilibili_play_task(app: &AppHandle, request_id: u64, track: BiliPlayReq) -> R
     crate::bilibili::spawn_lyric_warmup(track.rid.clone());
     let info = TrackInfo {
         preload_index: None,
+        request_id: None,
         id: None,
         kind: "bilibili".into(),
         path: String::new(),
@@ -399,6 +398,5 @@ fn bilibili_play_task(app: &AppHandle, request_id: u64, track: BiliPlayReq) -> R
         quality: Some(quality),
     };
     engine_clone(&state).check_request(request_id)?;
-    super::record_online_play(&state, &info, "", false);
-    engine_clone(&state).play_url(request_id, audio_url, info)
+    engine_clone(&state).play_url(request_id, audio_url, info, ("").to_owned(), false)
 }

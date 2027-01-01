@@ -101,9 +101,11 @@ export function buildShuffleOrder(
 }
 
 const PROGRESS_KEY = "rustmusic.playProgress.v1";
-const MAX_SAVED_QUEUE = 1500;
+// Try the entire queue first. If WebView storage is full, preserve a bounded
+// window around the active track instead of discarding the latest session.
+const FALLBACK_SIZE = 1500;
 // 只弱引用上次保存的对象，避免会话记录阻止旧队列和各平台缓存被回收。
-let snapshot: { revision: string; start: number; refs: WeakRef<object>[] } | null = null;
+let snapshot: { revision: string; start: number; size: number; refs: WeakRef<object>[] } | null = null;
 let revision = 0;
 
 export function readPlaySession() {
@@ -123,13 +125,13 @@ export function readPlaySession() {
 }
 
 /** 持久化当前播放会话（循环/随机模式、队列、当前曲目及播放进度、队列引用的在线元数据） */
-export function persistPlaySession(st: Store) {
+export function persistPlaySession(st: Store, limit = st.queue.length) {
   try {
-    const refs = [st.queue, st.neteaseCache, st.qqCache, st.kugouCache, st.biliCache, st.ndCache];
+    const refs = [st.queue, ...(st.shuffleOrder ? [st.shuffleOrder] : []), st.neteaseCache, st.qqCache, st.kugouCache, st.biliCache, st.ndCache];
     const previous = snapshot;
     if (previous && previous.refs.every((ref, i) => ref.deref() === refs[i])) {
       const qIndex = st.qIndex - previous.start;
-      const size = Math.min(st.queue.length, MAX_SAVED_QUEUE);
+      const size = previous.size;
       if (qIndex >= 0 && qIndex < size) {
         localStorage.setItem(PROGRESS_KEY, JSON.stringify({
           revision: previous.revision, qIndex,
@@ -142,13 +144,13 @@ export function persistPlaySession(st: Store) {
     }
     let queueSlice = st.queue;
     let savedQIndex = st.qIndex;
-    if (queueSlice.length > MAX_SAVED_QUEUE) {
-      const half = Math.floor(MAX_SAVED_QUEUE / 2);
+    if (queueSlice.length > limit) {
+      const half = Math.floor(limit / 2);
       const start = Math.max(
         0,
-        Math.min(st.qIndex - half, queueSlice.length - MAX_SAVED_QUEUE)
+        Math.min(st.qIndex - half, queueSlice.length - limit)
       );
-      queueSlice = queueSlice.slice(start, start + MAX_SAVED_QUEUE);
+      queueSlice = queueSlice.slice(start, start + limit);
       savedQIndex = Math.max(0, st.qIndex - start);
     }
     const netease: Record<number, import("../types").NeteaseTrack> = {};
@@ -183,6 +185,9 @@ export function persistPlaySession(st: Store) {
       repeat: st.repeat,
       shuffle: st.shuffle,
       queue: queueSlice,
+      shuffleOrder: st.shuffle && st.shuffleOrder?.length === st.queue.length
+        ? st.shuffleOrder.map(i => i - (st.qIndex - savedQIndex)).filter(i => i >= 0 && i < queueSlice.length)
+        : undefined,
       qIndex: savedQIndex,
       upNextCount: Math.min(st.upNextCount, Math.max(0, queueSlice.length - 1 - savedQIndex)),
       current: st.current,
@@ -192,11 +197,14 @@ export function persistPlaySession(st: Store) {
     };
     localStorage.setItem(PLAY_SESSION_STORAGE_KEY, JSON.stringify(payload));
     snapshot = {
-      revision: payload.revision, start: st.qIndex - savedQIndex,
+      revision: payload.revision, size: queueSlice.length, start: st.qIndex - savedQIndex,
       refs: refs.map(obj => new WeakRef(obj)),
     };
   } catch {
-    // localStorage 满额或隐私模式不可用时静默忽略
+    if (limit > FALLBACK_SIZE) {
+      snapshot = null;
+      persistPlaySession(st, FALLBACK_SIZE);
+    }
   }
 }
 

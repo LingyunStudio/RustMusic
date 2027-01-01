@@ -17,6 +17,7 @@ let sleepQueueTarget = 0;
 let sleepQueueCount = 0;
 let eqTimer: ReturnType<typeof setTimeout> | null = null;
 let lyricsRequestGen = 0;
+let localRestoreKey: string | null = null;
 
 type AudioActionKeys =
   | "setVolume"
@@ -186,10 +187,11 @@ export function createAudioActions(set: SetFn, get: GetFn): Pick<Store, AudioAct
   },
   // ---------- 歌词 ----------
 
-  async loadLyricsByKey(key) {
+  async loadLyricsByKey(key, localOnly = false) {
     // 同 key 且已在加载/已加载：跳过（防止 pos 事件高频触发重复请求）；
     // 用单调代际号消除 A→B→A 切歌时的 ABA 竞态
-    if (get().lyricsFor === key) return;
+    if (get().lyricsFor === key && !(get().lyricsLoading && !localOnly && localRestoreKey === key)) return;
+    localRestoreKey = localOnly ? key : null;
     const myGen = ++lyricsRequestGen;
     set({ lyricsLoading: true, lyricsFor: key, lyrics: null });
     const [kind, ...rest] = key.split("-");
@@ -206,9 +208,9 @@ export function createAudioActions(set: SetFn, get: GetFn): Pick<Store, AudioAct
                 ? await api.navidromeLyric(id)
                 : kind === "bili"
                   ? await api.biliLyric(id)
-                  : await api.getLyrics(Number(id));
+                  : await api.getLyrics(Number(id), localOnly);
       if (myGen === lyricsRequestGen && get().lyricsFor === key) {
-        set({ lyrics: payload, lyricsLoading: false });
+        set({ lyrics: payload, lyricsLoading: false, lyricsFor: localOnly && !payload.lines.length ? null : key });
         pushDesktopLyrics(get());
       }
     } catch {
@@ -255,7 +257,7 @@ export function createAudioActions(set: SetFn, get: GetFn): Pick<Store, AudioAct
         break;
       case "play":
         if (!s.playing) {
-          if (isColdRestoredSession() || (s.queueFinished && s.queue.length)) {
+          if (!s.current || isColdRestoredSession() || (s.queueFinished && s.queue.length)) {
             s.togglePlay();
           } else {
             api.resume().catch(() => {});

@@ -76,34 +76,23 @@ fn play_source_task(app: &AppHandle, request_id: u64, id: i64) -> Result<(), Str
             if let Some(rid) = info.qid.clone() {
                 crate::bilibili::spawn_lyric_warmup(rid);
             }
-            // 记录最近播放（rid 与我喜欢/播放列表条目一致：BVxxx-cid）
-            {
-                let conn = state.db.lock();
-                db::record_play_online(
-                    &conn,
-                    "bilibili",
-                    info.qid.as_deref().unwrap_or(url.as_str()),
-                    &info.title,
-                    &info.artist,
-                    &info.album,
-                    &info.cover,
-                    info.duration_ms as i64,
-                    "",
-                    false,
-                );
-            }
-            state
-                .recent_rev
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return engine_clone(&state).play_url(request_id, audio_url, info);
+            return engine_clone(&state).play_url(
+                request_id,
+                audio_url,
+                info,
+                String::new(),
+                false,
+            );
         }
     }
     let item = {
         let conn = state.db.lock();
-        db::get_source(&conn, id).ok_or_else(|| crate::i18n::pick("音源不存在", "Source not found"))?
+        db::get_source(&conn, id)
+            .ok_or_else(|| crate::i18n::pick("音源不存在", "Source not found"))?
     };
     let info = TrackInfo {
         preload_index: None,
+        request_id: None,
         id: None,
         kind: "url".into(),
         path: String::new(),
@@ -125,5 +114,5 @@ fn play_source_task(app: &AppHandle, request_id: u64, id: i64) -> Result<(), Str
         kgid: None,
         quality: None,
     };
-    engine_clone(&state).play_url(request_id, item.url, info)
+    engine_clone(&state).play_url(request_id, item.url, info, String::new(), false)
 }

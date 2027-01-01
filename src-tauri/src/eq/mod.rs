@@ -56,6 +56,7 @@ pub struct EqShared {
     /// 倍速保持原调开关（默认 true：走 WSOLA 变速不变调；false：走传统采样率变调）
     pub pitch_preserve: AtomicBool,
     pub version: AtomicU64,
+    pub(crate) monitor: std::sync::OnceLock<std::thread::Thread>,
 }
 
 impl EqShared {
@@ -70,6 +71,7 @@ impl EqShared {
             speed: AtomicU32::new(1.0f32.to_bits()),
             pitch_preserve: AtomicBool::new(true),
             version: AtomicU64::new(1),
+            monitor: std::sync::OnceLock::new(),
         }
     }
 
@@ -371,6 +373,16 @@ impl<S: Source> EqSource<S> {
             *pending_r = Some(r);
         }
         Some(l)
+    }
+}
+
+// Rodio releases a completed source after updating its queue length. Wake
+// the monitor without doing I/O or acquiring the player's locks in the mixer.
+impl<S> Drop for EqSource<S> {
+    fn drop(&mut self) {
+        if let Some(monitor) = self.shared.monitor.get() {
+            monitor.unpark();
+        }
     }
 }
 

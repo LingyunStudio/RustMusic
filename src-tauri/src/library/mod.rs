@@ -3,6 +3,7 @@
 mod covers;
 mod metadata;
 mod scanner;
+pub(crate) mod write;
 mod tags;
 
 use std::path::Path;

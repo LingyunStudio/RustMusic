@@ -223,9 +223,13 @@ pub(crate) fn save_qq_credential(
     Ok(())
 }
 
-pub(crate) fn clear_qq_session(app: Option<&AppHandle>, state: &AppState, emit_expired: bool) {
+pub(crate) fn clear_qq_session(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    emit_expired: bool,
+) -> Result<(), String> {
     let _write = SESSION_WRITE.lock().unwrap();
-    clear_locked(app, state, emit_expired);
+    clear_locked(app, state, emit_expired)
 }
 
 pub(crate) fn clear_qq_if_current(
@@ -238,15 +242,18 @@ pub(crate) fn clear_qq_if_current(
     if QQ_SESSION_GEN.load(Ordering::SeqCst) != generation {
         return false;
     }
-    clear_locked(app, state, emit);
-    true
+    clear_locked(app, state, emit).is_ok()
 }
 
-fn clear_locked(app: Option<&AppHandle>, state: &AppState, emit_expired: bool) {
+fn clear_locked(
+    app: Option<&AppHandle>,
+    state: &AppState,
+    emit_expired: bool,
+) -> Result<(), String> {
     QQ_SESSION_GEN.fetch_add(1, Ordering::SeqCst);
     *SESSION_CACHE.lock().unwrap() = None;
-    crate::credentials::clear("qq_session");
-    crate::credentials::clear("qq_musickey");
+    let cleared =
+        crate::credentials::clear("qq_session").and(crate::credentials::clear("qq_musickey"));
     {
         let conn = state.db.lock();
         db::set_setting(&conn, "qq_musicid", "");
@@ -259,6 +266,7 @@ fn clear_locked(app: Option<&AppHandle>, state: &AppState, emit_expired: bool) {
             let _ = h.emit("qq://session-expired", json!({}));
         }
     }
+    cleared
 }
 
 pub(crate) fn refresh_qq_session_locked(
@@ -304,7 +312,9 @@ pub(crate) fn refresh_qq_session_locked(
                 )
             {
                 eprintln!("[qq] 登录态已过期且无法自动续期（{err:?}），需重新扫码");
-                clear_locked(app, state, true);
+                if let Err(e) = clear_locked(app, state, true) {
+                    eprintln!("[qq] {e}");
+                }
             } else {
                 eprintln!("[qq] 登录凭证续期未通过（保留本地凭据待下次重试）：{err:?}");
             }

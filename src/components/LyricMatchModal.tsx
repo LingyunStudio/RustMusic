@@ -116,7 +116,15 @@ export default function LyricMatchModal({
     if (!lyrics || !lyrics.lines.length || exporting) return;
     setExporting(mode);
     try {
-      await api.exportLocalLyric(trackId, mode, lyrics);
+      try {
+        await api.exportLocalLyric(trackId, mode, lyrics);
+      } catch (error) {
+        if (mode !== "sidecar" || String(error) !== "LRC_EXISTS") throw error;
+        const { confirm } = await import("@tauri-apps/plugin-dialog");
+        const replace = await confirm(tr("同名 .lrc 已存在，覆盖后原歌词将丢失。确定覆盖？", "An existing .lrc will be replaced. Continue?"), { kind: "warning" });
+        if (!replace) return;
+        await api.exportLocalLyric(trackId, mode, lyrics, true);
+      }
       toast(
         mode === "sidecar"
           ? tr("已保存为同目录 .lrc 文件", "Saved as sidecar .lrc file")

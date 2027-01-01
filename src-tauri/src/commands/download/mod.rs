@@ -7,6 +7,18 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::db;
 use crate::provider_auth::{bili_cookies_opt, kg_prepare, netease_cookie, qq_with_auto_refresh};
 use crate::AppState;
+// The serial dispatcher and rate-limit cooldown live in the main WebView.
+#[tauri::command]
+pub fn set_download_queue_busy(app: AppHandle, state: State<'_, AppState>, busy: bool) {
+    use std::sync::atomic::Ordering;
+    state.download_queue_busy.store(busy, Ordering::SeqCst);
+    if !busy {
+        crate::webview_suspend::schedule_resuspend(&app);
+    } else if state.webview_suspended.load(Ordering::SeqCst) {
+        crate::webview_suspend::resume_main_webview(&app, true);
+    }
+}
+
 // ---------- 在线歌曲收藏到本地 / 歌单导入 ----------
 
 #[derive(serde::Deserialize)]
@@ -102,10 +114,10 @@ pub async fn like_online(
             duration_ms.unwrap_or(0),
             &media_mid.unwrap_or_default(),
             vip.unwrap_or(false),
-        );
-        db::like_online_track(&conn, &kind, &rid);
+        )?;
+        db::like_online_track(&conn, &kind, &rid)?;
     } else {
-        db::unlike_online_track(&conn, &kind, &rid);
+        db::unlike_online_track(&conn, &kind, &rid)?;
     }
     Ok(())
 }
@@ -322,7 +334,12 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
         }
     }
     let _guard = Guard(reg_key);
-    let part = dest.with_file_name(format!("{initial_name}.part"));
+    let part = tempfile::Builder::new()
+        .prefix(".rustmusic-download-")
+        .suffix(".part")
+        .tempfile_in(&dir)
+        .map_err(|e| e.to_string())?
+        .into_temp_path();
     let result = download_to_dest(
         app,
         &state,
@@ -331,16 +348,12 @@ fn download_online_task(app: &AppHandle, req: OnlineSaveReq) -> Result<serde_jso
         &title,
         &base_dir,
         &dest,
-        &part,
+        part,
         ext == "auto",
     );
     match result {
         Ok(final_name) => Ok(serde_json::json!({ "name": final_name, "quality": q_label })),
-        Err(e) => {
-            // 失败清掉半成品 .part，避免下次扫描把坏文件吸收入库
-            let _ = std::fs::remove_file(&part);
-            Err(e)
-        }
+        Err(e) => Err(e),
     }
 }
 
@@ -353,15 +366,19 @@ fn download_to_dest(
     title: &str,
     base_dir: &std::path::Path,
     dest: &std::path::Path,
-    part: &std::path::Path,
+    temporary: tempfile::TempPath,
     auto_ext: bool,
 ) -> Result<String, String> {
-    let mut file = std::fs::File::create(part).map_err(|e| {
-        crate::i18n::pick(
-            format!("创建缓存文件失败: {e}"),
-            format!("Failed to create temp file: {e}"),
-        )
-    })?;
+    let part: &std::path::Path = temporary.as_ref();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(part)
+        .map_err(|e| {
+            crate::i18n::pick(
+                format!("创建缓存文件失败: {e}"),
+                format!("Failed to create temp file: {e}"),
+            )
+        })?;
     let (total, reader) = http_get_for(&req.kind, url)?;
     let mut reader = reader.take(MAX_DOWNLOAD);
     let mut buf = [0u8; 64 * 1024];
@@ -471,7 +488,7 @@ fn download_to_dest(
             .into(),
         );
     }
-    if let Err(e) = std::fs::rename(part, &final_dest) {
+    if let Err(e) = temporary.persist_noclobber(&final_dest) {
         return finish_err(crate::i18n::pick(
             format!("保存文件失败: {e}"),
             format!("Failed to save file: {e}"),
@@ -533,15 +550,19 @@ fn download_to_dest(
         } else {
             req.cover_url.clone()
         };
-        write_tags(
-            &final_dest,
-            title,
-            &req.artist,
-            &req.album,
-            &req.cover_url,
-            &resolved_cover,
-            lyrics.as_deref(),
-        );
+        // A failed tag writer must not damage the already verified download.
+        let _ = crate::library::write::replace(&final_dest, true, true, |copy| {
+            write_tags(
+                copy,
+                title,
+                &req.artist,
+                &req.album,
+                &req.cover_url,
+                &resolved_cover,
+                lyrics.as_deref(),
+            );
+            Ok(())
+        });
     }
 
     // 4) 解析入库 + 标记已下载 + 保存目录纳入扫描。
@@ -551,10 +572,9 @@ fn download_to_dest(
     let mut track = match parsed {
         Some(t) if t.duration > 0.0 || crate::engine::has_audio_frame(&final_dest) => t,
         _ => {
-            let _ = std::fs::remove_file(&final_dest);
             return Err(crate::i18n::pick(
-                "下载的文件无法解析为有效音频，已删除",
-                "Downloaded file is not valid audio and was removed",
+                "下载文件已保留，但无法读取音频元数据",
+                "Downloaded file preserved but metadata could not be read",
             )
             .into());
         }
@@ -564,8 +584,9 @@ fn download_to_dest(
         track.duration = req.duration_ms as f64 / 1000.0;
     }
     {
-        let conn = state.db.lock();
-        db::upsert_track(&conn, &track);
+        let guard = state.db.lock();
+        let conn = guard.unchecked_transaction().map_err(|e| e.to_string())?;
+        db::upsert_track(&conn, &track)?;
         // 先确保 online_tracks 存在该记录（从搜索页直接下载从未播放/收藏的曲目时也能记入下载历史）
         db::upsert_online_track(
             &conn,
@@ -578,12 +599,13 @@ fn download_to_dest(
             req.duration_ms as i64,
             &req.media_mid,
             false,
-        );
-        db::mark_online_downloaded(&conn, &req.kind, &req.id);
+        )?;
+        db::mark_online_downloaded(&conn, &req.kind, &req.id, &track.path)?;
         // 登记下载根目录（而非单个歌单子目录），扫描器 WalkDir 会递归扫描全部子目录，
         // 避免监控目录列表膨胀，也让资料库的按目录分类直接展示各歌单子目录
         let norm_dir = crate::fs_util::norm_path(base_dir);
-        let _ = db::add_folder(&conn, &norm_dir);
+        db::add_folder(&conn, &norm_dir)?;
+        conn.commit().map_err(|e| e.to_string())?;
     }
     state
         .library_rev
@@ -632,7 +654,7 @@ pub async fn downloaded_online_list(
         .map(|e| crate::models::PlaylistEntryMeta {
             rowid: 0,
             kind: e.kind,
-            track_id: None,
+            track_id: (e.track_id > 0).then_some(e.track_id),
             online_id: Some(e.online_id),
             title: e.title,
             artist: e.artist,
@@ -691,7 +713,14 @@ pub async fn save_dir_set(state: State<'_, AppState>, dir: String) -> Result<(),
         return Err(crate::i18n::pick("该路径不是文件夹", "Path is not a directory").into());
     }
     let conn = state.db.lock();
-    db::set_setting(&conn, "save_dir", &dir);
+    if super::settings::is_subpath(&p, &state.cache_root()) {
+        return Err(crate::i18n::pick(
+            "不能保存到缓存目录内",
+            "Cannot save inside the managed cache",
+        )
+        .into());
+    }
+    db::save_setting(&conn, "save_dir", &dir)?;
     Ok(())
 }
 

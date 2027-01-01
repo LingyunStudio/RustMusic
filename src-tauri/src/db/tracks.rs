@@ -70,14 +70,14 @@ pub fn add_folder(conn: &Connection, path: &str) -> Result<(i64, bool), String> 
     }
 }
 
-pub fn remove_folder(conn: &Connection, id: i64) {
-    let path: Option<String> = conn
+pub fn remove_folder(conn: &Connection, id: i64) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let path: Option<String> = tx
         .query_row("SELECT path FROM folders WHERE id = ?1", params![id], |r| {
             r.get(0)
         })
         .optional()
-        .ok()
-        .flatten();
+        .map_err(|e| e.to_string())?;
     if let Some(p) = path {
         // 软删除该文件夹下的全部曲目（missing=1）：
         // 记录保留（喜欢/最近播放仍显示），文件夹重新添加后扫描复活。
@@ -124,15 +124,16 @@ pub fn remove_folder(conn: &Connection, id: i64) {
             })
             .collect();
         if !hit.is_empty() {
-            if let Ok(tx) = conn.unchecked_transaction() {
-                for x in &hit {
-                    let _ = tx.execute("UPDATE tracks SET missing = 1 WHERE path = ?1", params![x]);
-                }
-                let _ = tx.commit();
+            for x in &hit {
+                tx.execute("UPDATE tracks SET missing = 1 WHERE path = ?1", params![x])
+                    .map_err(|e| e.to_string())?;
             }
         }
     }
-    let _ = conn.execute("DELETE FROM folders WHERE id = ?1", params![id]);
+    tx.execute("DELETE FROM folders WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 // ---------- tracks ----------
@@ -157,8 +158,8 @@ pub struct NewTrack {
     pub mtime: i64,
 }
 
-pub fn upsert_track(conn: &Connection, t: &NewTrack) {
-    let _ = conn.execute(
+pub fn upsert_track(conn: &Connection, t: &NewTrack) -> Result<(), String> {
+    conn.execute(
         r#"INSERT INTO tracks(path, title, artist, album, album_artist, track_no, disc, year,
              duration, format, bitrate, sample_rate, bit_depth, cover, lrc_path, size, mtime, added_at)
            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
@@ -171,7 +172,8 @@ pub fn upsert_track(conn: &Connection, t: &NewTrack) {
             t.duration, t.format, t.bitrate, t.sample_rate, t.bit_depth, t.cover, t.lrc_path,
             t.size, t.mtime, now_secs(),
         ],
-    );
+    ).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -187,10 +189,10 @@ pub fn update_track_tags(
     size: i64,
     mtime: i64,
 ) -> Option<TrackMeta> {
-    let _ = conn.execute(
+    conn.execute(
         "UPDATE tracks SET title=?2, artist=?3, album=?4, album_artist=?5, track_no=?6, year=?7, size=?8, mtime=?9 WHERE id=?1",
         params![id, title, artist, album, album_artist, track_no, year, size, mtime],
-    );
+    ).ok()?;
     get_track(conn, id)
 }
 
@@ -210,7 +212,11 @@ pub fn track_paths(conn: &Connection) -> Vec<(String, i64, i64, f64)> {
 /// 扫描被误标丢失（“拖入的单曲在下次扫描后从资料库消失”的根因）。
 /// 只更新状态真正变化的行：SQLite 对值未变的 UPDATE 也会重写行弄脏页，
 /// 大库一次扫描曾把整张表无差别重写一遍。
-pub fn delete_missing(conn: &Connection, seen: &HashSet<String>, folder_prefixes: &[String]) {
+pub fn delete_missing(
+    conn: &Connection,
+    seen: &HashSet<String>,
+    folder_prefixes: &[String],
+) -> Result<(), String> {
     let sep = std::path::MAIN_SEPARATOR;
     // 前缀小写比较（Windows 路径大小写不敏感）；目录以平台分隔符结尾匹配子路径
     let prefixes: Vec<String> = folder_prefixes
@@ -234,7 +240,7 @@ pub fn delete_missing(conn: &Connection, seen: &HashSet<String>, folder_prefixes
             .unwrap_or_default(),
         Err(e) => {
             eprintln!("[db] 读取曲目状态失败: {e}");
-            return;
+            return Ok(());
         }
     };
     let mut to_stale: Vec<String> = Vec::new();
@@ -256,24 +262,19 @@ pub fn delete_missing(conn: &Connection, seen: &HashSet<String>, folder_prefixes
         }
     }
     if to_stale.is_empty() && to_revive.is_empty() {
-        return;
+        return Ok(());
     }
-    let Ok(tx) = conn.unchecked_transaction() else {
-        for p in &to_stale {
-            let _ = conn.execute("UPDATE tracks SET missing = 1 WHERE path = ?1", params![p]);
-        }
-        for p in &to_revive {
-            let _ = conn.execute("UPDATE tracks SET missing = 0 WHERE path = ?1", params![p]);
-        }
-        return;
-    };
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     for p in &to_stale {
-        let _ = tx.execute("UPDATE tracks SET missing = 1 WHERE path = ?1", params![p]);
+        tx.execute("UPDATE tracks SET missing = 1 WHERE path = ?1", params![p])
+            .map_err(|e| e.to_string())?;
     }
     for p in &to_revive {
-        let _ = tx.execute("UPDATE tracks SET missing = 0 WHERE path = ?1", params![p]);
+        tx.execute("UPDATE tracks SET missing = 0 WHERE path = ?1", params![p])
+            .map_err(|e| e.to_string())?;
     }
-    let _ = tx.commit();
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn row_to_meta(r: &Row) -> rusqlite::Result<TrackMeta> {
@@ -396,75 +397,61 @@ pub fn referenced_covers(conn: &Connection) -> HashSet<String> {
         .unwrap_or_default()
 }
 
-pub fn delete_track(conn: &Connection, id: i64) {
+pub fn delete_track(conn: &Connection, id: i64) -> Result<(), String> {
+    conn.execute(
+        "UPDATE online_tracks SET downloaded=0, download_path=''
+                  WHERE download_path=(SELECT path FROM tracks WHERE id=?1)",
+        [id],
+    )
+    .map_err(|e| e.to_string())?;
     let row_key = format!("track:{id}");
     let tid_str = id.to_string();
-    let _ = conn.execute("DELETE FROM tracks WHERE id = ?1", params![id]);
-    let _ = conn.execute("DELETE FROM liked WHERE track_id = ?1", params![id]);
-    let _ = conn.execute("DELETE FROM stats WHERE track_id = ?1", params![id]);
-    let _ = conn.execute(
+    conn.execute("DELETE FROM tracks WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM liked WHERE track_id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM stats WHERE track_id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    conn.execute(
         "DELETE FROM playlist_tracks WHERE track_id = ?1 AND kind = 'local'",
         params![id],
-    );
-    let _ = conn.execute(
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
         "DELETE FROM manual_order WHERE list IN ('library', 'liked') AND row_key = ?1",
         params![row_key],
-    );
-    let _ = conn.execute(
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
         "DELETE FROM lyrics_cache WHERE kind IN ('local_manual', 'local_auto') AND rid = ?1",
         params![tid_str],
-    );
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
-pub fn delete_tracks(conn: &Connection, ids: &[i64]) {
-    if ids.is_empty() {
-        return;
+pub fn delete_tracks(conn: &Connection, ids: &[i64]) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    for &id in ids {
+        delete_track(&tx, id)?;
     }
-    match conn.unchecked_transaction() {
-        Ok(tx) => {
-            for &id in ids {
-                let row_key = format!("track:{id}");
-                let tid_str = id.to_string();
-                let _ = tx.execute("DELETE FROM tracks WHERE id = ?1", params![id]);
-                let _ = tx.execute("DELETE FROM liked WHERE track_id = ?1", params![id]);
-                let _ = tx.execute("DELETE FROM stats WHERE track_id = ?1", params![id]);
-                let _ = tx.execute(
-                    "DELETE FROM playlist_tracks WHERE track_id = ?1 AND kind = 'local'",
-                    params![id],
-                );
-                let _ = tx.execute(
-                    "DELETE FROM manual_order WHERE list IN ('library', 'liked') AND row_key = ?1",
-                    params![row_key],
-                );
-                let _ = tx.execute(
-                    "DELETE FROM lyrics_cache WHERE kind IN ('local_manual', 'local_auto') AND rid = ?1",
-                    params![tid_str],
-                );
-            }
-            if let Err(e) = tx.commit() {
-                eprintln!("[db] delete_tracks commit 失败: {e}");
-            }
-        }
-        Err(e) => {
-            eprintln!("[db] delete_tracks 开启事务失败，回退逐条删除: {e}");
-            for &id in ids {
-                delete_track(conn, id);
-            }
-        }
-    }
+    tx.commit().map_err(|e| e.to_string())
 }
 
-pub fn like_track(conn: &Connection, id: i64, on: bool) {
+pub fn like_track(conn: &Connection, id: i64, on: bool) -> Result<(), String> {
     if on {
         // 重复喜欢不刷新时间戳（ON CONFLICT DO NOTHING），保持首次喜欢时间
-        let _ = conn.execute(
+        conn.execute(
             "INSERT INTO liked(track_id, liked_at) VALUES(?1, ?2)
              ON CONFLICT(track_id) DO NOTHING",
             params![id, now_secs()],
-        );
+        )
+        .map_err(|e| e.to_string())?;
     } else {
-        let _ = conn.execute("DELETE FROM liked WHERE track_id = ?1", params![id]);
+        conn.execute("DELETE FROM liked WHERE track_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
     }
+    Ok(())
 }
 
 pub fn record_play(conn: &Connection, id: i64) {

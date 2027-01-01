@@ -27,21 +27,34 @@ impl AudioIndex {
         }
         Ok(index)
     }
+}
 
-    fn best(&self, dir: &Path, prefix: String) -> Option<PathBuf> {
-        self.0.range(prefix.clone()..)
-            .take_while(|name| name.starts_with(&prefix))
-            .filter_map(|name| {
-                let path = dir.join(name);
-                let meta = path.metadata().ok()?;
-                (meta.is_file() && meta.len() > 0).then(|| (meta.len(), path))
-            })
-            .max_by_key(|(size, _)| *size)
-            .map(|(_, path)| path)
-    }
+fn audio_id(kind: &str, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(format!("{kind}\0{id}")))
+}
+
+// Encode the actual delivered quality losslessly, including non-ASCII labels.
+fn quality_suffix(label: Option<&str>) -> String {
+    label
+        .filter(|s| !s.is_empty())
+        .map(|s| hex::encode(&s.as_bytes()[..s.len().min(48)]))
+        .unwrap_or_else(|| "00".to_owned())
+}
+
+fn decode_label(encoded: &str) -> Option<String> {
+    String::from_utf8(hex::decode(encoded).ok()?).ok()
 }
 
 impl Engine {
+    pub fn cache_root(&self) -> PathBuf {
+        self.downloads_dir
+            .read()
+            .parent()
+            .expect("managed downloads path")
+            .to_owned()
+    }
+
     // ---------- 在线音源 ----------
 
     /// 稳定的缓存键：网易云/QQ 的 CDN 直链每次请求都带新的签名参数，
@@ -63,63 +76,15 @@ impl Engine {
                 )
             })
             .unwrap_or_else(|| "bin".into());
-        // 实际音质（FLAC 按无损档），落到缓存键里：换音质后不命中旧缓存
-        let q = info
-            .quality
-            .as_deref()
-            .map(|q| {
-                if q.eq_ignore_ascii_case("flac") {
-                    "flac".to_string()
-                } else {
-                    q.replace([' ', 'k'], "")
-                }
-            })
-            .unwrap_or_else(|| "d".into());
-        let sanitize_seg = |s: &str| -> String {
-            let clean: String = s
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .take(96)
-                .collect();
-            if clean.is_empty() {
-                "x".into()
-            } else {
-                clean
-            }
+        let raw = match info.kind.as_str() {
+            "netease" => info.nid.map(|id| id.to_string()),
+            "kugou" => info.kgid.clone(),
+            "qq" | "bilibili" | "navidrome" => info.qid.clone(),
+            _ => None,
         };
-        let q = sanitize_seg(&q);
-        // 酷狗的稳定标识在 kgid 字段（其它源都在 qid/nid）——此前匹配元组
-        // 只看 qid，kugou 臂永远落空，全部退化成 URL 哈希键：CDN 直链带
-        // 轮换签名 → 键每次都变 → 酷狗缓存永远不命中、每次播放都重新下载
-        let key = match (
-            info.kind.as_str(),
-            info.nid,
-            info.qid.as_deref(),
-            info.kgid.as_deref(),
-        ) {
-            ("netease", Some(nid), _, _) => format!("net-{nid}-{q}"),
-            ("qq", _, Some(qid), _) => format!("qq-{}-{q}", sanitize_seg(qid)),
-            ("kugou", _, _, Some(kgid)) => format!("kug-{}-{q}", sanitize_seg(kgid)),
-            // B 站：qid 承载 "bvid-cid"，同一分P同一音质只缓存一份
-            ("bilibili", _, Some(qid), _) => format!("bili-{}-{q}", sanitize_seg(qid)),
-            // Navidrome：qid 为歌曲 id（流地址里的 salt/token 每次都变，
-            // 不能按 URL 哈希，否则永远不命中缓存）
-            ("navidrome", _, Some(qid), _) => format!("nd-{}-{q}", sanitize_seg(qid)),
-            // 自定义在线音源没有稳定 ID，仍按 URL 哈希
-            _ => {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                url.hash(&mut h);
-                format!("url-{h:016x}-{q}", h = h.finish())
-            }
-        };
-        (key, ext)
+        let id = audio_id(&info.kind, raw.as_deref().unwrap_or(url));
+        let q = quality_suffix(info.quality.as_deref());
+        (format!("{id}-{q}"), ext)
     }
 
     fn cache_path_for(&self, key: &str, ext: &str) -> PathBuf {
@@ -127,37 +92,41 @@ impl Engine {
     }
 
     /// 查找已完整落盘的在线曲目音频缓存（供后台免唤醒预载续播复用）：
-    /// 排除 `.part` / `.rm_migrating` 未完成临时文件，若同一曲目存在多档音质缓存则优先取体积最大的文件。
-    pub fn find_cached_online_file(&self, kind: &str, raw_id: &str) -> Option<PathBuf> {
-        let prefix_tag = match kind {
-            "netease" => "net",
-            "qq" => "qq",
-            "kugou" => "kug",
-            "bilibili" => "bili",
-            "navidrome" => "nd",
-            _ => return None,
-        };
-        let clean_id: String = raw_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .take(96)
-            .collect();
-        if clean_id.is_empty() {
-            return None;
-        }
-        let prefix = format!("{prefix_tag}-{clean_id}-");
+    /// Preload only the requested tier. Unknown tiers require normal provider resolution.
+    pub fn find_cached_online_file(
+        &self,
+        kind: &str,
+        raw_id: &str,
+        requested: &str,
+    ) -> Option<(PathBuf, Option<String>)> {
         let dir = self.downloads_dir.read();
         let mut index = self.cache_index.lock();
         if index.is_none() {
             *index = Some(AudioIndex::scan(&dir).ok()?);
         }
-        index.as_ref()?.best(&dir, prefix)
+        let prefix = format!("{}-", audio_id(kind, raw_id));
+        let rank = crate::commands::quality::quality_key_rank(requested);
+        let idx = index.as_ref()?;
+        idx.0
+            .range(prefix.clone()..)
+            .take_while(|n| n.starts_with(&prefix))
+            .find_map(|name| {
+                if !crate::cache_dir::audio_name(name, false) {
+                    return None;
+                }
+                let code = name.strip_prefix(&prefix)?.split_once('.')?.0;
+                let label = decode_label(code)?;
+                if matches!(kind, "netease" | "qq" | "kugou")
+                    && (rank == 0 || crate::commands::quality::quality_label_rank(&label) != rank)
+                {
+                    return None;
+                }
+                let path = dir.join(name);
+                path.symlink_metadata()
+                    .ok()
+                    .filter(|m| m.is_file() && m.len() > 0)?;
+                Some((path, (code != "00").then_some(label)))
+            })
     }
 
     fn update_index(&self, path: &Path, add: bool) {
@@ -197,6 +166,8 @@ impl Engine {
         request_id: u64,
         url: String,
         info: TrackInfo,
+        media_mid: String,
+        vip: bool,
     ) -> Result<(), String> {
         self.check_request(request_id)?;
         let url = url.trim().to_string();
@@ -214,8 +185,27 @@ impl Engine {
             )
             .into());
         }
+        let record = {
+            let app = self.app.clone();
+            let meta = info.clone();
+            move || {
+                crate::commands::record_online_play(
+                    &app.state::<crate::AppState>(),
+                    &meta,
+                    &media_mid,
+                    vip,
+                );
+            }
+        };
         let (key, ext) = self.cache_key_for(&url, &info);
         let cache = self.cache_path_for(&key, &ext);
+        if !cache.parent().is_some_and(crate::cache_dir::managed) {
+            return Err(crate::i18n::pick(
+                "缓存目录不可用，请重新选择",
+                "Cache directory unavailable",
+            )
+            .into());
+        }
         let replay = self
             .active_streaming
             .read()
@@ -228,9 +218,17 @@ impl Engine {
         if replay.is_some() {
             let mut info = info;
             info.path = cache.to_string_lossy().into_owned();
-            return self.play_requested(request_id, info);
+            return self.play_requested(request_id, info).inspect(|_| record());
         }
-        if cache.exists() && cache.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+        if cache.symlink_metadata().is_ok_and(|m| m.is_file()) && !super::has_audio_frame(&cache) {
+            self.check_request(request_id)?;
+            std::fs::remove_file(&cache).map_err(|e| e.to_string())?;
+            self.update_index(&cache, false);
+        }
+        if cache
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+        {
             // 命中缓存：更新访问时间（LRU 依据），当前曲目直接播放
             let _ = filetime::set_file_mtime(
                 &cache,
@@ -241,7 +239,7 @@ impl Engine {
             if info.duration_ms == 0 {
                 info.duration_ms = probe_duration(&cache);
             }
-            return self.play_requested(request_id, info);
+            return self.play_requested(request_id, info).inspect(|_| record());
         }
         // 用稳定缓存键 key 登记“用户正在等待播放的目标”：重切回正在下载的同一首歌时
         // 即使服务端签发了新的临时签名直链 url_2 != url_1，仍能准确匹配并触发起播
@@ -265,6 +263,13 @@ impl Engine {
             if let Some(shared) = dl.get(&key) {
                 (Arc::clone(shared), true)
             } else {
+                if dl.len() >= 6 {
+                    return Err(crate::i18n::pick(
+                        "正在释放旧下载，请稍后重试",
+                        "Too many active downloads, retry shortly",
+                    )
+                    .into());
+                }
                 let shared = crate::streaming::StreamingDownload::new(
                     cache.with_extension(format!("{}.{}.part", std::process::id(), request_id)),
                     cache.clone(),
@@ -286,8 +291,10 @@ impl Engine {
             let engine = Arc::clone(&engine);
             let shared = Arc::clone(&shared);
             let progress_key = key.clone();
+            let record = record.clone();
             let key = key.clone();
             let mut info = info.clone();
+            info.request_id = Some(request_id);
             info.path = cache.to_string_lossy().into_owned();
             std::thread::spawn(move || {
                 let (_, done, failed) = shared.wait_prebuffer(prebuffer_bytes);
@@ -335,6 +342,8 @@ impl Engine {
                     intent.pending = false;
                     intent.streaming = true;
                     drop(intent);
+                    drop(_tx);
+                    record();
                     let _ = engine.app.emit(
                         "download://progress",
                         serde_json::json!({ "url": progress_key, "done": true, "stream": true }),
@@ -357,7 +366,10 @@ impl Engine {
             let waiting = engine.intent.lock().claim(&key);
             let (id, was_streaming, error) = match result {
                 Err(error) => {
-                    let streaming = engine.active_streaming.read().as_ref()
+                    let streaming = engine
+                        .active_streaming
+                        .read()
+                        .as_ref()
                         .is_some_and(|(_, active)| Arc::ptr_eq(active, &shared));
                     let intent = engine.intent.lock();
                     if waiting.is_none() && (!streaming || !intent.streaming) {
@@ -369,6 +381,7 @@ impl Engine {
                     (id, waiting.is_none(), error)
                 }
                 Ok(()) => {
+                    let mut started = false;
                     let failure = waiting.and_then(|id| {
                         let part = shared.part.clone();
                         let deferred = !cache.exists()
@@ -376,6 +389,7 @@ impl Engine {
                             && std::fs::rename(&part, &cache).is_err();
                         let probe_path = if deferred { &part } else { &cache };
                         let mut info = info;
+                        info.request_id = Some(id);
                         info.path = cache.to_string_lossy().into_owned();
                         if info.duration_ms == 0 {
                             info.duration_ms = probe_duration(probe_path);
@@ -393,10 +407,14 @@ impl Engine {
                             }
                         }
                         let result = engine.start_file_locked(info);
+                        started = result.is_ok();
                         engine.finish_request(id).ok()?;
                         result.err().map(|error| (id, false, error))
                     });
                     drop(_tx);
+                    if started {
+                        record();
+                    }
                     engine.update_index(&cache, true);
                     engine.evict_cache();
                     let Some(failure) = failure else { return };
@@ -428,17 +446,13 @@ impl Engine {
     fn cache_entries(&self) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
         let mut out = Vec::new();
         let dir = self.downloads_dir.read().clone();
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for e in rd.flatten() {
+        {
+            for e in crate::cache_dir::entries(&dir, |n| crate::cache_dir::audio_name(n, false)) {
                 let p = e.path();
-                if matches!(
-                    p.extension().and_then(|x| x.to_str()),
-                    Some("part" | "rm_migrating")
-                ) {
+                let Ok(meta) = e.metadata() else { continue };
+                if !meta.is_file() {
                     continue;
                 }
-                let Ok(meta) = e.metadata() else { continue };
-                if !meta.is_file() { continue; }
                 let mtime = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
                 out.push((p, meta.len(), mtime));
             }
@@ -449,16 +463,10 @@ impl Engine {
     /// 当前缓存占用（字节）与文件数（直接遍历累加，不分配/排序条目列表）
     pub fn cache_usage(&self) -> (u64, u32) {
         let dir = self.downloads_dir.read().clone();
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            return (0, 0);
-        };
+        let rd = crate::cache_dir::entries(&dir, |n| crate::cache_dir::audio_name(n, false));
         let mut total = 0u64;
         let mut count = 0u32;
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|x| x.to_str()) == Some("part") {
-                continue;
-            }
+        for e in rd {
             if let Ok(meta) = e.metadata() {
                 if meta.is_file() {
                     total += meta.len();
@@ -504,8 +512,8 @@ impl Engine {
         }
         // 同步清掉失败残留的孤立 .part 文件（排除正在下载中的键）
         let dir = self.downloads_dir.read().clone();
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for e in rd.flatten() {
+        {
+            for e in crate::cache_dir::entries(&dir, |n| crate::cache_dir::audio_name(n, true)) {
                 let p = e.path();
                 if p.extension().and_then(|x| x.to_str()) != Some("part") {
                     continue;
@@ -566,7 +574,7 @@ impl Engine {
             if total <= limit {
                 break;
             }
-            if !playing.is_empty() && *p == PathBuf::from(&playing) {
+            if !playing.is_empty() && p == Path::new(&playing) {
                 continue;
             }
             if std::fs::remove_file(p).is_ok() {
@@ -597,7 +605,7 @@ fn download_inner(
         .unwrap_or_else(|| dest.with_extension("part"));
     // 复用共享直连连接池（国内音源一律直连）；Navidrome 自建服可能部署在海外，
     // 按「直连优先 → 传输失败自动切系统代理」处理。
-    let resp = if key.starts_with("nd-") {
+    let resp = if info.kind == "navidrome" {
         crate::net::call_direct_then_proxy(url, Duration::from_secs(30), |agent| {
             agent.get(url).timeout(Duration::from_secs(600)).call()
         })
@@ -666,6 +674,24 @@ fn download_inner(
             if n == 0 {
                 break;
             }
+            // Preserve the audible stream until the replacement has actually started.
+            let stale = {
+                let intent = engine.intent.lock();
+                intent.waiting.as_deref() != Some(key)
+                    && !(intent.pending && intent.waiting.is_none())
+            };
+            if stale
+                && !engine
+                    .active_streaming
+                    .read()
+                    .as_ref()
+                    .is_some_and(|(_, active)| active.part == part)
+            {
+                return Err("superseded".into());
+            }
+            if received + n as u64 > 1024 * 1024 * 1024 {
+                return Err(crate::i18n::pick("音频文件过大", "Audio stream too large").into());
+            }
             file.write_all(&buf[..n]).map_err(|e| {
                 crate::i18n::pick(
                     format!("写入缓存失败: {e}"),
@@ -707,6 +733,9 @@ fn download_inner(
                 format!("下载数据流不完整（{received}/{total} 字节）"),
                 format!("Incomplete audio stream ({received}/{total} bytes)"),
             ));
+        }
+        if !super::has_audio_frame(&part) {
+            return Err(crate::i18n::pick("音频数据无效", "Invalid audio data").into());
         }
         Ok(())
     })();
@@ -765,19 +794,16 @@ fn db_lookup_source(conn: &rusqlite::Connection, url: &str) -> Option<(i64, Stri
 }
 
 #[test]
-fn index_ignores_partial_and_missing_files_and_prefers_largest() {
-    let dir = std::env::temp_dir().join(format!("rustmusic-index-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    for (name, size) in [
-        ("net-1-d.part", 8), ("net-1-x.rm_migrating", 9), ("net-1-d.mp3", 1),
-        ("net-1-flac.flac", 3), ("net-10-d.mp3", 7), ("net-1-q.bin", 0),
-    ] {
-        std::fs::write(dir.join(name), vec![0; size]).unwrap();
+fn audio_index_distinguishes_quality_and_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let labels = ["标准", "较高", "极高", "高清环绕声", "沉浸环绕声"];
+    for label in labels {
+        let suffix = quality_suffix(Some(label));
+        assert_eq!(decode_label(&suffix).as_deref(), Some(label));
+        let name = format!("{}-{suffix}.mp3", audio_id("netease", "1"));
+        assert!(crate::cache_dir::audio_name(&name, false));
+        std::fs::write(dir.path().join(name), b"data").unwrap();
     }
-    let index = AudioIndex::scan(&dir).unwrap();
-    let best = || index.best(&dir, "net-1-".into());
-    assert_eq!(best(), Some(dir.join("net-1-flac.flac")));
-    std::fs::remove_file(dir.join("net-1-flac.flac")).unwrap();
-    assert_eq!(best(), Some(dir.join("net-1-d.mp3")));
-    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(AudioIndex::scan(dir.path()).unwrap().0.len(), labels.len());
+    assert_ne!(audio_id("qq", "1"), audio_id("netease", "1"));
 }

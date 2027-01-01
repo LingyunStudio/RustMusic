@@ -3990,7 +3990,7 @@ dependencies = [
 
 [[package]]
 name = "rustmusic"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -4021,6 +4021,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tempfile",
  "ureq",
  "walkdir",
  "wasapi",

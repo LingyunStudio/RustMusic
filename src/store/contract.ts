@@ -46,6 +46,7 @@ export interface Store {
   dur: number;
   /** 后端“开播代次”，用于区分换曲开播与暂停/恢复 */
   playSeq: number;
+  loadingTrack: QueueItem | null;
   queue: QueueItem[];
   qIndex: number;
   /** 显式“下一首播放”插队计数：位于 (qIndex, qIndex + upNextCount] 的项无论是否开启随机播放都严格按序优先播放 */
@@ -560,7 +561,7 @@ export interface Store {
   /** 侧边栏播放列表手动排序（按 id 序列重写 sort_pos，乐观更新本地 state） */
   reorderPlaylists(ids: number[]): Promise<void>;
 
-  loadLyricsByKey(key: string): Promise<void>;
+  loadLyricsByKey(key: string, localOnly?: boolean): Promise<void>;
   loadLyrics(trackId: number): Promise<void>;
   applyMediaControl(action: string, value?: number): void;
 }

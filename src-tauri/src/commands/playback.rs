@@ -35,7 +35,7 @@ pub async fn set_output_device(
     let pref_clone = pref.clone();
     super::blocking(move || engine.switch_output_device(pref_clone.as_deref())).await?;
     let conn = state.db.lock();
-    db::set_setting(&conn, "output_device", pref.as_deref().unwrap_or(""));
+    db::save_setting(&conn, "output_device", pref.as_deref().unwrap_or(""))?;
     Ok(())
 }
 // ---------- 播放控制 ----------
@@ -77,6 +77,7 @@ fn track_info_from_meta(
 ) -> crate::engine::TrackInfo {
     crate::engine::TrackInfo {
         preload_index: None,
+        request_id: None,
         id: Some(meta.id),
         kind: "track".into(),
         path: meta.path,
@@ -100,6 +101,7 @@ fn track_info_from_meta(
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreloadTrack {
+    pub quality: Option<String>,
     #[serde(default)]
     pub id: Option<i64>,
     #[serde(default)]
@@ -141,38 +143,43 @@ pub async fn engine_preload_next(
                     None
                 }
             } else if let Some(oid) = q.online_id.as_deref().filter(|s| !s.is_empty()) {
-                eng.find_cached_online_file(kind, oid).map(|cached_path| {
-                    let nid = if kind == "netease" {
-                        oid.parse::<i64>().ok()
-                    } else {
-                        None
-                    };
-                    let kgid = if kind == "kugou" {
-                        Some(oid.to_string())
-                    } else {
-                        None
-                    };
-                    let qid = if matches!(kind, "qq" | "bilibili" | "navidrome") {
-                        Some(oid.to_string())
-                    } else {
-                        None
-                    };
-                    crate::engine::TrackInfo {
-                        preload_index: None,
-                        id: None,
-                        kind: kind.to_string(),
-                        path: cached_path.to_string_lossy().into_owned(),
-                        title: q.title.unwrap_or_default(),
-                        artist: q.artist.unwrap_or_default(),
-                        album: q.album.unwrap_or_default(),
-                        cover: q.cover.unwrap_or_default(),
-                        duration_ms: q.duration_ms.unwrap_or(0),
-                        nid,
-                        qid,
-                        kgid,
-                        quality: None,
-                    }
-                })
+                let requested = q
+                    .quality
+                    .unwrap_or_else(|| super::source_quality(&state.db.lock(), kind));
+                eng.find_cached_online_file(kind, oid, &requested)
+                    .map(|(cached_path, quality)| {
+                        let nid = if kind == "netease" {
+                            oid.parse::<i64>().ok()
+                        } else {
+                            None
+                        };
+                        let kgid = if kind == "kugou" {
+                            Some(oid.to_string())
+                        } else {
+                            None
+                        };
+                        let qid = if matches!(kind, "qq" | "bilibili" | "navidrome") {
+                            Some(oid.to_string())
+                        } else {
+                            None
+                        };
+                        crate::engine::TrackInfo {
+                            preload_index: None,
+                            request_id: None,
+                            id: None,
+                            kind: kind.to_string(),
+                            path: cached_path.to_string_lossy().into_owned(),
+                            title: q.title.unwrap_or_default(),
+                            artist: q.artist.unwrap_or_default(),
+                            album: q.album.unwrap_or_default(),
+                            cover: q.cover.unwrap_or_default(),
+                            duration_ms: q.duration_ms.unwrap_or(0),
+                            nid,
+                            qid,
+                            kgid,
+                            quality,
+                        }
+                    })
             } else {
                 None
             }
@@ -231,11 +238,11 @@ pub async fn set_wasapi_exclusive(state: State<'_, AppState>, enabled: bool) -> 
         .await;
     }
     let conn = state.db.lock();
-    db::set_setting(
+    db::save_setting(
         &conn,
         "wasapi_exclusive",
         if enabled { "true" } else { "false" },
-    );
+    )?;
     Ok(())
 }
 #[tauri::command]
@@ -274,10 +281,14 @@ pub async fn resume(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn stop(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn stop(
+    state: State<'_, AppState>,
+    request_id: Option<u64>,
+    pending_only: Option<bool>,
+) -> Result<(), String> {
     let eng = engine_clone(&state);
     super::blocking(move || {
-        eng.stop();
+        eng.stop_request(request_id, pending_only.unwrap_or(false));
         Ok(())
     })
     .await
@@ -301,7 +312,7 @@ pub fn set_volume_live(state: State<'_, AppState>, v: f32) {
 pub async fn set_volume(state: State<'_, AppState>, v: f32) -> Result<(), String> {
     engine_clone(&state).set_volume(v);
     let conn = state.db.lock();
-    db::set_setting(&conn, "volume", &format!("{}", v));
+    db::save_setting(&conn, "volume", &format!("{}", v))?;
     Ok(())
 }
 
@@ -314,7 +325,7 @@ pub async fn set_speed(state: State<'_, AppState>, v: f32) -> Result<(), String>
     })
     .await?;
     let conn = state.db.lock();
-    db::set_setting(&conn, "speed", &format!("{}", v));
+    db::save_setting(&conn, "speed", &format!("{}", v))?;
     Ok(())
 }
 
@@ -343,16 +354,17 @@ pub async fn set_eq(
     if let Some(ac) = anti_clip {
         eng.eq.set_anti_clip(ac);
     }
-    let conn = state.db.lock();
-    db::set_setting(&conn, "eq_gains", &serde_json::to_string(&gains).unwrap());
-    db::set_setting(&conn, "eq_enabled", &enabled.to_string());
+    let guard = state.db.lock();
+    let conn = guard.unchecked_transaction().map_err(|e| e.to_string())?;
+    db::save_setting(&conn, "eq_gains", &serde_json::to_string(&gains).unwrap())?;
+    db::save_setting(&conn, "eq_enabled", &enabled.to_string())?;
     if let Some(p) = preamp {
-        db::set_setting(&conn, "eq_preamp", &format!("{}", p.clamp(-12.0, 12.0)));
+        db::save_setting(&conn, "eq_preamp", &format!("{}", p.clamp(-12.0, 12.0)))?;
     }
     if let Some(ac) = anti_clip {
-        db::set_setting(&conn, "eq_anti_clip", if ac { "true" } else { "false" });
+        db::save_setting(&conn, "eq_anti_clip", if ac { "true" } else { "false" })?;
     }
-    Ok(())
+    conn.commit().map_err(|e| e.to_string())
 }
 
 /// 音频 DSP 高级开关：响度均衡（B 站实时分析 / ReplayGain）与倍速保持原调（WSOLA）
@@ -371,10 +383,10 @@ pub async fn set_audio_dsp(
     }
     let conn = state.db.lock();
     if let Some(rg) = replay_gain {
-        db::set_setting(&conn, "replay_gain", if rg { "true" } else { "false" });
+        db::save_setting(&conn, "replay_gain", if rg { "true" } else { "false" })?;
     }
     if let Some(pp) = pitch_preserve {
-        db::set_setting(&conn, "pitch_preserve", if pp { "true" } else { "false" });
+        db::save_setting(&conn, "pitch_preserve", if pp { "true" } else { "false" })?;
     }
     Ok(())
 }

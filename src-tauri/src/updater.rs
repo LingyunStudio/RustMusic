@@ -642,7 +642,8 @@ pub fn download(
 #[cfg(windows)]
 const UPDATE_SCRIPT: &str = r#"
 $ErrorActionPreference = 'SilentlyContinue'
-Start-Sleep -Seconds 2
+$old = Get-Process -Id ([int]$env:RUSTMUSIC_PID) -ErrorAction SilentlyContinue
+if ($old -and -not $old.WaitForExit(30000)) { exit 1 }
 $setup = $env:RUSTMUSIC_INSTALLER
 $dir = $env:RUSTMUSIC_APP_DIR
 $exe = $env:RUSTMUSIC_APP_EXE
@@ -652,7 +653,12 @@ if (-not $actualHash -or $actualHash -ne $env:RUSTMUSIC_INSTALLER_HASH) {
     exit 1
 }
 if ($dir.EndsWith('\')) { $dir += '.' }
-Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR="' + $dir + '"')) -Wait
+$install = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR="' + $dir + '"')) -Wait -PassThru -WindowStyle Hidden
+if (-not $install -or $install.ExitCode -ne 0) {
+    # Preserve the verified installer for a manual retry.
+    Remove-Item -LiteralPath $PSCommandPath -Force
+    exit 1
+}
 Start-Sleep -Milliseconds 500
 Start-Process -FilePath $exe
 Start-Sleep -Seconds 2
@@ -706,6 +712,7 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
             "Hidden",
             "-File",
         ])
+        .env("RUSTMUSIC_PID", std::process::id().to_string())
         .env("RUSTMUSIC_INSTALLER", setup_norm)
         .env("RUSTMUSIC_APP_DIR", crate::fs_util::norm_path(dir))
         .env("RUSTMUSIC_APP_EXE", crate::fs_util::norm_path(&exe))
@@ -755,12 +762,23 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
         )
         .into());
     }
-    std::fs::set_permissions(&verified_setup, std::fs::Permissions::from_mode(0o755)).map_err(|e| {
-        crate::i18n::pick(
-            format!("设置安装包执行权限失败：{e}"),
-            format!("Failed to set installer permissions: {e}"),
-        )
-    })?;
+    std::fs::set_permissions(&verified_setup, std::fs::Permissions::from_mode(0o755)).map_err(
+        |e| {
+            crate::i18n::pick(
+                format!("设置安装包执行权限失败：{e}"),
+                format!("Failed to set installer permissions: {e}"),
+            )
+        },
+    )?;
+    let parent = appimage.parent().ok_or("Invalid AppImage path")?;
+    let rollback = tempfile::Builder::new()
+        .prefix(".rustmusic-update-")
+        .tempdir_in(parent)
+        .map_err(|e| e.to_string())?;
+    let previous = rollback.path().join("previous.AppImage");
+    if std::fs::hard_link(&appimage, &previous).is_err() {
+        std::fs::copy(&appimage, &previous).map_err(|e| e.to_string())?;
+    }
     std::fs::rename(&verified_setup, &appimage).map_err(|e| {
         crate::i18n::pick(
             format!("替换 AppImage 失败（所在目录可能不可写）：{e}"),
@@ -771,7 +789,15 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
     // 分离助手：独立进程组（不随终端 SIGHUP 退出），等旧进程结束后 exec 新版本，
     // 避免新旧实例短暂并行争抢数据库/音频设备
     let helper = format!(
-        "while kill -0 {pid} 2>/dev/null; do sleep 0.2; done; exec \"$1\"",
+        r#"while kill -0 {pid} 2>/dev/null; do sleep 0.2; done
+"$1" &
+child=$!
+sleep 5
+if ! kill -0 "$child" 2>/dev/null && ! wait "$child"; then
+    mv -f -- "$2" "$1" && rmdir -- "$3" && exec "$1"
+else
+    rm -f -- "$2" && rmdir -- "$3"
+fi"#,
         pid = std::process::id()
     );
     let dir = appimage.parent().map(|p| p.to_path_buf());
@@ -780,6 +806,8 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
         .arg(&helper)
         .arg(&appimage) // $0
         .arg(&appimage) // $1，exec 的目标
+        .arg(&previous)
+        .arg(rollback.path())
         .process_group(0)
         .stdin(std::process::Stdio::null())
         .env_remove("APPDIR")
@@ -789,14 +817,14 @@ pub fn install_and_restart(app: &AppHandle, setup: &Path) -> Result<(), String> 
         cmd.current_dir(d);
     }
     if let Err(e) = cmd.spawn() {
-        // 磁盘上已是新版本，只是没能自动拉起：提示手动重启即可
-        return Err(crate::i18n::pick(
-            format!("更新已写入，自动重启失败，请手动重新启动应用：{e}"),
-            format!("Update written, but auto-restart failed; please restart the app manually: {e}"),
-        ));
+        if std::fs::rename(&previous, &appimage).is_err() {
+            let backup = rollback.keep();
+            return Err(format!("{e} (backup: {})", backup.display()));
+        }
+        return Err(e.to_string());
     }
-
-    // 助手已分离接管重启，稍后退出本进程（给前端留出展示状态的时间）
+    // The detached helper owns the rollback copy until startup is confirmed.
+    let _ = rollback.keep();
     let handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(600));
@@ -968,6 +996,7 @@ mod tests {
     fn script_takes_paths_as_data() {
         assert!(UPDATE_SCRIPT.contains("$env:RUSTMUSIC_APP_DIR"));
         assert!(UPDATE_SCRIPT.contains("Get-FileHash -LiteralPath $setup"));
+        assert!(UPDATE_SCRIPT.contains("$install.ExitCode -ne 0"));
         assert!(UPDATE_SCRIPT.contains("$dir += '.'"));
     }
 }

@@ -18,8 +18,9 @@ pub(crate) fn device_watcher(app: AppHandle) {
         std::thread::sleep(std::time::Duration::from_secs(2));
         let now_default = crate::engine::default_device_display_name();
         let default_changed = !now_default.is_empty() && now_default != last_default;
-        if default_changed {
-            last_default = now_default.clone();
+        // Remember a disconnect even if the same device name reappears.
+        if now_default.is_empty() {
+            last_default.clear();
         }
         // 用户固定了设备时每轮都检查其是否仍在线（拔掉非默认 USB DAC 时系统默认
         // 设备不变，不能依赖 default_changed 才触发回退）
@@ -33,11 +34,12 @@ pub(crate) fn device_watcher(app: AppHandle) {
             }
             None => false,
         };
-        if !default_changed && !pinned_missing {
+        if !default_changed && !pinned_missing && !eng.needs_output() {
             continue;
         }
         eprintln!("[engine] 默认输出设备变更 → 切到 {now_default}");
         if eng.switch_output_device(None).is_ok() {
+            last_default = now_default;
             let _ = app.emit(
                 "device://changed",
                 serde_json::json!({ "current": eng.current_device_name() }),
@@ -47,6 +49,7 @@ pub(crate) fn device_watcher(app: AppHandle) {
 }
 pub(crate) fn monitor(app: AppHandle) {
     let eng = app.state::<AppState>().engine.clone();
+    eng.register_monitor();
     let mut was_active = false;
     let mut last_dlyrics_pos = None;
     let mut last_dlyrics_playing = false;
@@ -56,7 +59,7 @@ pub(crate) fn monitor(app: AppHandle) {
 
     let mut diag = 0u32;
     loop {
-        std::thread::sleep(std::time::Duration::from_millis(120));
+        std::thread::park_timeout(std::time::Duration::from_millis(120));
 
         // 后端睡眠定时检查：即使主窗口隐藏挂起也准时停播
         let sleep_dl = app.state::<AppState>().sleep_deadline_ms.load(Ordering::Relaxed);
@@ -78,6 +81,7 @@ pub(crate) fn monitor(app: AppHandle) {
         }
 
         // 先于 is_active() 采样重建/切歌标志，再于判定处二次采样，消除 TOCTOU 误判自然播完
+        let observed_seq = eng.sequence();
         let busy_before = eng.is_busy();
         let active = eng.is_active();
         let paused = eng.user_paused.load(Ordering::Relaxed);
@@ -163,6 +167,7 @@ pub(crate) fn monitor(app: AppHandle) {
         // 一首曲目自然播完（非暂停、非手动停止；FLAC 重建 / 换曲瞬间 sink 短暂为空，跳过）
         let busy_after = eng.is_busy();
         if was_active
+            && observed_seq == eng.sequence()
             && !active
             && !paused
             && !eng.stopped.load(Ordering::Relaxed)
@@ -196,7 +201,8 @@ pub(crate) fn monitor(app: AppHandle) {
                             let conn = st.db.lock();
                             crate::db::record_play(&conn, tid);
                             // 播放统计由前端按开播 seq 增量更新，避免恢复时重拉整库和目录。
-                            crate::lyrics::load_local_lyrics_sync(&conn, tid, &preload_path)
+                            drop(conn);
+                            crate::lyrics::load_local_lyrics_sync(&st.db, tid, &preload_path)
                         } else if let Some(ref rid) = preload_online_rid {
                             let st = app.state::<AppState>();
                             let conn = st.db.lock();
@@ -262,12 +268,22 @@ pub(crate) fn monitor(app: AppHandle) {
                     Err(e) if e == crate::engine::SUPERSEDED => {}
                     Err(e) => {
                         eprintln!("[monitor] 预载续播失败: {e} → 回落前端编排");
-                        emit_to_frontend(&app, "player://ended", serde_json::json!({}), true);
+                        emit_to_frontend(
+                            &app,
+                            "player://ended",
+                            serde_json::json!({"seq":observed_seq}),
+                            true,
+                        );
                     }
                 }
             } else {
                 // 队列/循环逻辑在前端：挂起中也要唤醒投递，否则托盘播放不连续
-                emit_to_frontend(&app, "player://ended", serde_json::json!({}), true);
+                emit_to_frontend(
+                    &app,
+                    "player://ended",
+                    serde_json::json!({"seq":observed_seq}),
+                    true,
+                );
             }
         }
         was_active = active || busy_after;

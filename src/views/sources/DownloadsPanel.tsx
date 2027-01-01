@@ -77,7 +77,9 @@ export function DownloadsPanel() {
             <div
               key={`${r.kind}-${r.onlineId}-${i}`}
               className="group grid grid-cols-[36px_minmax(0,1fr)_140px_76px_135px] items-center gap-4 h-[56px] px-3 rounded-[13px] hover:bg-[var(--shade-hover)] transition-colors"
-              onDoubleClick={() => playEntries(rows, i)}
+              onDoubleClick={() => playEntries(rows.map((entry) =>
+                entry.trackId ? { ...entry, kind: "local" as const } : entry
+              ), i)}
             >
               <span className="text-[12px] text-[var(--ink-3)] tabular-nums text-center">
                 {String(i + 1).padStart(2, "0")}

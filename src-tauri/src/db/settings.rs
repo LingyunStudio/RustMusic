@@ -16,10 +16,18 @@ pub fn get_setting(conn: &Connection, key: &str) -> Option<String> {
 }
 
 pub fn set_setting(conn: &Connection, key: &str, value: &str) {
-    let _ = conn.execute(
+    if let Err(e) = save_setting(conn, key, value) {
+        eprintln!("[db] failed to save setting {key}: {e}");
+    }
+}
+
+pub fn save_setting(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    conn.execute(
         "INSERT INTO settings(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
         params![key, value],
-    );
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 // ---------- lyrics_cache（在线歌词缓存：逐字/翻译近乎静态，命中免网络往返） ----------

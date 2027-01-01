@@ -3,6 +3,7 @@
 mod bilibili;
 mod commands;
 mod compact;
+mod cache_dir;
 mod cover;
 mod credentials;
 mod db;
@@ -66,6 +67,7 @@ pub struct AppState {
     pub app_data: std::path::PathBuf,
     /// 主窗口 WebView 是否处于挂起状态（托盘隐藏时 TrySuspend 回收渲染内存）
     pub webview_suspended: AtomicBool,
+    pub download_queue_busy: AtomicBool,
     /// 最近一次扫描进度快照（挂起期间 scan://progress 事件会丢，恢复后补发）
     pub scan_last: Mutex<serde_json::Value>,
     /// 桌面歌词是否处于鼠标穿透锁定状态
@@ -88,14 +90,7 @@ pub struct AppState {
 impl AppState {
     /// 解析当前生效的缓存根目录（优先使用用户在设置中指定的 `cache_dir`，否则回落 `app_data`）。
     pub fn cache_root(&self) -> std::path::PathBuf {
-        let custom = {
-            let conn = self.db.lock();
-            db::get_setting(&conn, "cache_dir").filter(|s| !s.trim().is_empty())
-        };
-        match custom {
-            Some(dir) => std::path::PathBuf::from(dir),
-            None => self.app_data.clone(),
-        }
+        self.engine.cache_root()
     }
 }
 
@@ -277,7 +272,6 @@ fn main() {
                 handle.path().app_data_dir().map_err(|e| e.to_string())?
             };
             std::fs::create_dir_all(app_data.join("covers")).map_err(|e| e.to_string())?;
-            std::fs::create_dir_all(app_data.join("downloads")).map_err(|e| e.to_string())?;
 
             // 旧库存量封面补 160px 列表缩略图（后台线程，不阻塞启动）
             library::migrate_cover_thumbs(&app_data);
@@ -348,8 +342,9 @@ fn main() {
             let cache_root = db::get_setting(&conn, "cache_dir")
                 .filter(|s| !s.trim().is_empty())
                 .map(std::path::PathBuf::from)
-                .filter(|p| std::fs::create_dir_all(p).is_ok())
-                .unwrap_or_else(|| app_data.clone());
+                .and_then(|p| cache_dir::prepare(&p).ok())
+                .map(Ok)
+                .unwrap_or_else(|| cache_dir::prepare(&app_data))?;
             let _ = std::fs::create_dir_all(cache_root.join("cover-cache"));
             // 自定义缓存目录时放行 cover-cache 的 asset:// 协议读取权限
             let _ = handle
@@ -384,6 +379,7 @@ fn main() {
                 engine: eng,
                 app_data: app_data.clone(),
                 webview_suspended: AtomicBool::new(false),
+                download_queue_busy: AtomicBool::new(false),
                 scan_last: Mutex::new(
                     serde_json::json!({ "active": false, "done": 0, "total": 0 }),
                 ),
@@ -550,6 +546,7 @@ fn main() {
             commands::qq_logout,
             commands::like_online,
             commands::download_online,
+            commands::set_download_queue_busy,
             commands::prepare_playlist_download_dir,
             commands::cleanup_empty_download_subdir,
             commands::downloaded_online_list,

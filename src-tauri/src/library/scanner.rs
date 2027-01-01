@@ -46,13 +46,28 @@ pub fn spawn_scan(app: &AppHandle) {
     });
 }
 
+fn scan_entry(e: &walkdir::DirEntry) -> bool {
+    let name = e.file_name().to_string_lossy();
+    if e.file_type().is_dir() {
+        return name != "RustMusicCache-v2" || !e.path().join(".rustmusic-cache-v2").is_file();
+    }
+    !name.starts_with(".rustmusic-edit-")
+}
+
 pub fn run_scan(app: AppHandle) {
     let st = app.state::<AppState>();
     let folders = {
         let conn = st.db.lock();
         db::list_folders(&conn)
     };
-    let prefixes: Vec<String> = folders.iter().map(|f| f.path.clone()).collect();
+    let mut prefixes = Vec::new();
+    let same_folders = |conn: &rusqlite::Connection| {
+        let now = db::list_folders(conn);
+        now.len() == folders.len()
+            && folders
+                .iter()
+                .all(|f| now.iter().any(|g| g.id == f.id && g.path == f.path))
+    };
 
     let emit = |done: usize, total: usize, active: bool| {
         let payload = serde_json::json!({ "done": done, "total": total, "active": active });
@@ -86,11 +101,19 @@ pub fn run_scan(app: AppHandle) {
     }
     let mut files: Vec<Found> = Vec::new();
     for f in &folders {
-        for entry in WalkDir::new(&f.path)
+        let mut complete = true;
+        for result in WalkDir::new(&f.path)
             .follow_links(false)
             .into_iter()
-            .filter_map(|e| e.ok())
+            .filter_entry(scan_entry)
         {
+            let entry = match result {
+                Ok(entry) => entry,
+                Err(_) => {
+                    complete = false;
+                    continue;
+                }
+            };
             if entry.file_type().is_file() && is_audio(entry.path()) {
                 let (mtime, size) = match entry.metadata() {
                     Ok(m) => (
@@ -101,7 +124,10 @@ pub fn run_scan(app: AppHandle) {
                             .unwrap_or(0),
                         m.len() as i64,
                     ),
-                    Err(_) => (0, 0),
+                    Err(_) => {
+                        complete = false;
+                        continue;
+                    }
                 };
                 files.push(Found {
                     path: entry.into_path(),
@@ -109,6 +135,10 @@ pub fn run_scan(app: AppHandle) {
                     size,
                 });
             }
+        }
+        // Offline volumes and permission errors are not evidence of deletion.
+        if complete {
+            prefixes.push(f.path.clone());
         }
     }
     let total = files.len();
@@ -163,23 +193,22 @@ pub fn run_scan(app: AppHandle) {
         {
             let conn = st.db.lock();
             // 攒批单事务：一批 24 条共享一次提交（fsync），替代逐条隐式事务。
-            // 事务开启失败（理论上仅 IO 故障）回退逐条写入
-            match conn.unchecked_transaction() {
-                Ok(tx) => {
-                    for t in parsed.into_iter().flatten() {
-                        db::upsert_track(&tx, &t);
-                    }
-                    if let Err(e) = tx.commit() {
-                        eprintln!("[library] 入库事务提交失败: {e}");
-                    }
+            if !same_folders(&conn) {
+                emit(done, total, false);
+                return;
+            }
+            let result = (|| -> Result<(), String> {
+                let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                for t in parsed.into_iter().flatten() {
+                    db::upsert_track(&tx, &t)?;
                 }
-                Err(e) => {
-                    eprintln!("[library] 开启入库事务失败，回退逐条写入: {e}");
-                    for t in parsed.into_iter().flatten() {
-                        db::upsert_track(&conn, &t);
-                    }
-                }
-            };
+                tx.commit().map_err(|e| e.to_string())
+            })();
+            if let Err(e) = result {
+                eprintln!("[library] scan aborted: {e}");
+                emit(done, total, false);
+                return;
+            }
         }
         done += chunk.len();
         emit(done, total, true);
@@ -188,7 +217,16 @@ pub fn run_scan(app: AppHandle) {
     // 清理已删除文件，并回收不再被任何本地曲目引用的孤儿封面缓存
     let referenced_covers = {
         let conn = st.db.lock();
-        db::delete_missing(&conn, &seen, &prefixes);
+        if !same_folders(&conn) {
+            emit(done, total, false);
+            return;
+        }
+        // A failed nested root also invalidates a containing root.
+        if prefixes.len() == folders.len() {
+            if let Err(e) = db::delete_missing(&conn, &seen, &prefixes) {
+                eprintln!("[library] reconciliation failed: {e}");
+            }
+        }
         db::referenced_covers(&conn)
     };
     gc_orphan_covers(&st.app_data, &referenced_covers);
@@ -215,6 +253,10 @@ pub fn migrate_local_tags(app: AppHandle) {
             Ok(_) => notify_library_changed(&app),
             Err(e) => eprintln!("[library] 旧曲库标签修复失败: {e}"),
         }
+        let has_folders = !db::list_folders(&state.db.lock()).is_empty();
+        if has_folders {
+            spawn_scan(&app);
+        }
     });
 }
 
@@ -236,6 +278,7 @@ pub fn spawn_folder_watcher(app: AppHandle) {
                     for entry in WalkDir::new(&f.path)
                         .follow_links(false)
                         .into_iter()
+                        .filter_entry(scan_entry)
                         .filter_map(|e| e.ok())
                     {
                         if !entry.file_type().is_file() {
@@ -276,17 +319,18 @@ pub fn spawn_folder_watcher(app: AppHandle) {
             };
 
             let mut last_fp: Option<(usize, u64)> = None;
+            let mut scan_cost = 0;
             loop {
                 let suspended = app
                     .try_state::<AppState>()
                     .map(|st| st.webview_suspended.load(std::sync::atomic::Ordering::Relaxed))
                     .unwrap_or(false);
-                let interval_secs = if suspended { 45 } else { 10 };
+                // Back off slow recursive walks (large libraries and sleeping NAS).
+                let interval_secs = if suspended { 45u64 } else { 10u64 }.max(scan_cost);
                 std::thread::sleep(std::time::Duration::from_secs(interval_secs));
 
                 if SCAN_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-                    // 扫描刚跑过或正在跑，下一轮重新校准基线指纹
-                    last_fp = None;
+                    // Retain the pre-scan fingerprint so concurrent changes are not swallowed.
                     continue;
                 }
                 let folders = match app.try_state::<AppState>() {
@@ -300,7 +344,9 @@ pub fn spawn_folder_watcher(app: AppHandle) {
                     last_fp = Some((0, 0));
                     continue;
                 }
+                let started = std::time::Instant::now();
                 let fp = compute_fingerprint(&folders);
+                scan_cost = (started.elapsed().as_secs() * 5).min(120);
                 match last_fp {
                     None => {
                         last_fp = Some(fp);
@@ -309,7 +355,7 @@ pub fn spawn_folder_watcher(app: AppHandle) {
                         // 等待 2 秒让外部批量拷贝文件落稳后再复测并启动增量扫描
                         std::thread::sleep(std::time::Duration::from_secs(2));
                         if !SCAN_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
-                            last_fp = None;
+                            last_fp = Some(fp);
                             spawn_scan(&app);
                         }
                     }

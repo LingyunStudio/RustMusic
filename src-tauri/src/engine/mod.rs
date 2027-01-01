@@ -47,6 +47,8 @@ impl Drop for BusyGuard<'_> {
 pub struct TrackInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preload_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<u64>,
     pub id: Option<i64>,
     /// "track"（本地曲目）| "url"（自定义在线音源）| "netease"（网易云在线曲库）
     pub kind: String,
@@ -163,8 +165,16 @@ impl<S: Iterator<Item = f32>> Iterator for PrefetchedSource<S> {
 }
 
 impl<S: Source<Item = f32>> Source for PrefetchedSource<S> {
+    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+        self.inner.try_seek(pos)?;
+        self.first = None;
+        Ok(())
+    }
+
     fn current_span_len(&self) -> Option<usize> {
-        self.inner.current_span_len()
+        self.inner
+            .current_span_len()
+            .map(|n| n + usize::from(self.first.is_some()))
     }
 
     fn channels(&self) -> rodio::ChannelCount {
@@ -185,6 +195,7 @@ struct PreloadPlan {
     revision: u64,
     seq: u64,
     track: Option<TrackInfo>,
+    prepared: Option<(std::time::SystemTime, u64, Box<dyn Source + Send>)>,
 }
 
 pub struct Engine {
@@ -253,20 +264,23 @@ impl Engine {
     ) -> Result<Self, String> {
         // 直接按已保存的设备偏好初始化输出流，由专属 OutputHost 线程托管，零泄漏
         let out = OutputHost::spawn();
-        let (sink, latency_ms, active_pref) = match preferred_device.as_deref() {
-            Some(name) => match out.open(Some(name), false) {
-                Ok((s, lat)) => (s, lat, Some(name.to_string())),
-                Err(e) => {
-                    eprintln!("[engine] 启动恢复输出设备「{name}」失败，回落默认: {e}");
-                    let (s, lat) = out.open(None, false)?;
-                    (s, lat, None)
-                }
-            },
-            None => {
-                let (s, lat) = out.open(None, false)?;
-                (s, lat, None)
-            }
-        };
+        let opened = preferred_device.as_deref()
+            .and_then(|name| {
+                out.open(Some(name), false)
+                    .inspect_err(|e| eprintln!("[engine] cannot restore output device: {e}"))
+                    .ok()
+                    .map(|(s, lat)| (s, lat, Some(name.to_owned())))
+            })
+            .or_else(|| {
+                out.open(None, false)
+                    .inspect_err(|e| eprintln!("[engine] waiting for audio output: {e}"))
+                    .ok()
+                    .map(|(s, lat)| (s, lat, None))
+            });
+        let no_output = opened.is_none();
+        // Disconnected placeholder only. start() always requests a real player from OutputHost.
+        let (sink, latency_ms, active_pref) =
+            opened.unwrap_or_else(|| (rodio::Player::new().0, 0, None));
         // 皮肤律动：分接器常驻，分析线程在开关打开前空转（每 tick 一次原子读）
         let fx_shared = Arc::new(FxShared::new());
         fx::spawn(app.clone(), fx_shared.clone());
@@ -278,26 +292,17 @@ impl Engine {
         };
         let downloads_dir = app_data.join("downloads");
         let _ = std::fs::create_dir_all(&downloads_dir);
-        // 旧版缓存与残留 .part 清理放到后台线程，避免启动阶段在主线程遍历大缓存目录
+        // 只回收本版本自行创建的孤立 .part，不碰旧版目录中的文件。
         let cleanup_dir = downloads_dir.clone();
         std::thread::spawn(move || {
-            if let Ok(rd) = std::fs::read_dir(&cleanup_dir) {
-                for e in rd.flatten() {
-                    let p = e.path();
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    let is_part = p.extension().and_then(|x| x.to_str()) == Some("part");
-                    let recognized = ["net-", "qq-", "kug-", "bili-", "nd-", "url-"]
-                        .iter()
-                        .any(|p| name.starts_with(p));
-                    if (!recognized || is_part)
-                        && e.metadata()
-                            .ok()
-                            .and_then(|m| m.modified().ok())
-                            .and_then(|t| t.elapsed().ok())
-                            .is_some_and(|age| age.as_secs() > 3600)
-                    {
-                        let _ = std::fs::remove_file(p);
-                    }
+            let parts = crate::cache_dir::entries(&cleanup_dir, |n| crate::cache_dir::audio_name(n, true));
+            for entry in parts {
+                if entry.metadata().ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 3600)
+                {
+                    let _ = std::fs::remove_file(entry.path());
                 }
             }
         });
@@ -331,7 +336,7 @@ impl Engine {
             device_pref: RwLock::new(active_pref),
             exclusive_enabled: AtomicBool::new(false),
             fx: fx_shared,
-            shared_broken: AtomicBool::new(false),
+            shared_broken: AtomicBool::new(no_output),
             excl: RwLock::new(None),
         })
     }
@@ -354,7 +359,16 @@ impl Engine {
         let mut intent = self.intent.lock();
         intent.check(id)?;
         intent.pending = false;
+        intent.waiting = None;
         Ok(())
+    }
+
+    pub fn needs_output(&self) -> bool {
+        self.shared_broken.load(Ordering::Relaxed) && !self.excl_active()
+    }
+
+    pub fn sequence(&self) -> u64 {
+        self.play_seq.load(Ordering::Acquire)
     }
 
     pub fn has_pending_request(&self) -> bool {
@@ -367,7 +381,8 @@ impl Engine {
         }
     }
 
-    pub fn play_requested(&self, id: u64, info: TrackInfo) -> Result<(), String> {
+    pub fn play_requested(&self, id: u64, mut info: TrackInfo) -> Result<(), String> {
+        info.request_id = Some(id);
         let _tx = self.transition_mu.lock();
         self.check_request(id)?;
         let result = self.start_file_locked(info);
@@ -377,6 +392,7 @@ impl Engine {
 
     pub fn play_file(&self, mut info: TrackInfo) -> Result<(), String> {
         info.preload_index = None;
+        info.request_id = None;
         let _tx = self.transition_mu.lock();
         self.intent.lock().cancel();
         self.start_file_locked(info)
@@ -572,18 +588,62 @@ impl Engine {
     fn advance_sequence(&self) -> u64 {
         let mut plan = self.preload.lock();
         plan.track = None;
+        plan.prepared = None;
         self.play_seq.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    pub fn set_preload(&self, revision: u64, seq: u64, track: Option<TrackInfo>) {
-        let mut plan = self.preload.lock();
-        if revision > plan.revision && seq == self.play_seq.load(Ordering::Relaxed) {
+    pub fn register_monitor(&self) {
+        let _ = self.eq.monitor.set(std::thread::current());
+    }
+
+    pub fn set_preload(self: &Arc<Self>, revision: u64, seq: u64, track: Option<TrackInfo>) {
+        let path = track.as_ref().map(|t| t.path.clone());
+        {
+            let mut plan = self.preload.lock();
+            if revision <= plan.revision || seq != self.sequence() {
+                return;
+            }
             *plan = PreloadPlan {
                 revision,
                 seq,
                 track,
+                prepared: None,
             };
         }
+        let Some(path) = path else {
+            return;
+        };
+        // Probe and decode off the UI, monitor and mixer threads. Keep the normal
+        // open-at-play path for slow drives, missing files and superseded plans.
+        let engine = Arc::clone(self);
+        tauri::async_runtime::spawn_blocking(move || {
+            if engine.preload.lock().revision != revision {
+                return;
+            }
+            let Ok(meta) = std::fs::metadata(&path) else {
+                return;
+            };
+            let Ok(modified) = meta.modified() else {
+                return;
+            };
+            let Ok((mut src, _)) = open_playable_source(&path, 0) else {
+                return;
+            };
+            let Some(first) = src.next() else {
+                return;
+            };
+            let mut plan = engine.preload.lock();
+            if plan.revision == revision && plan.track.is_some() && seq == engine.sequence() {
+                plan.prepared = Some((
+                    modified,
+                    meta.len(),
+                    Box::new(PrefetchedSource {
+                        first: Some(first),
+                        inner: src,
+                    }),
+                ));
+            }
+        });
     }
 
     pub fn take_preload(&self) -> Option<(u64, TrackInfo)> {
@@ -594,8 +654,8 @@ impl Engine {
 
     pub fn play_preloaded(&self, revision: u64, info: TrackInfo) -> Result<(), String> {
         let _tx = self.transition_mu.lock();
-        {
-            let plan = self.preload.lock();
+        let prepared = {
+            let mut plan = self.preload.lock();
             let mut intent = self.intent.lock();
             if intent.pending
                 || self.stopped.load(Ordering::Relaxed)
@@ -607,8 +667,13 @@ impl Engine {
                 return Err("preload changed".into());
             }
             intent.cancel();
-        }
-        self.start_file_locked(info)
+            plan.prepared.take()
+        };
+        let source = prepared.and_then(|(mtime, size, source)| {
+            let m = std::fs::metadata(&info.path).ok()?;
+            (m.len() == size && m.modified().ok()? == mtime).then_some(source)
+        });
+        self.start_prepared_locked(info, source)
     }
 
     pub fn pause(&self) {
@@ -679,9 +744,32 @@ impl Engine {
     }
 
     pub fn stop(&self) {
+        self.stop_request(None, false);
+    }
+
+    pub fn stop_request(&self, request: Option<u64>, pending_only: bool) {
+        {
+            let mut intent = self.intent.lock();
+            if let Some(id) = request {
+                if id <= intent.latest {
+                    return;
+                }
+                intent.latest = id;
+            }
+            if pending_only {
+                if intent.pending {
+                    intent.cancel();
+                }
+                return;
+            }
+            intent.cancel();
+        }
         self.seek_generation.fetch_add(1, Ordering::SeqCst);
-        self.intent.lock().cancel();
-        self.preload.lock().track.take();
+        {
+            let mut plan = self.preload.lock();
+            plan.track = None;
+            plan.prepared = None;
+        }
         // 先置 stopped 并取消流式阻塞读取器，确保即便 play_file 正在等待流式缓冲也能立刻退出
         self.stopped.store(true, Ordering::Relaxed);
         self.user_paused.store(false, Ordering::Relaxed);
@@ -689,6 +777,9 @@ impl Engine {
             old.cancel_readers();
         }
         let _tx = self.transition_mu.lock();
+        if request.is_some_and(|id| self.intent.lock().latest > id) {
+            return;
+        }
         self.stopped.store(true, Ordering::Relaxed);
         self.user_paused.store(false, Ordering::Relaxed);
         self.pos_ms.store(0, Ordering::Relaxed);
@@ -1177,6 +1268,12 @@ twoAAA==";
             has_audio_frame(&tmp),
             "OGG Vorbis should decode audio frames"
         );
+        crate::library::write::replace(&tmp, true, true, |copy| {
+            assert_eq!(copy.extension(), tmp.extension());
+            crate::library::read_from_path(copy).map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .expect("audio temp file preserves original format");
         let (mut src, start_ms) =
             open_playable_source(&path_str, 20).expect("open_playable_source with seek on OGG");
         assert_eq!(start_ms, 20);

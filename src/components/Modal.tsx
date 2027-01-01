@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useId, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useStore } from "../store";
@@ -14,6 +14,8 @@ export interface ModalProps {
 }
 
 export default function Modal({ open, onClose, title, width = 400, fixedPalette = false, children }: ModalProps) {
+  const titleId = useId();
+  const dialog = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
   const uiTheme = useStore((s) => s.uiTheme);
   const isLiquid = uiTheme === "liquid";
@@ -22,7 +24,29 @@ export default function Modal({ open, onClose, title, width = 400, fixedPalette 
 
   useEffect(() => {
     if (!open) return;
+    const previous = document.activeElement;
+    if (!dialog.current?.contains(previous)) dialog.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Tab" && !e.defaultPrevented && dialog.current) {
+        const layers = document.querySelectorAll("[data-modal-layer]");
+        if (layers[layers.length - 1] !== backdrop.current) return;
+        const items = Array.from(dialog.current.querySelectorAll<HTMLElement>(
+          "button, a[href], input, select, textarea, [tabindex]"
+        )).filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length > 0);
+        const first = items[0], last = items[items.length - 1];
+        if (!first || document.activeElement === (e.shiftKey ? first : last)
+            || document.activeElement === dialog.current || !dialog.current.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        }
+      }
       if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented) {
         const layers = document.querySelectorAll("[data-modal-layer]");
         if (layers[layers.length - 1] !== backdrop.current) return;
@@ -84,6 +108,11 @@ export default function Modal({ open, onClose, title, width = 400, fixedPalette 
   return createPortal(
     <div ref={backdrop} data-modal-layer className={backdropClass} onMouseDown={onClose}>
       <div
+        ref={dialog}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
         data-surface={fixedPalette ? undefined : "content"}
         className={fixedPalette ? cardClass + " skin-picker-fixed" : cardClass}
         style={cardStyle}
@@ -93,9 +122,9 @@ export default function Modal({ open, onClose, title, width = 400, fixedPalette 
           <div className={headerClass}>
             <span className={`flex items-center gap-2 ${titleClass}`}>
               {isSheep && <SheepSealStamp char="未" size="xs" />}
-              <span className={isSheep ? "sheep-serif tracking-wider" : ""}>{title}</span>
+              <span id={titleId} className={isSheep ? "sheep-serif tracking-wider" : ""}>{title}</span>
             </span>
-            <button className={closeBtnClass} onClick={onClose}>
+            <button aria-label={document.documentElement.lang.startsWith("en") ? "Close" : "关闭"} className={closeBtnClass} onClick={onClose}>
               <X size={isSkeuo ? 14 : 15} />
             </button>
           </div>

@@ -61,7 +61,8 @@ pub fn get_source_by_url(conn: &Connection, url: &str) -> Option<SourceItem> {
 /// 已下载的在线曲目（下载历史视图）：按入库序倒序
 pub fn downloaded_online_list(conn: &Connection) -> Vec<PlaylistEntryRow> {
     let mut stmt = match conn.prepare(
-        "SELECT kind, rid, title, artist, album, cover, duration_ms, media_mid, vip
+        "SELECT kind, rid, title, artist, album, cover, duration_ms, media_mid, vip,
+          COALESCE((SELECT t.id FROM tracks t WHERE t.path=online_tracks.download_path AND t.missing=0),0)
          FROM online_tracks WHERE downloaded = 1 ORDER BY id DESC",
     ) {
         Ok(s) => s,
@@ -71,7 +72,7 @@ pub fn downloaded_online_list(conn: &Connection) -> Vec<PlaylistEntryRow> {
         Ok(PlaylistEntryRow {
             rowid: 0,
             kind: r.get(0)?,
-            track_id: 0,
+            track_id: r.get(9)?,
             online_id: r.get(1)?,
             title: r.get(2)?,
             artist: r.get(3)?,
@@ -130,12 +131,12 @@ pub fn upsert_online_track(
     duration_ms: i64,
     media_mid: &str,
     vip: bool,
-) -> i64 {
+) -> Result<(), String> {
     // “缺省不覆盖”：收藏/加歌单等不带完整元数据的调用（Option 全部
     // unwrap_or_default 后进来）不能清掉播放/导入路径写入的完整数据
     //（时长归零、封面丢失、QQ 的 media_mid 清空会导致后续取链失败）。
     // 播放路径总是带全量字段，行为不变。
-    let _ = conn.execute(
+    conn.execute(
         "INSERT INTO online_tracks(kind, rid, title, artist, album, cover, duration_ms, media_mid, vip)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
          ON CONFLICT(kind, rid) DO UPDATE SET
@@ -147,13 +148,8 @@ pub fn upsert_online_track(
            media_mid=COALESCE(NULLIF(excluded.media_mid,''), online_tracks.media_mid),
            vip=CASE WHEN excluded.vip THEN 1 ELSE online_tracks.vip END",
         params![kind, rid, title, artist, album, cover, duration_ms, media_mid, vip as i64],
-    );
-    conn.query_row(
-        "SELECT id FROM online_tracks WHERE kind = ?1 AND rid = ?2",
-        params![kind, rid],
-        |r| r.get(0),
-    )
-    .unwrap_or_else(|_| conn.last_insert_rowid())
+    ).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// 记录在线曲目播放（未入库的自动补录元数据，供“最近播放”显示）；
@@ -218,18 +214,22 @@ pub fn recent_online_list(conn: &Connection, limit: i64) -> Vec<PlaylistEntryRow
 
 // ---------- 在线喜欢（轻量引用，不下载） ----------
 
-pub fn like_online_track(conn: &Connection, kind: &str, rid: &str) {
-    let _ = conn.execute(
+pub fn like_online_track(conn: &Connection, kind: &str, rid: &str) -> Result<(), String> {
+    conn.execute(
         "INSERT OR IGNORE INTO liked_online(kind, rid, liked_at) VALUES(?1, ?2, ?3)",
         params![kind, rid, now_secs()],
-    );
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
-pub fn unlike_online_track(conn: &Connection, kind: &str, rid: &str) {
-    let _ = conn.execute(
+pub fn unlike_online_track(conn: &Connection, kind: &str, rid: &str) -> Result<(), String> {
+    conn.execute(
         "DELETE FROM liked_online WHERE kind = ?1 AND rid = ?2",
         params![kind, rid],
-    );
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn liked_online_list(conn: &Connection) -> Vec<PlaylistEntryRow> {
@@ -276,11 +276,18 @@ pub fn is_liked_online(conn: &Connection, kind: &str, rid: &str) -> bool {
     .is_ok()
 }
 
-pub fn mark_online_downloaded(conn: &Connection, kind: &str, rid: &str) {
-    let _ = conn.execute(
-        "UPDATE online_tracks SET downloaded = 1 WHERE kind = ?1 AND rid = ?2",
-        params![kind, rid],
-    );
+pub fn mark_online_downloaded(
+    conn: &Connection,
+    kind: &str,
+    rid: &str,
+    path: &str,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE online_tracks SET downloaded = 1, download_path = ?3 WHERE kind = ?1 AND rid = ?2",
+        params![kind, rid, path],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// 取在线条目存的封面 URL

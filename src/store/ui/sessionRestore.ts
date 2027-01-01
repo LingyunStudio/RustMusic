@@ -52,18 +52,24 @@ export function restoreColdPlaySession(
         ? Math.max(0, Math.floor(saved.qIndex))
         : 0;
     const filteredQueue: QueueItem[] = [];
+    const remap = new Map<number, number>();
     let adjustedQIdx = 0;
     rawQueue.forEach((q, idx) => {
       if (!q || typeof q.kind !== "string") return;
       if (q.kind === "track" && !trackIdSet.has(q.id as number)) return;
       if (q.kind === "url" && !sourceIdSet.has(q.id as number)) return;
       if (idx < origQIdx) adjustedQIdx++;
+      remap.set(idx, filteredQueue.length);
       filteredQueue.push(q);
     });
     const clampedIdx =
       filteredQueue.length > 0
         ? Math.max(0, Math.min(adjustedQIdx, filteredQueue.length - 1))
         : 0;
+    const order = Array.isArray(saved.shuffleOrder)
+      ? saved.shuffleOrder.map((i: number) => remap.get(i)).filter((i: number | undefined) => i != null)
+      : [];
+    const validOrder = order.length === filteredQueue.length && new Set(order).size === order.length;
     const caches = saved.caches ?? {};
     const originalSurvived = rawQueue[origQIdx] === filteredQueue[clampedIdx];
     const head = filteredQueue[clampedIdx];
@@ -137,7 +143,7 @@ export function restoreColdPlaySession(
       ),
       shuffleOrder:
         savedShuffle && filteredQueue.length > 0
-          ? buildShuffleOrder(filteredQueue.length, clampedIdx)
+          ? validOrder ? order : buildShuffleOrder(filteredQueue.length, clampedIdx)
           : [],
       ...(restoredCurrent
         ? {
@@ -152,7 +158,7 @@ export function restoreColdPlaySession(
     if (restoredCurrent && filteredQueue.length > 0) {
       markColdRestoredSession(restoredPos);
       const key = lyricKeyOf(restoredCurrent);
-      if (key) void get().loadLyricsByKey(key);
+      if (key) void get().loadLyricsByKey(key, restoredCurrent.kind === "track");
     }
   } catch {
     // 损坏的旧会话快照静默跳过

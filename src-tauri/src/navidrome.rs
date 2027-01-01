@@ -272,10 +272,44 @@ fn jnum(v: &serde_json::Value, key: &str) -> u64 {
     v.get(key).and_then(|x| x.as_u64()).unwrap_or(0)
 }
 
+// Scope all new song/album/cover references, including playlist and lyric keys.
+// Unqualified IDs remain readable for old installations.
+fn scoped_id(server: &str, username: &str, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    if id.is_empty() {
+        return String::new();
+    }
+    let scope = Sha256::digest(format!("{}\0{}", norm_base(server), username.trim()));
+    format!("rmnd1-{scope:x}-{id}")
+}
+
+fn remote_id<'a>(server: &str, username: &str, id: &'a str) -> Result<&'a str, String> {
+    let Some(s) = id.strip_prefix("rmnd1-") else { return Ok(id) };
+    let Some((scope, raw)) = s.split_once('-') else { return Ok(id) };
+    if scope.len() != 64 || !scope.bytes().all(|b| b.is_ascii_hexdigit()) { return Ok(id); }
+    if scoped_id(server, username, raw) != id {
+        return Err(crate::i18n::pick(
+            "此曲目属于另一 Navidrome 账号或服务器",
+            "Different Navidrome account or server",
+        )
+        .into());
+    }
+    Ok(raw)
+}
+
+#[test]
+fn isolates_navidrome_library_ids() {
+    let id = scoped_id("https://one.test", "a", "1-2");
+    assert_eq!(remote_id("https://one.test/", "a", &id).unwrap(), "1-2");
+    assert!(remote_id("https://two.test", "a", &id).is_err());
+    assert!(remote_id("https://one.test", "b", &id).is_err());
+    assert_eq!(remote_id("https://one.test", "a", "old").unwrap(), "old");
+}
+
 fn song_from(v: &serde_json::Value, server: &str, username: &str, password: &str) -> NdSong {
     let cover_art = jstr(v, "coverArt");
     NdSong {
-        id: jstr(v, "id"),
+        id: scoped_id(server, username, &jstr(v, "id")),
         title: jstr(v, "title"),
         artist: jstr(v, "artist"),
         album: jstr(v, "album"),
@@ -287,7 +321,7 @@ fn song_from(v: &serde_json::Value, server: &str, username: &str, password: &str
 fn album_from(v: &serde_json::Value, server: &str, username: &str, password: &str) -> NdAlbum {
     let cover_art = jstr(v, "coverArt");
     NdAlbum {
-        id: jstr(v, "id"),
+        id: scoped_id(server, username, &jstr(v, "id")),
         name: jstr(v, "name")
             .is_empty()
             .then_some(())
@@ -409,7 +443,7 @@ pub fn album_songs(
     id: &str,
 ) -> Result<(String, String, Vec<NdSong>), String> {
     let password = get_password(server, username)?;
-    let extra = format!("id={}", enc(id));
+    let extra = format!("id={}", enc(remote_id(server, username, id)?));
     let v = get_json(server, username, "getAlbum", &extra)?;
     let album = v
         .pointer("/subsonic-response/album")
@@ -431,6 +465,7 @@ pub fn album_songs(
 
 /// 播放流地址（带鉴权，直接喂给播放引擎）
 pub fn stream_url(server: &str, username: &str, id: &str) -> Result<String, String> {
+    let id = remote_id(server, username, id)?;
     let base = norm_base(server);
     let password = get_password(server, username)?;
     let salt = rand_salt();
@@ -450,11 +485,11 @@ fn cover_session_salt() -> &'static str {
 
 /// 封面图逻辑标识（不携带鉴权凭据，严禁把 Subsonic u/t/s 写入前端 DOM 或明文 SQLite；
 /// 实际下载由后端 `fetch_cover` / `extract_cover_palette` / `smtc` 临时从凭据管理器签名）
-pub fn cover_art_url(_server: &str, _username: &str, _password: &str, cover_art: &str) -> String {
+pub fn cover_art_url(server: &str, username: &str, _password: &str, cover_art: &str) -> String {
     if cover_art.is_empty() {
         return String::new();
     }
-    format!("nd-cover://{cover_art}")
+    format!("nd-cover://{}", scoped_id(server, username, cover_art))
 }
 
 /// 后端内部解析 `nd-cover://<coverArtId>` 为实时签名后的 Subsonic getCoverArt URL（仅在内存短暂使用）
@@ -477,7 +512,7 @@ pub fn resolve_cover_url(
     Ok(format!(
         "{base}/rest/getCoverArt?u={}&t={token}&s={salt}&v={API_VER}&c={CLIENT}&id={}",
         enc(username),
-        enc(cover_art_id.trim())
+        enc(remote_id(server, username, cover_art_id.trim())?)
     ))
 }
 
@@ -488,6 +523,7 @@ pub fn lyrics(
     username: &str,
     id: &str,
 ) -> Result<crate::models::LyricsPayload, String> {
+    let id = remote_id(server, username, id)?;
     let password = get_password(server, username)?;
     let base = norm_base(server);
 

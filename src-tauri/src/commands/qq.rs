@@ -102,6 +102,7 @@ fn qq_play_task(app: &AppHandle, request_id: u64, track: QqPlayReq) -> Result<()
     };
     let info = TrackInfo {
         preload_index: None,
+        request_id: None,
         id: None,
         kind: "qq".into(),
         path: String::new(),
@@ -117,8 +118,13 @@ fn qq_play_task(app: &AppHandle, request_id: u64, track: QqPlayReq) -> Result<()
     };
     // 记录到“最近播放”（在线曲目元数据轻量入库）
     engine_clone(&state).check_request(request_id)?;
-    super::record_online_play(&state, &info, &track.media_mid, track.vip);
-    engine_clone(&state).play_url(request_id, url, info)
+    engine_clone(&state).play_url(
+        request_id,
+        url,
+        info,
+        (&track.media_mid).to_owned(),
+        track.vip,
+    )
 }
 
 #[tauri::command]
@@ -276,7 +282,7 @@ pub async fn qq_status(app: AppHandle) -> Result<serde_json::Value, String> {
 #[tauri::command]
 pub async fn qq_logout(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    clear_qq_session(Some(&app), &state, false);
+    clear_qq_session(Some(&app), &state, false)?;
     Ok(())
 }
 

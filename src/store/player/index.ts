@@ -11,6 +11,7 @@ import {
   clearColdRestoredSession,
   maybeExtendQueue,
   incVipFailStreak,
+  getPendingColdSeekMs,
   isColdRestoredSession,
   peekNextIdx,
   persistPlaySession,
@@ -31,6 +32,7 @@ type Fields = Pick<
   | "pos"
   | "dur"
   | "playSeq"
+  | "loadingTrack"
   | "queue"
   | "qIndex"
   | "upNextCount"
@@ -110,6 +112,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
   dur: 0,
   queueFinished: false,
   playSeq: 0,
+  loadingTrack: null,
   scrubbing: false,
   queue: [],
   queueExtender: null,
@@ -403,6 +406,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
    *  与 playQueueIndex 内部的 fail() 同一套分类与熔断：登录过期只提示；
    *  无版权/下架置灰；VIP 连续失败熔断；一般失败连跳达上限即停止。 */
   reportPlaybackFailure(msg) {
+    const retryCold = getPendingColdSeekMs() != null && !get().playing;
+    set({ loadingTrack: null });
     clearColdRestoredSession();
     const st = get();
     const i = st.qIndex;
@@ -443,12 +448,16 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     const prev = get().failToastId;
     if (prev != null) get().dismissToast(prev);
     set({ failToastId: get().toast(text, "error") });
-    if (needRelogin) return;
+    if (needRelogin) {
+      if (!st.playing) setColdRestoredSession(true);
+      return;
+    }
     if (vipRelated) {
       const vipStreak = incVipFailStreak();
       if (vipStreak >= 3) {
         api.stop().catch(() => {});
-        set({ playing: false, pos: 0 });
+        set({ playing: false, pos: retryCold ? st.pos : 0 });
+        setColdRestoredSession(true);
         get().toast(
           tr(
             `已连续 ${vipStreak} 首 VIP/付费曲目无法播放——账号会员可能已过期，已停止自动跳歌`,
@@ -463,7 +472,8 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
       get().next(true, false, true);
     } else {
       api.stop().catch(() => {});
-      set({ playing: false, pos: 0 });
+      set({ playing: false, pos: retryCold ? st.pos : 0 });
+      setColdRestoredSession(true);
       get().toast(
         tr(
           `已连续 ${streak} 首无法播放——已停止自动跳歌，请检查网络或登录状态后重试`,
@@ -479,6 +489,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
     const item = queue[i];
     if (!item) return;
     const myPlayGen = ++playRequestGen;
+    set({ loadingTrack: item });
     // 任何一次开播都解除“队列已播完”标记
     if (get().queueFinished) set({ queueFinished: false });
 
@@ -489,7 +500,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
 
     // IPC 返回仅表示已受理。真正开播由 player://state 确认。
     const fail = (msg: string) => {
-      if (myPlayGen === playRequestGen && msg !== "PLAY_SUPERSEDED" && get().queue[get().qIndex] === item) {
+      if (myPlayGen === playRequestGen && get().loadingTrack === item && msg !== "PLAY_SUPERSEDED" && get().queue[get().qIndex] === item) {
         get().reportPlaybackFailure(msg);
       }
     };
@@ -598,7 +609,7 @@ export const createPlayerSlice: StateCreator<Store, [], [], Fields> = (set, get)
         if (target !== qIndex) set({ qIndex: target });
         get().playQueueIndex(target);
       } else if (tracks.length) {
-        get().playTracks(tracks, 0);
+        get().playTracks(tracks.filter((t) => !t.missing), 0);
       }
       return;
     }

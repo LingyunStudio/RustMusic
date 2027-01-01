@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS online_tracks (
   media_mid TEXT NOT NULL DEFAULT '',
   vip INTEGER NOT NULL DEFAULT 0,
   downloaded INTEGER NOT NULL DEFAULT 0,
+  download_path TEXT NOT NULL DEFAULT '',
   last_played INTEGER NOT NULL DEFAULT 0,
   play_count INTEGER NOT NULL DEFAULT 0,
   UNIQUE(kind, rid)
@@ -127,6 +128,12 @@ pub fn migrate(conn: &Connection) {
     // 若放进一个 execute_batch，第一条失败会中止整批，后续列永远补不上
     // （线上曾因此停留在旧 schema：playlist_entries/recent_online_list
     //  查询 last_played/missing 静默失败，歌单条目与最近播放全空）
+    add_column_if_missing(
+        conn,
+        "online_tracks",
+        "download_path",
+        "ALTER TABLE online_tracks ADD COLUMN download_path TEXT NOT NULL DEFAULT ''",
+    );
     add_column_if_missing(
         conn,
         "online_tracks",
@@ -199,20 +206,8 @@ pub fn migrate(conn: &Connection) {
         "ALTER TABLE playlists ADD COLUMN sort_pos INTEGER NOT NULL DEFAULT 0",
     );
     let _ = conn.execute("UPDATE playlists SET sort_pos = id WHERE sort_pos = 0", []);
-    // 酷狗榜单时长单位修复：榜单接口的 duration_128 本就是毫秒，曾被误当秒
-    // 又乘 1000 入库（403000ms=6:43 的歌被存成 403000000ms=112 小时）。
-    // 真实歌长 ≤ ~10 分钟、误乘后 ≥ 30 分钟×1000，阈值 5_000_000（83 分钟）
-    // 两侧余量都足够；修正后的值必然低于阈值，重复执行幂等
-    match conn.execute(
-        "UPDATE online_tracks SET duration_ms = duration_ms / 1000
-         WHERE kind = 'kugou' AND duration_ms > 5000000",
-        [],
-    ) {
-        Ok(n) if n > 0 => {
-            eprintln!("[db] 已修正 {n} 条酷狗榜单的异常时长（毫秒被重复换算）");
-        }
-        _ => {}
-    }
+    // 历史酷狗时长没有来源标识，无法仅凭数值区分旧单位错误和正常长音频。
+    // 由后续同步的权威元数据更新，不能每次启动按阈值修改。
     // playlist_tracks 旧主键 (playlist_id, track_id) 会吞掉同列表的多个在线条目
     // （track_id 恒为 0），检测旧结构并重建为 (playlist_id, kind, online_id, track_id)
     let old_pk: Option<String> = conn
@@ -385,7 +380,8 @@ mod migration_tests {
             200000,
             "M001",
             true,
-        );
+        )
+        .unwrap();
         add_online_to_playlist(&conn, 1, "qq", "001Song").unwrap();
         upsert_online_track(
             &conn,
@@ -398,7 +394,8 @@ mod migration_tests {
             180000,
             "",
             false,
-        );
+        )
+        .unwrap();
         add_online_to_playlist(&conn, 1, "netease", "101Song").unwrap();
 
         // 3) 升级（init 的 SCHEMA 是 CREATE IF NOT EXISTS，不会动旧表；migrate 负责补列）
@@ -490,7 +487,11 @@ mod migration_tests {
         // 首次导入：远程歌单 3 首
         let pid = find_playlist_by_remote(&conn, "qq", "777", "我的最爱")
             .unwrap_or_else(|| create_playlist(&conn, "我的最爱").unwrap());
-        set_playlist_remote(&conn, pid, "qq", "777");
+        conn.execute(
+            "UPDATE playlists SET remote_kind='qq',remote_pid='777' WHERE id=?1",
+            [pid],
+        )
+        .unwrap();
         for rid in ["a", "b", "c"] {
             add_online_to_playlist(&conn, pid, "qq", rid).unwrap();
         }
@@ -505,7 +506,7 @@ mod migration_tests {
         let c_rowid = ids[2];
         let mut reordered: Vec<i64> = ids.iter().copied().filter(|r| *r != c_rowid).collect();
         reordered.insert(0, c_rowid); // c 放到最前
-        reorder_playlist(&conn, pid, &reordered);
+        reorder_playlist(&conn, pid, &reordered).unwrap();
 
         // 远程歌单更新：少了一首 b，多了两首新歌 d/e（a、c 还在）
         let merged = find_playlist_by_remote(&conn, "qq", "777", "我的最爱").unwrap();
@@ -541,11 +542,86 @@ mod migration_tests {
 
         // 同名回退：无远程标识的旧列表按名字匹配（旧版本导入的数据）
         let legacy = create_playlist(&conn, "我的最爱").unwrap();
+        assert!(find_playlist_by_remote(&conn, "netease", "999", "我的最爱").is_none());
+        conn.execute(
+            "UPDATE playlists SET origin_name=name WHERE id=?1",
+            [legacy],
+        )
+        .unwrap();
         let hit = find_playlist_by_remote(&conn, "netease", "999", "我的最爱").unwrap();
         assert_eq!(hit, legacy, "无远程 id 时应同名匹配到旧列表");
         // 已带远程标识的列表不再参与同名匹配
         let miss = find_playlist_by_remote(&conn, "netease", "888", "不存在的名字");
         assert!(miss.is_none());
+    }
+
+    #[test]
+    fn download_history_resolves_only_the_recorded_path() {
+        let conn = init(std::path::Path::new(":memory:")).unwrap();
+        conn.execute(
+            "INSERT INTO tracks(path,title) VALUES('A/song.mp3','song'),('B/song.mp3','song')",
+            [],
+        )
+        .unwrap();
+        upsert_online_track(&conn, "qq", "q", "song", "artist", "", "", 0, "", false).unwrap();
+        mark_online_downloaded(&conn, "qq", "q", "B/song.mp3").unwrap();
+        assert_eq!(downloaded_online_list(&conn)[0].track_id, 2);
+        conn.execute("UPDATE tracks SET missing=1 WHERE id=2", [])
+            .unwrap();
+        assert_eq!(downloaded_online_list(&conn)[0].track_id, 0);
+        delete_tracks(&conn, &[2]).unwrap();
+        assert!(downloaded_online_list(&conn).is_empty());
+    }
+
+    #[test]
+    fn playlist_import_rolls_back_metadata_on_failure() {
+        let conn = init(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER stop_import BEFORE INSERT ON playlist_tracks
+            BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+        )
+        .unwrap();
+        let row = OnlineTrackRow {
+            rid: "1".into(),
+            title: "1".into(),
+            artist: String::new(),
+            album: String::new(),
+            cover: String::new(),
+            duration_ms: 1000,
+            media_mid: String::new(),
+            vip: false,
+        };
+        assert!(import_online_tracks(&conn, "qq", "p", "mix", &[row]).is_err());
+        assert!(list_playlists(&conn).is_empty());
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM online_tracks", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn migration_preserves_long_audio_and_import_preserves_local_lists() {
+        let conn = init(std::path::Path::new(":memory:")).unwrap();
+        upsert_online_track(&conn, "kugou", "id", "live", "", "", "", 5400000, "", false).unwrap();
+        migrate(&conn);
+        let duration: i64 = conn
+            .query_row("SELECT duration_ms FROM online_tracks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(duration, 5400000);
+        let own = create_playlist(&conn, "mix").unwrap();
+        let (remote, _) = import_online_tracks(&conn, "qq", "101", "mix", &[]).unwrap();
+        assert_ne!(own, remote);
+        assert_eq!(
+            import_online_tracks(&conn, "qq", "101", "new", &[])
+                .unwrap()
+                .0,
+            remote
+        );
+        conn.execute_batch("PRAGMA query_only=ON").unwrap();
+        assert!(save_setting(&conn, "volume", "1").is_err());
+        assert!(like_track(&conn, 1, true).is_err());
     }
 
     #[test]
@@ -615,11 +691,11 @@ mod migration_tests {
             size: 1000,
             mtime: 1,
         };
-        upsert_track(&conn, &make_track(&in_parent_only));
-        upsert_track(&conn, &make_track(&in_child));
+        upsert_track(&conn, &make_track(&in_parent_only)).unwrap();
+        upsert_track(&conn, &make_track(&in_child)).unwrap();
 
         // 移除子目录：父目录仍在监控，子目录里的曲目不应被标 missing
-        remove_folder(&conn, child_id);
+        remove_folder(&conn, child_id).unwrap();
         let active: Vec<String> = list_tracks(&conn)
             .into_iter()
             .filter(|t| !t.missing)
@@ -629,7 +705,7 @@ mod migration_tests {
 
         // 再重新加入子目录并移除父目录：仅父目录独占曲目被标 missing，子目录曲目仍存活
         let _ = add_folder(&conn, &child).unwrap();
-        remove_folder(&conn, parent_id);
+        remove_folder(&conn, parent_id).unwrap();
         let active2: Vec<String> = list_tracks(&conn)
             .into_iter()
             .filter(|t| !t.missing)

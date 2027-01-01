@@ -55,9 +55,10 @@ pub async fn navidrome_save(state: State<'_, AppState>, req: NdSaveReq) -> Resul
     .await?;
     // 非秘密的连接信息存设置库（供播放/下载时读取）
     let conn = state.db.lock();
-    db::set_setting(&conn, "navidrome_server", &server);
-    db::set_setting(&conn, "navidrome_username", &username);
-    Ok(())
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    db::save_setting(&tx, "navidrome_server", &server)?;
+    db::save_setting(&tx, "navidrome_username", &username)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -88,9 +89,10 @@ pub async fn navidrome_forget(
     let user = username.clone();
     super::blocking(move || crate::navidrome::delete_password(&norm, &user)).await?;
     let conn = state.db.lock();
-    db::set_setting(&conn, "navidrome_server", "");
-    db::set_setting(&conn, "navidrome_username", "");
-    Ok(())
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    db::save_setting(&tx, "navidrome_server", "")?;
+    db::save_setting(&tx, "navidrome_username", "")?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -283,6 +285,7 @@ fn navidrome_play_task(
     let url = crate::navidrome::stream_url(&server, &username, &track.id)?;
     let info = TrackInfo {
         preload_index: None,
+        request_id: None,
         id: None,
         kind: "navidrome".into(),
         path: String::new(),
@@ -297,8 +300,7 @@ fn navidrome_play_task(
         quality: None,
     };
     engine_clone(&state).check_request(request_id)?;
-    super::record_online_play(&state, &info, "", false);
-    engine_clone(&state).play_url(request_id, url, info)
+    engine_clone(&state).play_url(request_id, url, info, ("").to_owned(), false)
 }
 
 #[tauri::command]

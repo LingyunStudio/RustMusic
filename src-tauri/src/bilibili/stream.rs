@@ -337,6 +337,7 @@ pub fn resolve_with_cookies(
 
     let info = TrackInfo {
         preload_index: None,
+        request_id: None,
         id: None,
         kind: "bilibili".into(),
         path: String::new(),

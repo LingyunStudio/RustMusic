@@ -57,7 +57,7 @@ pub async fn remove_folder(
 ) -> Result<(), String> {
     {
         let conn = state.db.lock();
-        db::remove_folder(&conn, id);
+        db::remove_folder(&conn, id)?;
     }
     library::spawn_scan(&app);
     Ok(())
@@ -137,7 +137,7 @@ fn drop_paths_task(app: &AppHandle, paths: Vec<String>) -> Result<DropResult, St
             let app_data = state.app_data.clone();
             if let Some(t) = library::parse_track(&pb, &app_data) {
                 let conn = state.db.lock();
-                db::upsert_track(&conn, &t);
+                db::upsert_track(&conn, &t)?;
                 if let Some(meta) = db::get_track_by_path(&conn, &t.path) {
                     tracks_added.push(meta);
                 }
@@ -157,7 +157,7 @@ fn drop_paths_task(app: &AppHandle, paths: Vec<String>) -> Result<DropResult, St
 #[tauri::command]
 pub async fn like_track(state: State<'_, AppState>, id: i64, liked: bool) -> Result<(), String> {
     let conn = state.db.lock();
-    db::like_track(&conn, id, liked);
+    db::like_track(&conn, id, liked)?;
     Ok(())
 }
 
@@ -172,20 +172,11 @@ pub async fn like_tracks(
         return Ok(());
     }
     let conn = state.db.lock();
-    match conn.unchecked_transaction() {
-        Ok(tx) => {
-            for id in &ids {
-                db::like_track(&tx, *id, liked);
-            }
-            let _ = tx.commit();
-        }
-        Err(_) => {
-            for id in &ids {
-                db::like_track(&conn, *id, liked);
-            }
-        }
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    for id in ids {
+        db::like_track(&tx, id, liked)?;
     }
-    Ok(())
+    tx.commit().map_err(|e| e.to_string())
 }
 
 // ---------- 删除曲目 ----------
@@ -235,6 +226,7 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<Vec<i64>, String
         }
     }
 
+    let _edits = library::write::FILE_EDITS.lock();
     let mut successful_ids = Vec::with_capacity(ids.len());
     let mut candidate_covers = std::collections::HashSet::new();
     let mut last_err = None;
@@ -249,15 +241,19 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<Vec<i64>, String
         };
 
         let pb = std::path::PathBuf::from(&t.path);
-        if pb.exists() {
-            // Windows 清理只读属性（Unix 下删除仅看父目录权限，set_readonly(false) 会把文件改成 0o666）
-            #[cfg(windows)]
-            if let Ok(m) = std::fs::metadata(&pb) {
-                let mut perms = m.permissions();
-                if perms.readonly() {
-                    perms.set_readonly(false);
-                    let _ = std::fs::set_permissions(&pb, perms);
-                }
+        let exists = match pb.try_exists() {
+            Ok(exists) => exists,
+            Err(e) => {
+                last_err = Some(e.to_string());
+                continue;
+            }
+        };
+        if exists {
+            if pb.metadata().is_ok_and(|m| m.permissions().readonly()) {
+                last_err = Some(
+                    crate::i18n::pick("只读文件未删除", "Read-only file was preserved").to_string(),
+                );
+                continue;
             }
             if let Err(e) = std::fs::remove_file(&pb) {
                 last_err = Some(crate::i18n::pick(
@@ -266,10 +262,7 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<Vec<i64>, String
                 ));
                 continue;
             }
-            let lrc = pb.with_extension("lrc");
-            if lrc.exists() {
-                let _ = std::fs::remove_file(lrc);
-            }
+            // The user confirmed deletion of the audio only. Sidecars may be shared.
         }
 
         if !t.cover.is_empty() {
@@ -279,14 +272,16 @@ fn delete_tracks_task(app: &AppHandle, ids: Vec<i64>) -> Result<Vec<i64>, String
         successful_ids.push(*id);
     }
 
-    if successful_ids.is_empty() && last_err.is_some() {
-        return Err(last_err.unwrap());
+    if successful_ids.is_empty() {
+        if let Some(error) = last_err {
+            return Err(error);
+        }
     }
 
     if !successful_ids.is_empty() {
         let unreferenced_covers: Vec<String> = {
             let conn = state.db.lock();
-            db::delete_tracks(&conn, &successful_ids);
+            db::delete_tracks(&conn, &successful_ids)?;
             // 内容哈希去重后同专辑多首曲目共享同一封面路径：仅当库内再无任何曲目引用该封面时才删除磁盘图片
             candidate_covers
                 .into_iter()
@@ -367,60 +362,62 @@ fn update_track_tags_task(app: &AppHandle, req: UpdateTrackTagsReq) -> Result<Tr
     let track_no = req.track_no.max(0);
     let year = req.year.max(0);
 
-    let mut tagged_file = library::read_from_path(&path)
-        .map_err(|e| {
+    let _edits = library::write::FILE_EDITS.lock();
+    library::write::replace(&path, true, true, |tmp| {
+        let mut tagged_file = library::read_from_path(tmp).map_err(|e| {
             crate::i18n::pick(
                 format!("读取音频标签失败（格式可能不支持写入）：{e}"),
                 format!("Failed to read audio tags: {e}"),
             )
         })?;
 
-    let primary_type = tagged_file.primary_tag_type();
-    if tagged_file.primary_tag().is_none() && tagged_file.first_tag().is_none() {
-        tagged_file.insert_tag(Tag::new(primary_type));
-    }
-    let tag = if tagged_file.primary_tag().is_some() {
-        tagged_file.primary_tag_mut()
-    } else {
-        tagged_file.first_tag_mut()
-    }
-    .ok_or_else(|| {
+        let primary_type = tagged_file.primary_tag_type();
+        if tagged_file.primary_tag().is_none() && tagged_file.first_tag().is_none() {
+            tagged_file.insert_tag(Tag::new(primary_type));
+        }
+        let tag = if tagged_file.primary_tag().is_some() {
+            tagged_file.primary_tag_mut()
+        } else {
+            tagged_file.first_tag_mut()
+        }
+        .ok_or_else(|| {
             crate::i18n::pick("该音频容器不支持标签写入", "This audio container does not support tag editing")
                 .to_string()
         })?;
 
-    tag.set_title(title.clone());
-    if artist.is_empty() {
-        tag.remove_artist();
-    } else {
-        tag.set_artist(artist.clone());
-    }
-    if album.is_empty() {
-        tag.remove_album();
-    } else {
-        tag.set_album(album.clone());
-    }
-    if album_artist.is_empty() {
-        tag.remove_key(&ItemKey::AlbumArtist);
-    } else {
-        tag.insert_text(ItemKey::AlbumArtist, album_artist.clone());
-    }
-    if track_no > 0 {
-        tag.set_track(track_no as u32);
-    } else {
-        tag.remove_track();
-    }
-    if year > 0 {
-        tag.set_year(year as u32);
-    } else {
-        tag.remove_year();
-    }
+        tag.set_title(title.clone());
+        if artist.is_empty() {
+            tag.remove_artist();
+        } else {
+            tag.set_artist(artist.clone());
+        }
+        if album.is_empty() {
+            tag.remove_album();
+        } else {
+            tag.set_album(album.clone());
+        }
+        if album_artist.is_empty() {
+            tag.remove_key(&ItemKey::AlbumArtist);
+        } else {
+            tag.insert_text(ItemKey::AlbumArtist, album_artist.clone());
+        }
+        if track_no > 0 {
+            tag.set_track(track_no as u32);
+        } else {
+            tag.remove_track();
+        }
+        if year > 0 {
+            tag.set_year(year as u32);
+        } else {
+            tag.remove_year();
+        }
 
-    tag.save_to_path(&path, WriteOptions::default()).map_err(|e| {
-        crate::i18n::pick(
-            format!("写入音频标签失败（若该曲目正在播放请先暂停或切歌后重试）：{e}"),
-            format!("Failed to write audio tags (if currently playing, switch tracks and retry): {e}"),
-        )
+        tag.save_to_path(tmp, WriteOptions::default()).map_err(|e| {
+            crate::i18n::pick(
+                format!("写入音频标签失败（若该曲目正在播放请先暂停或切歌后重试）：{e}"),
+                format!("Failed to write audio tags (if currently playing, switch tracks and retry): {e}"),
+            )
+        })
     })?;
 
     let (size, mtime) = match std::fs::metadata(&path) {

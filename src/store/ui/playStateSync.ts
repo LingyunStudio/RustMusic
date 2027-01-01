@@ -1,6 +1,6 @@
 //! 后端播放态同步（applyPlayState / pullPlayState）与下一曲引擎预载订阅（setupEnginePreload）。
 import type { StoreApi } from "zustand";
-import { api, type ListenerUnbind } from "../../api";
+import { api, currentPlayRequestId, type ListenerUnbind } from "../../api";
 import type { PlayState, QueueItem, RepeatMode } from "../../types";
 import type { Store } from "../contract";
 import { advanceQueue, peekNextIdx, consumePendingColdSeekMs, isColdRestoredSession, maybeExtendQueue, resetVipFailStreak } from "../playSession";
@@ -46,8 +46,15 @@ export function applyPlayState(
   const resumeItem = prev.queue[prev.qIndex];
   const resumeId = p.kind === "track" ? p.id : p.kind === "netease" ? p.nid
     : p.kind === "kugou" ? p.kgid : p.qid;
-  const resumeMatches = resumeItem?.kind === p.kind &&
-    (p.kind === "url" || String(resumeItem.id) === String(resumeId));
+  const resumeMatches = resumeItem?.kind === "url"
+    ? p.kind === "url" || p.kind === "bilibili"
+    : resumeItem?.kind === p.kind && String(resumeItem.id) === String(resumeId);
+  if (isFreshStart && p.requestId != null && p.requestId < currentPlayRequestId()) return;
+  if (!prev.current && !prev.loadingTrack && !p.playing) return;
+  if (!prev.current && !prev.queue.length) return;
+  if (isFreshStart && prev.loadingTrack && !resumeMatches) return;
+  if (isFreshStart && !prev.loadingTrack && p.preloadIndex == null && p.requestId == null && prev.queue.length === 1 &&
+      prev.current && !resumeMatches) return;
   const cur = prev.current;
   const sameTrack =
     cur != null &&
@@ -94,6 +101,7 @@ export function applyPlayState(
 
     if (isFreshStart) {
       patch.queueFinished = false;
+      patch.loadingTrack = null;
       patch.failStreak = 0;
       patch.failToastId = null;
       if (p.kind !== "url" && s.queue[s.qIndex]?.kind !== "url") patch.playingSourceId = null;
@@ -170,6 +178,7 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
     repeat: RepeatMode;
     shuffle: boolean;
     unavailable: Record<string, string>;
+    qualities: Store["qualities"];
     sleepStopAfterTrack: boolean;
     sleepStopAfterQueue: boolean;
     currentId: string | number | null;
@@ -188,6 +197,7 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
       prevPreloadDeps.repeat === st.repeat &&
       prevPreloadDeps.shuffle === st.shuffle &&
       prevPreloadDeps.unavailable === st.unavailable &&
+      prevPreloadDeps.qualities === st.qualities &&
       prevPreloadDeps.sleepStopAfterTrack === st.sleepStopAfterTrack &&
       prevPreloadDeps.sleepStopAfterQueue === st.sleepStopAfterQueue &&
       prevPreloadDeps.currentId === currentId &&
@@ -203,6 +213,7 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
       repeat: st.repeat,
       shuffle: st.shuffle,
       unavailable: st.unavailable,
+      qualities: st.qualities,
       sleepStopAfterTrack: st.sleepStopAfterTrack,
       sleepStopAfterQueue: st.sleepStopAfterQueue,
       currentId,
@@ -285,7 +296,10 @@ export function setupEnginePreload(get: GetFn, store: StoreApi<Store>): Listener
         };
       }
     }
-    const key = payload ? [st.playSeq, item, payload.kind, payload.id ?? payload.onlineId].join(":") : "";
+    if (payload && (payload.kind === "netease" || payload.kind === "qq" || payload.kind === "kugou")) {
+      payload.quality = st.qualities[payload.kind];
+    }
+    const key = payload ? [st.playSeq, item, payload.kind, payload.id ?? payload.onlineId, payload.quality].join(":") : "";
     if (key === lastPreloadKey) return;
     lastPreloadKey = key;
     void api.enginePreloadNext(payload, st.playSeq, item).catch(() => {

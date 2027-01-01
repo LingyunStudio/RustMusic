@@ -273,6 +273,14 @@ fn maybe_evict_cover_cache(dir: &Path) {
     let mut entries: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
     let mut total = 0u64;
     for e in rd.flatten() {
+        if !e
+            .file_name()
+            .to_str()
+            .is_some_and(crate::cache_dir::cover_name)
+            || !e.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
         let p = e.path();
         if !p.is_file() {
             continue;
@@ -284,7 +292,7 @@ fn maybe_evict_cover_cache(dir: &Path) {
             entries.push((p, len, mtime));
         }
     }
-    if total <= COVER_CACHE_MAX_BYTES {
+    if total <= COVER_CACHE_MAX_BYTES || !crate::cache_dir::managed(dir) {
         return;
     }
     entries.sort_by(|a, b| a.2.cmp(&b.2)); // 旧 -> 新

@@ -163,7 +163,15 @@ fn extract_proxy_endpoint(proxy_url: &str) -> Result<(String, u16), String> {
 /// 应用启动时从 SQLite 恢复代理配置（在任何后台网络线程启动前调用）
 pub fn init_from_db(conn: &rusqlite::Connection) {
     let raw_mode = crate::db::get_setting(conn, "proxy_mode").unwrap_or_else(|| "auto".into());
-    let raw_url = crate::db::get_setting(conn, "proxy_url").unwrap_or_default();
+    let stored = crate::db::get_setting(conn, "proxy_url").unwrap_or_default();
+    let raw_url = if stored == "keyring:proxy" {
+        crate::credentials::get("proxy_url").unwrap_or_default()
+    } else {
+        if stored.contains('@') && crate::credentials::set("proxy_url", &stored).is_ok() {
+            crate::db::set_setting(conn, "proxy_url", "keyring:proxy");
+        }
+        stored
+    };
     let mut mode = ProxyMode::parse(&raw_mode);
     let url = if raw_url.trim().is_empty() {
         String::new()
@@ -191,7 +199,11 @@ pub fn custom_proxy_url() -> Option<String> {
 }
 
 /// 更新代理配置并立即清空所有模块的 HTTP 连接池，使新配置零重启即时生效
-pub fn set_proxy_config(mode_str: &str, raw_url: &str) -> Result<ProxyConfig, String> {
+pub fn set_proxy_config(
+    state: &crate::AppState,
+    mode_str: &str,
+    raw_url: &str,
+) -> Result<ProxyConfig, String> {
     let mode = ProxyMode::parse(mode_str);
     let url = if mode == ProxyMode::Custom {
         normalize_proxy_url(raw_url)?
@@ -200,6 +212,22 @@ pub fn set_proxy_config(mode_str: &str, raw_url: &str) -> Result<ProxyConfig, St
     } else {
         normalize_proxy_url(raw_url).unwrap_or_else(|_| raw_url.trim().to_string())
     };
+    let stored = if url.contains('@') {
+        crate::credentials::set("proxy_url", &url)?;
+        "keyring:proxy"
+    } else {
+        &url
+    };
+    {
+        let conn = state.db.lock();
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        crate::db::save_setting(&tx, "proxy_mode", mode.as_str())?;
+        crate::db::save_setting(&tx, "proxy_url", stored)?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    if !url.contains('@') && get_proxy_config().url.contains('@') {
+        crate::credentials::clear("proxy_url")?;
+    }
     let next = ProxyConfig { mode, url };
     *PROXY_CONFIG.write() = next.clone();
     *SHARED_AGENT.write() = None;
